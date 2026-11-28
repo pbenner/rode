@@ -86,11 +86,15 @@ RODE rechecks the selected job's UID-filtered ID, name and RUNNING state before 
 
 Kernels share the selected allocation's resources with its other steps, including GPU memory; this does not reserve a separate GPU per notebook. Allocations created from the Slurm panel are independent of shells and do not occupy a compute step while idle. Allocation expiry/cancellation ends its kernels visibly. Kernel interruption and shutdown affect only that notebook's step, not the allocation, other notebooks or the workspace SSH connection. Enable **Persist kernel** as well as retaining the allocation to survive desktop disconnect/exit.
 
-## Saving plots
+## Image size and saving plots
 
-Right-click a displayed PNG or JPEG output for **Save image as…** and **Copy image**. You can also focus the image and press **Shift+F10** to open its menu. The existing **Save image as…** button remains available below the image.
+Each PNG/JPEG output has its own size controls above the image. Use **+ / −**, drag the zoom percentage or click it to enter a value from **1–1600%**, then press **Enter**. **100%** uses the original image dimensions; wide images scroll horizontally inside the cell. Vertical scrolling stays with the notebook. **Fit width** fills the cell width without the compact preview's height cap, while **Fit** restores the compact view.
 
-Save opens the shared file picker and writes the original image bytes at their full resolution, rather than the reduced on-screen preview. For SSH notebooks, the destination is on the project host and obeys the workspace's file permissions. Choose a new filename; existing files are never overwritten. A missing extension is filled in automatically, and the format is preserved without conversion.
+Size choices stay with each output while the notebook is open, including after scrolling away and back. Appending text or other outputs keeps existing plot textures and controls in place. Rerunning a cell or replacing an image resets that output's size. Zoom does not modify the notebook or its image data. Very large images retain the existing GPU preview reduction.
+
+Right-click a displayed PNG or JPEG output for **Save image as…** and **Copy image**. You can also focus the image and press **Shift+F10** to open its menu. **Save image as…** is also available beside the size controls.
+
+Save opens the shared file picker, with folder navigation above the file list and a separate **File name** field above Save and Cancel. It writes the original image bytes at their full resolution, rather than the reduced on-screen preview. For SSH notebooks, the destination is on the project host and obeys the workspace's file permissions. Choose a new filename; existing files are never overwritten. A missing extension is filled in automatically, and the format is preserved without conversion.
 
 **Copy image** places the decoded image at its original resolution on the desktop clipboard, preserving colours and transparency, including when the kernel runs over SSH. Decoding and clipboard transfer run in the background under the existing image-memory limits. Copying does not save a file or modify the notebook.
 

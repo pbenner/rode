@@ -100,7 +100,9 @@ impl EditorApp {
                     });
                     ctx.request_repaint();
                 }
-                let width: f32 = if matches!(
+                let width: f32 = if file_dialog {
+                    720.
+                } else if matches!(
                     self.dialog,
                     Dialog::Sessions | Dialog::AgentSessions | Dialog::Tunnels | Dialog::NewTunnel
                 ) {
@@ -115,16 +117,18 @@ impl EditorApp {
                     540.
                 };
                 ui.set_width(width.min((ctx.content_rect().width() - 64.).max(1.)));
-                if matches!(
-                    self.dialog,
-                    Dialog::Folder
-                        | Dialog::SharedFolder
-                        | Dialog::Encrypted
-                        | Dialog::Tunnels
-                        | Dialog::NewTunnel
-                        | Dialog::Connect
-                        | Dialog::Slurm
-                ) {
+                if file_dialog
+                    || matches!(
+                        self.dialog,
+                        Dialog::Folder
+                            | Dialog::SharedFolder
+                            | Dialog::Encrypted
+                            | Dialog::Tunnels
+                            | Dialog::NewTunnel
+                            | Dialog::Connect
+                            | Dialog::Slurm
+                    )
+                {
                     // These forms own scrolling and keep their actions visible.
                     self.dialog_content(ui, ctx);
                 } else {

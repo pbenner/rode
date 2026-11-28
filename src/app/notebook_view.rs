@@ -1,11 +1,12 @@
 //! Native notebook cells, bounded outputs and workspace-owned Jupyter kernels.
 //!
-//! Cell identities and source/output versions, rather than positions, own kernel results and
+//! Cell identities, source revisions and immutable output values own results and
 //! render caches. Structured edits serialize through ordinary protected source saves; kernel
 //! cleanup follows project/interpreter/tab lifecycle and never affects persistent project
 //! terminals.
 use crate::sandbox::PlanExt as _;
 pub(super) mod export;
+mod output_image;
 mod settings;
 mod shutdowns;
 mod source;
@@ -23,15 +24,20 @@ pub(super) use shutdowns::Shutdowns;
 /// Decoded output-image state; a ready texture retains its shared decoded-memory lease.
 enum Picture {
     Pending,
-    Ready(egui::TextureHandle, Arc<crate::images::Lease>),
+    Ready(output_image::Image),
     Error(String),
+}
+/// A decode belongs to one immutable MIME value, not every later cell revision.
+struct CachedPicture {
+    identity: output_image::Identity,
+    picture: Picture,
 }
 #[derive(Clone)]
 /// Captured cell/output or Markdown request identity used to reject stale image decodes.
 enum Target {
     Output {
         uid: u64,
-        version: u64,
+        generation: u64,
         index: usize,
     },
     Markdown {
@@ -59,6 +65,8 @@ struct CellUi {
     height: f32,
     previewing: bool,
     preview: Option<markdown::Preview>,
+    /// Image presentation outlives texture eviction but follows output identity.
+    image_views: HashMap<usize, output_image::Presentation>,
 }
 impl Default for CellUi {
     fn default() -> Self {
@@ -67,6 +75,7 @@ impl Default for CellUi {
             height: 150.,
             previewing: true,
             preview: None,
+            image_views: HashMap::new(),
         }
     }
 }
@@ -90,7 +99,7 @@ pub(super) struct View {
     status: String,
     error: String,
     cells: HashMap<u64, CellUi>,
-    pictures: HashMap<(u64, u64, usize), Picture>,
+    pictures: HashMap<(u64, usize), CachedPicture>,
     display_ids: HashMap<String, Vec<(u64, u64, usize)>>,
     pending_clear: HashMap<u64, u64>,
     images: Arc<markdown::Images>,
@@ -243,7 +252,27 @@ impl View {
     }
     /// Release cached output textures for one cell after its output identity changes.
     fn invalidate_pictures(&mut self, uid: u64) {
-        self.pictures.retain(|(owner, _, _), _| *owner != uid);
+        self.pictures.retain(|(owner, _), _| *owner != uid);
+        if let Some(state) = self.cells.get_mut(&uid) {
+            state.image_views.clear();
+        }
+    }
+    /// Appended text and other outputs keep existing plots and their controls.
+    /// Only removed/replaced MIME values invalidate a decode or presentation.
+    fn prune_pictures(&mut self, uid: u64) {
+        let cell = self.book.cells.iter().find(|cell| cell.uid == uid);
+        self.pictures.retain(|(owner, index), cached| {
+            *owner != uid
+                || cell
+                    .and_then(|cell| cell.outputs().get(*index))
+                    .is_some_and(|output| cached.identity.matches(output))
+        });
+        if let Some(state) = self.cells.get_mut(&uid) {
+            state.image_views.retain(|index, presentation| {
+                cell.and_then(|cell| cell.outputs().get(*index))
+                    .is_some_and(|output| presentation.matches(output))
+            });
+        }
     }
     /// Drain decoded-image replies and accept only destinations whose cell/output tokens still match.
     fn pictures(&mut self, ctx: &egui::Context) {
@@ -251,33 +280,29 @@ impl View {
             match target {
                 Target::Output {
                     uid,
-                    version,
+                    generation,
                     index,
                 } => {
-                    if !self
+                    let output = self
                         .book
                         .cells
                         .iter()
-                        .any(|c| c.uid == uid && c.outputs_version == version)
-                    {
+                        .find(|cell| cell.uid == uid)
+                        .and_then(|cell| cell.outputs().get(index));
+                    let Some(cached) = self.pictures.get_mut(&(uid, index)).filter(|cached| {
+                        cached.identity.generation == generation
+                            && output.is_some_and(|output| cached.identity.matches(output))
+                    }) else {
                         continue;
-                    }
-                    let key = (uid, version, index);
-                    if !self.pictures.contains_key(&key) {
-                        continue;
-                    }
-                    let value = match result {
-                        Ok(decoded) => Picture::Ready(
-                            ctx.load_texture(
-                                format!("notebook-{uid}-{version}-{index}"),
-                                egui::ImageData::Color(decoded.pixels),
-                                Default::default(),
-                            ),
-                            decoded.lease,
-                        ),
+                    };
+                    cached.picture = match result {
+                        Ok(decoded) => Picture::Ready(output_image::Image::new(
+                            ctx,
+                            format!("notebook-{uid}-{generation}-{index}"),
+                            decoded,
+                        )),
                         Err(error) => Picture::Error(error),
                     };
-                    self.pictures.insert(key, value);
                 }
                 Target::Markdown { uid, token, uri } => {
                     if let Some(preview) = self
@@ -761,7 +786,7 @@ impl EditorApp {
                                     ));
                                 }
                             }
-                            view.invalidate_pictures(run.uid);
+                            view.prune_pictures(run.uid);
                         }
                         result
                     }
@@ -802,7 +827,7 @@ impl EditorApp {
                                 .map(|uids| {
                                     let changed = !uids.is_empty();
                                     for uid in uids {
-                                        view.invalidate_pictures(uid);
+                                        view.prune_pictures(uid);
                                     }
                                     changed
                                 })
@@ -837,7 +862,7 @@ impl EditorApp {
                                         index,
                                     ));
                                 }
-                                view.invalidate_pictures(run.uid);
+                                view.prune_pictures(run.uid);
                             }
                             result
                         }
@@ -968,5 +993,7 @@ impl EditorApp {
         });
     }
 }
+#[cfg(test)]
+mod pictures_tests;
 #[cfg(test)]
 mod tests;

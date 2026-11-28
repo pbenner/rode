@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -140,7 +141,30 @@ def execution(ui, source, original, label):
     assert len(original_image) > 2 * 1024 * 1024, "Plot must exceed the old transport/preview limit"
     image_path = ui.project_root / "exported-plot.png"
     image_control = f"notebook-output-image:{plot['uid']}:{output_index}"
+    pixels = base64.b64decode(original_image)
+    width, height = struct.unpack(">II", pixels[16:24])
+    ui.click("notebook-image-actual")
+    ui.value("notebook-image-zoom-value", "100")
+    ui.value("notebook-image-size", f"{width}x{height}")
+    ui.click("notebook-image-zoom-in")
+    ui.value("notebook-image-zoom-value", "125")
+    ui.value("notebook-image-size", f"{width * 1.25:.0f}x{height * 1.25:.0f}")
+    ui.click("notebook-image-zoom-out")
+    ui.value("notebook-image-zoom-value", "100")
+    ui.click("notebook-image-zoom")
+    ui.press("notebook-image-zoom", "a", ("Control_L",))
+    text("150")
+    ui.press("notebook-image-zoom", "Return")
+    ui.value("notebook-image-size", f"{width * 1.5:.0f}x{height * 1.5:.0f}")
+    ui.click("notebook-image-fit-width")
+    ui.resize(850, 560)
+    ui.control("notebook-image-zoom-in")
+    ui.click("notebook-image-fit")
+    ui.resize(1380, 900)
+    ui.control(image_control)
+    assert json.loads(source.read_text()) == book, "Image sizing changed the notebook"
     # Seed text so a stale image clipboard cannot satisfy the copy assertion.
+    ui.click(f"notebook-cell:{plot['uid']}")
     ui.copy(f"notebook-cell:{plot['uid']}", "".join(book["cells"][3]["source"]))
     ui.click(image_control, mouse_button=3)
     ui.control("notebook-image-menu-save")
@@ -182,10 +206,17 @@ def execution(ui, source, original, label):
     ui.click(image_control, mouse_button=3)
     screenshot(ui.window, label + "-image-menu.png")
     ui.click("notebook-image-menu-save")
-    ui.fill_path(str(image_path))
+    ui.value("file-dialog-path-value", f"demo-cell-4-output-{output_index + 1}.png")
+    ui.resize(850, 560)
+    ui.control("file-dialog-submit")
+    ui.control("file-dialog-hidden")
+    screenshot(ui.window, label + "-image-save.png")
+    ui.fill_path(image_path.name)
+    ui.value("file-picker-row", source)
     key("Return")
     ui.absent("file-dialog-path")
     ui.wait(image_path.exists, "Plot image was not saved on its project host")
+    ui.resize(1380, 900)
     assert image_path.read_bytes() == base64.b64decode(original_image), (
         "Export changed the original image"
     )

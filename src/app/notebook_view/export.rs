@@ -5,6 +5,8 @@
 use super::*;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+#[cfg(test)]
+mod layout_tests;
 
 /// A desktop clipboard request outlives tab switches and project changes, but
 /// never the window. One pending decode bounds repeated copy requests.

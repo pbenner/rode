@@ -5,12 +5,6 @@
 
 use super::*;
 
-#[derive(Clone, Copy)]
-enum ImageAction {
-    Save,
-    Copy,
-}
-
 impl EditorApp {
     /// Render cell controls, growing source editors and bounded outputs. Defer run/host
     /// actions until the document borrow ends so rendering never directly launches a process.
@@ -222,61 +216,45 @@ impl EditorApp {
                                 changed |= edit.changed;
                             }
                             if cell.kind() == "code" {
+                                state.image_views.retain(|index, presentation| {
+                                    cell.outputs().get(*index).is_some_and(|output| presentation.matches(output))
+                                });
                                 for (output_index, output) in cell.outputs().iter().take(state.output_limit).enumerate() {
                                     ui.add_space(6.);
                                     if output["data"].get("image/png").is_some() || output["data"].get("image/jpeg").is_some() {
-                                        let key = (uid, cell.outputs_version, output_index);
+                                        let key = (uid, output_index);
+                                        if view.pictures.get(&key).is_some_and(|cached| !cached.identity.matches(output)) {
+                                            view.pictures.remove(&key);
+                                        }
                                         if !view.pictures.contains_key(&key) && view.pictures.len() < 16 {
                                             let Some((data, image_path)) = image_bundle(&output["data"]) else {
                                                 ui.label("Image output exceeds its preview limit or has invalid data; the original is preserved.");
                                                 continue;
                                             };
-                                            view.pictures.insert(key, Picture::Pending);
+                                            view.pictures.insert(key, CachedPicture {
+                                                identity: output_image::Identity::new(output, cell.outputs_version),
+                                                picture: Picture::Pending,
+                                            });
                                             jobs.push(PictureJob {
-                                                target: Target::Output { uid, version: cell.outputs_version, index: output_index },
+                                                target: Target::Output { uid, generation: cell.outputs_version, index: output_index },
                                                 encoded: Some((data, image_path)),
                                                 path: String::new(),
                                                 cancel: Arc::new(AtomicBool::new(false))
                                             });
                                         }
-                                        match view.pictures.get(&key) {
-                                            Some(Picture::Ready(texture, _lease)) => {
-                                                let mut requested = None;
-                                                // A display update gets a new interaction identity,
-                                                // so an old menu cannot act on its replacement plot.
-                                                ui.push_id(("output-image", uid, cell.outputs_version, output_index), |ui| {
-                                                    let image = ui.add(egui::Image::new(texture).fit_to_original_size(1.).max_width(ui.available_width()).max_height(600.).sense(Sense::click()));
-                                                    if image.clicked() { image.request_focus(); }
-                                                    keyboard::target(ui, &format!("Notebook image, cell {}, output {}", at + 1, output_index + 1), &image);
-                                                    ui_probe::button(ui, "notebook-output-image", &image);
-                                                    ui_probe::button(ui, &format!("notebook-output-image:{uid}:{output_index}"), &image);
-                                                    keyboard::context_menu(&image, |ui| {
-                                                        let save = crate::keyboard::button(ui, "Save image as…");
-                                                        ui_probe::button(ui, "notebook-image-menu-save", &save);
-                                                        if save.clicked() {
-                                                            requested = Some(ImageAction::Save);
-                                                            ui.close();
-                                                        }
-                                                        let copy = ui.add_enabled(!copying_image, crate::keyboard::Button::new("Copy image"))
-                                                            .on_hover_text("Copy the image to the desktop clipboard at its original resolution.");
-                                                        ui_probe::button(ui, "notebook-image-menu-copy", &copy);
-                                                        if copy.clicked() {
-                                                            requested = Some(ImageAction::Copy);
-                                                            ui.close();
-                                                        }
-                                                    });
-                                                });
-                                                let save = crate::keyboard::small_button(ui, "Save image as…")
-                                                    .on_hover_text("Save the original image on the project host, at its full resolution.");
-                                                ui_probe::button(ui, &format!("notebook-save-image:{uid}:{output_index}"), &save);
-                                                if save.clicked() {
-                                                    requested = Some(ImageAction::Save);
-                                                }
+                                        match view.pictures.get(&key).map(|cached| &cached.picture) {
+                                            Some(Picture::Ready(image)) => {
+                                                let presentation = state.image_views.entry(output_index)
+                                                    .or_insert_with(|| output_image::Presentation::new(view.pictures[&key].identity.clone()));
+                                                // A replacement output gets a fresh menu identity.
+                                                let requested = ui.push_id(("output-image", uid, presentation.identity.generation, output_index), |ui| {
+                                                    presentation.show(ui, image, at + 1, uid, output_index, copying_image)
+                                                }).inner;
                                                 if let Some(requested) = requested {
                                                     match export::ImageExport::capture(id, &path, at + 1, output_index + 1, &output["data"]) {
                                                         Ok(snapshot) => match requested {
-                                                            ImageAction::Save => image_export = Some(snapshot),
-                                                            ImageAction::Copy => image_copy = Some(snapshot),
+                                                            output_image::Action::Save => image_export = Some(snapshot),
+                                                            output_image::Action::Copy => image_copy = Some(snapshot),
                                                         },
                                                         Err(error) => view.error = error.to_string(),
                                                     }
@@ -326,13 +304,15 @@ impl EditorApp {
                     state.preview = None;
                 }
             }
-            view.pictures.retain(|(uid, version, _), _| {
+            view.pictures.retain(|(uid, index), cached| {
                 visible.contains(uid)
                     && view
                         .book
                         .cells
                         .iter()
-                        .any(|c| c.uid == *uid && c.outputs_version == *version)
+                        .find(|cell| cell.uid == *uid)
+                        .and_then(|cell| cell.outputs().get(*index))
+                        .is_some_and(|output| cached.identity.matches(output))
             });
             if let Some(selected_action) = action.take() {
                 match selected_action {
