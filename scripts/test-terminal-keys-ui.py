@@ -274,7 +274,7 @@ def run():
                     NativeUI(window, process, log_path, state_path, root),
                 )
                 # The editor escape route must still work with terminal focus.
-                command("Terminal: Sessions and Slurm allocations")
+                command("Terminal: Manage sessions")
                 wait_for_ui_state(
                     process,
                     log_path,

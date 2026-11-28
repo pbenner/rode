@@ -45,6 +45,7 @@ fn service_startup_never_appends_to_a_redirected_log() {
             env: BTreeMap::new(),
             persistent: false,
             allocation: None,
+            execution_target: None,
         };
         assert!(request_once(&request, &launcher, &runtime).is_err());
         assert_eq!(

@@ -6,6 +6,7 @@
 //! terminals.
 use crate::sandbox::PlanExt as _;
 pub(super) mod export;
+mod settings;
 mod shutdowns;
 mod source;
 mod toolbar;
@@ -82,6 +83,7 @@ pub(super) struct View {
     kernel: Option<Kernel>,
     shutdowns: Shutdowns,
     execution_target: Option<crate::slurm::Target>,
+    pending_target: Option<Option<crate::slurm::Target>>,
     persistent: bool,
     environment: String,
     kernel_name: String,
@@ -120,6 +122,7 @@ impl View {
             kernel: None,
             shutdowns,
             execution_target: None,
+            pending_target: None,
             persistent: false,
             environment: String::new(),
             kernel_name,

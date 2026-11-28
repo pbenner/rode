@@ -90,6 +90,7 @@ impl Fixture {
         let response = self
             .rpc(&Request::Create {
                 allocation: None,
+                execution_target: None,
                 persistent,
                 id: id.clone(),
                 name: "Native test".into(),
@@ -375,6 +376,7 @@ fn an_unlinked_running_image_can_start_an_independent_native_service() {
     fixture.ids.push((id.clone(), policy.clone()));
     let request = Request::Create {
         allocation: None,
+        execution_target: None,
         id,
         policy,
         persistent: true,
@@ -547,8 +549,7 @@ fn persistence_changes_in_place_and_nonpersistent_sessions_end_only_after_the_la
 }
 
 #[test]
-fn interactive_allocation_waits_then_supplies_the_scheduler_environment_and_survives_reattachment()
-{
+fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_reattachment() {
     use rode::slurm;
     use std::os::unix::fs::PermissionsExt;
     let mut fixture = Fixture::new();
@@ -571,11 +572,12 @@ fn interactive_allocation_waits_then_supplies_the_scheduler_environment_and_surv
         ..Default::default()
     };
     let id = rode_session::new_id().unwrap();
-    let launch = settings.launch(&plan, &id).unwrap();
+    let launch = settings.reserve(&id).unwrap();
     let policy = sessions::fingerprint(&plan);
     let Response::Session(info) = fixture
         .rpc(&Request::Create {
             allocation: Some(launch.job_name.clone()),
+            execution_target: None,
             id: id.clone(),
             name: "Allocation test".into(),
             root: plan.root.clone(),
@@ -596,7 +598,8 @@ fn interactive_allocation_waits_then_supplies_the_scheduler_environment_and_surv
     };
     fixture.ids.push((id.clone(), policy.clone()));
     assert_eq!(info.allocation.as_deref(), Some(launch.job_name.as_str()));
-    let view = fixture.attach(&info);
+    let owner = info.clone();
+    let _progress = fixture.attach(&owner);
     let state = fixture.root.path().join("slurm-state");
     wait(|| state.join("job.json").exists());
     let queue = tools.join("squeue").to_string_lossy().into_owned();
@@ -609,6 +612,38 @@ fn interactive_allocation_waits_then_supplies_the_scheduler_environment_and_surv
             .unwrap_or_default()
             .contains("RUNNING")
     });
+    let target = slurm::Target {
+        id: "4242".into(),
+        name: owner.allocation.clone().unwrap(),
+        queue: queue.clone(),
+        runner: settings.runner.clone(),
+    };
+    let step = target.terminal_launch(&plan, "off").unwrap();
+    let id = rode_session::new_id().unwrap();
+    let Response::Session(info) = fixture
+        .rpc(&Request::Create {
+            allocation: Some(step.job_name),
+            execution_target: step.target,
+            id: id.clone(),
+            name: "Compute shell".into(),
+            root: plan.root.clone(),
+            policy: policy.clone(),
+            mode: plan.label().into(),
+            argv: step.argv,
+            initial_input: String::new(),
+            persistent: true,
+            env: BTreeMap::from([
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("SHELL".into(), shell.to_string_lossy().into()),
+            ]),
+        })
+        .unwrap()
+    else {
+        panic!()
+    };
+    fixture.ids.push((id.clone(), policy.clone()));
+    assert_eq!(info.execution_target, Some(target));
+    let view = fixture.attach(&info);
     view.send(b"printf 'ENV_%s_%s_%s_%s\\n' \"$SLURM_JOB_ID\" \"$SLURM_JOB_GPUS\" \"$SLURM_STEP_ID\" \"$CUDA_VISIBLE_DEVICES\"\n".to_vec()).unwrap();
     wait(|| view.contents().contains("ENV_4242_0,1_0_0,1"));
     fixture
@@ -624,6 +659,7 @@ fn interactive_allocation_waits_then_supplies_the_scheduler_environment_and_surv
     };
     let restored = infos.iter().find(|i| i.id == id).unwrap();
     assert_eq!(restored.allocation, info.allocation);
+    assert_eq!(restored.execution_target, info.execution_target);
     let first = fixture.attach(restored);
     let second = fixture.attach(restored);
     second
@@ -640,6 +676,51 @@ fn interactive_allocation_waits_then_supplies_the_scheduler_environment_and_surv
     wait(|| !second.is_alive());
     wait(|| state.join("ended").exists());
     assert!(state.join("cancelled").exists());
+}
+
+#[test]
+fn allocation_session_metadata_rejects_ambiguous_owners_and_invalid_targets() {
+    let fixture = Fixture::new();
+    let plan = fixture.plan();
+    let target = rode::slurm::Target {
+        id: "42".into(),
+        name: "external allocation".into(),
+        queue: "squeue".into(),
+        runner: "srun".into(),
+    };
+    for invalid in [
+        None,
+        Some(rode::slurm::Target {
+            id: "42_1".into(),
+            ..target.clone()
+        }),
+        Some(rode::slurm::Target {
+            name: "different job".into(),
+            ..target.clone()
+        }),
+    ] {
+        let request = Request::Create {
+            id: rode_session::new_id().unwrap(),
+            name: "Rejected allocation metadata".into(),
+            root: plan.root.clone(),
+            policy: sessions::fingerprint(&plan),
+            mode: plan.label().into(),
+            argv: vec!["/bin/true".into()],
+            initial_input: String::new(),
+            env: Default::default(),
+            persistent: false,
+            allocation: Some(target.name.clone()),
+            execution_target: invalid,
+        };
+        assert!(fixture.rpc(&request).is_err());
+    }
+    let Response::Sessions(infos) = fixture.rpc(&Request::List).unwrap() else {
+        panic!()
+    };
+    assert!(
+        infos.is_empty(),
+        "Rejected metadata must not start a session"
+    );
 }
 
 #[test]
@@ -690,7 +771,7 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
         };
         let id = rode_session::new_id().unwrap();
         let policy = sessions::fingerprint(&plan);
-        let launch = settings.reserve(&plan, &id).unwrap();
+        let launch = settings.reserve(&id).unwrap();
         let Response::Session(info) = fixture
             .rpc(&Request::Create {
                 id: id.clone(),
@@ -703,6 +784,7 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
                 persistent: true,
                 env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
                 allocation: Some(launch.job_name),
+                execution_target: None,
             })
             .unwrap()
         else {
@@ -781,7 +863,7 @@ fn notebook_reservations_survive_view_and_kernel_closure_until_explicit_release(
     };
     let id = rode_session::new_id().unwrap();
     let policy = sessions::fingerprint(&plan);
-    let launch = settings.reserve(&plan, &id).unwrap();
+    let launch = settings.reserve(&id).unwrap();
     let Response::Session(info) = fixture
         .rpc(&Request::Create {
             id: id.clone(),
@@ -794,6 +876,7 @@ fn notebook_reservations_survive_view_and_kernel_closure_until_explicit_release(
             persistent: true,
             env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
             allocation: Some(launch.job_name.clone()),
+            execution_target: None,
         })
         .unwrap()
     else {
@@ -1502,6 +1585,7 @@ fn concurrent_rode_clients_start_one_service_and_keep_independent_sessions() {
                 let response = fixture
                     .rpc(&Request::Create {
                         allocation: None,
+                        execution_target: None,
                         persistent: true,
                         id: id.clone(),
                         name: "Terminal 1".into(),
@@ -1550,6 +1634,7 @@ fn new_sessions_activate_the_environment_after_shell_startup_but_reattach_does_n
     let response = fixture
         .rpc(&Request::Create {
             allocation: None,
+            execution_target: None,
             persistent: true,
             id: id.clone(),
             name: "Environment test".into(),
@@ -1601,6 +1686,7 @@ fn immediate_restart_after_ending_the_last_terminal_is_safe_and_create_is_idempo
         let replay = fixture
             .rpc(&Request::Create {
                 allocation: None,
+                execution_target: None,
                 persistent: true,
                 id: info.id.clone(),
                 name: "Must not replace the original".into(),

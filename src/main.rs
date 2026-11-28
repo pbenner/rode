@@ -60,6 +60,7 @@ fn main() -> eframe::Result {
                 | "--agent-undo"
                 | "--mise-launch"
                 | "--slurm-step"
+                | "--slurm-terminal"
                 | "--compute-step"
                 | "--compute-runtime"
                 | "--process"

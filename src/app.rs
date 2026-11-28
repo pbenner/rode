@@ -73,6 +73,7 @@ mod sandbox_presets;
 mod saved_connections;
 mod sessions;
 mod sidebar;
+mod slurm_view;
 mod terminal_colors;
 mod tool_windows;
 mod tools;
@@ -216,6 +217,7 @@ pub struct EditorApp {
     explorer_state: explorer::State,
     terminal: Option<Terminal>,
     sessions: sessions::Sessions,
+    slurm: slurm_view::State,
     tunnels: tunnels::Tunnels,
     ssh_master: Option<Terminal>,
     file_browser: file_browser::State,
@@ -343,6 +345,7 @@ impl EditorApp {
             explorer_state: Default::default(),
             terminal: None,
             sessions: Default::default(),
+            slurm: Default::default(),
             tunnels: tunnels::Tunnels::load(storage, &mut warnings),
             ssh_master: None,
             file_browser: Default::default(),

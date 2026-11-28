@@ -174,6 +174,11 @@ impl Terminal {
     pub fn set_visible(&self, visible: bool) {
         self.visible.store(visible, Ordering::Release);
     }
+    /// The native host has acknowledged this attachment, so disabling
+    /// persistence cannot race ahead of registering its lifetime lease.
+    pub(crate) fn attached(&self) -> bool {
+        self.is_alive() && self.backend.attached()
+    }
     /// Return the persistent-service lifetime state observed by this native attachment.
     pub fn persistent(&self) -> bool {
         self.backend.persistent()
@@ -232,7 +237,11 @@ impl Terminal {
             let mut buffer = [0u8; 8192];
             let mut native_started = false;
             loop {
-                if let Protocol::Framed(read_persistent) = &read_protocol {
+                if let Protocol::Framed {
+                    persistent: read_persistent,
+                    ready,
+                } = &read_protocol
+                {
                     let result = if native_started {
                         rode_session::read_stream(&mut reader)
                     } else {
@@ -261,6 +270,7 @@ impl Terminal {
                         }
                     };
                     native_started = true;
+                    ready.store(true, Ordering::Release);
                     if let Ok(mut parser) = read_parser.lock() {
                         match kind {
                             b'S' if bytes.len() == 4 => {

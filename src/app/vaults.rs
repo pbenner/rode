@@ -603,7 +603,14 @@ impl EditorApp {
     /// controller cleanup before sending lock; failures never publish a locked state.
     pub(super) fn poll_vaults(&mut self, ctx: &egui::Context) {
         if self.vaults.locking && !self.vaults.lock_sent && self.vaults.close_views {
-            match self.sessions.close_for_lock(&mut self.terminal) {
+            let root = self.session_plan().root;
+            match if self.sessions.starting || self.sessions.persistence_pending {
+                Ok(false)
+            } else {
+                self.slurm
+                    .close_for_lock(&root)
+                    .and_then(|()| self.sessions.close_for_lock(&mut self.terminal))
+            } {
                 Ok(closed) => self.vaults.close_views = !closed,
                 Err(error) => {
                     self.abort_encrypted_lock(&error);

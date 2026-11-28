@@ -350,6 +350,7 @@ fn native_service_state_and_home_less_terminal_requests_stay_in_the_host_home() 
         initial_input: String::new(),
         persistent: true,
         allocation: None,
+        execution_target: None,
     };
     assert!(matches!(rpc(&request), Response::Session(_)));
     let temporary = home.path().join(".cache/rode/tmp");

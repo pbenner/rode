@@ -81,32 +81,30 @@ def run():
             (state / "ended").write_text("released")
     if program == "srun":
         args = sys.argv[1:]
-        if args[0].startswith("--jobid="):
-            assert args[:5] == [
-                "--jobid=4242",
-                "--overlap",
-                "--export=ALL",
-                "--nodes=1",
-                "--ntasks=1",
-            ]
-            assert record.exists() and json.loads(record.read_text())["state"] == "RUNNING"
-            assert "SLURM_JOB_ID" not in os.environ
-            assert not any(key.startswith(("SALLOC_", "SRUN_")) for key in os.environ)
-            os.environ["SLURM_JOB_ID"] = "4242"
-            (state / "step.json").write_text(json.dumps(args[:5]))
-            command = args[5:]
-        else:
-            assert args[:4] == ["--export=ALL", "--nodes=1", "--ntasks=1", "--pty"]
-            assert os.environ["SLURM_JOB_ID"] == "4242"
-            command = args[4:]
+        terminal = args[0] == "--pty"
+        if terminal:
+            args = args[1:]
+        assert args[:5] == [
+            "--jobid=4242",
+            "--overlap",
+            "--export=ALL",
+            "--nodes=1",
+            "--ntasks=1",
+        ]
+        assert record.exists() and json.loads(record.read_text())["state"] == "RUNNING"
+        assert "SLURM_JOB_ID" not in os.environ
+        assert not any(key.startswith(("SALLOC_", "SRUN_")) for key in os.environ)
+        (state / "step.json").write_text(json.dumps(args[:5]))
+        command = args[5:]
         os.environ.update(
+            SLURM_JOB_ID="4242",
+            SLURM_JOBID="4242",
+            SLURM_JOB_GPUS="0,1",
             SLURM_STEP_ID="0",
             SLURM_STEP_GPUS="0,1",
             SLURM_GPUS_ON_NODE="2",
             CUDA_VISIBLE_DEVICES="0,1",
         )
-        if not args[0].startswith("--jobid="):
-            os.execvpe(command[0], command, os.environ)
         child = subprocess.Popen(command, start_new_session=True)
 
         def end_step(_signal=None, _frame=None):

@@ -217,7 +217,7 @@ with fixture_directory(prefix="rode-workspace-ui-") as base:
                 process,
                 log_path,
                 state_for(child),
-                "Terminal: Sessions and Slurm allocations",
+                "Terminal: Manage sessions",
             )
             driver(child).layout(
                 lambda state: state.get("session_ids") is not None, "Session dialog did not load"
@@ -332,7 +332,7 @@ with fixture_directory(prefix="rode-workspace-ui-") as base:
                 process,
                 log_path,
                 state_for(terminal_window),
-                "Terminal: Sessions and Slurm allocations",
+                "Terminal: Manage sessions",
             )
             driver(terminal_window).layout(
                 lambda state: state.get("session_ids") is not None, "Session dialog did not load"
@@ -385,7 +385,7 @@ with fixture_directory(prefix="rode-workspace-ui-") as base:
                 process,
                 log_path,
                 state_for(chat_window),
-                "Terminal: Sessions and Slurm allocations",
+                "Terminal: Manage sessions",
             )
             driver(chat_window).layout(
                 lambda state: state.get("session_ids") is not None, "Session dialog did not load"

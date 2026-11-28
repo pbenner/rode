@@ -109,7 +109,6 @@ impl EditorApp {
             | Command::Terminal
             | Command::CopyTerminal
             | Command::Sidebar
-            | Command::Slurm
             | Command::Explorer
             | Command::Find
             | Command::Shortcuts

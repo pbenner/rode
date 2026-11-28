@@ -330,6 +330,7 @@ fn terminal_request(operation: &Operation) -> Result<crate::Request> {
         env,
         persistent: *persistent,
         allocation: allocation.as_ref().map(|launch| launch.job_name.clone()),
+        execution_target: allocation.as_ref().and_then(|launch| launch.target.clone()),
     })
 }
 

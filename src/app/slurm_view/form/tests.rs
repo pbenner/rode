@@ -28,9 +28,9 @@ fn slurm_remembers_its_own_mode_without_bypassing_an_unavailable_sandbox() {
                 app.workbench.save_terminal_sandbox(terminal_mode);
                 app.workbench.save_slurm_sandbox(slurm_mode);
                 // Observe opening the form without starting scheduler discovery.
-                app.sessions.slurm_busy = true;
+                app.slurm.busy = true;
                 app.open_slurm(&ctx);
-                assert_eq!(app.sessions.allocation_sandbox, slurm_mode);
+                assert_eq!(app.slurm.sandboxed, slurm_mode);
                 assert_eq!(app.workbench.terminal_sandbox(), terminal_mode);
                 assert_eq!(app.workbench.slurm_sandbox(), slurm_mode);
                 let plan = app.slurm_allocation_plan();
@@ -53,7 +53,7 @@ fn allocation_modes_capture_the_selected_policy_and_preserve_the_project_plan() 
     let mut app = app(&ctx, true, true);
     let project = app.session_plan();
     for sandboxed in [false, true] {
-        app.sessions.allocation_sandbox = sandboxed;
+        app.slurm.sandboxed = sandboxed;
         let plan = app.slurm_allocation_plan().unwrap();
         assert_eq!(plan.root, project.root);
         assert_eq!(plan.active, sandboxed);
@@ -78,7 +78,7 @@ fn allocation_controls_show_both_modes_and_block_unavailable_or_busy_launches() 
                 let path = directory.path().join("allocation.json");
                 let ctx = egui::Context::default();
                 let mut app = app(&ctx, true, active);
-                app.sessions.allocation_sandbox = true;
+                app.slurm.sandboxed = true;
                 app.sessions.starting = busy;
                 let preferred = app.workbench.terminal_sandbox();
                 let slurm_preferred = app.workbench.slurm_sandbox();
@@ -111,9 +111,7 @@ fn allocation_controls_show_both_modes_and_block_unavailable_or_busy_launches() 
                 let control = |name| controls.iter().find(|b| b["name"] == name).unwrap();
                 assert_eq!(control("slurm-mode-sandbox")["enabled"], active && !busy);
                 assert_eq!(control("slurm-mode-host")["enabled"], !busy);
-                for name in ["slurm-allocate", "slurm-reserve"] {
-                    assert_eq!(control(name)["enabled"], active && !busy);
-                }
+                assert_eq!(control("slurm-create")["enabled"], active && !busy);
                 let rect = &control("slurm-mode-host")["rect"];
                 let point = egui::pos2(
                     (rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap()) as f32 / 2.,
@@ -134,7 +132,7 @@ fn allocation_controls_show_both_modes_and_block_unavailable_or_busy_launches() 
                     );
                 }
                 let snapshot = render(&mut app, vec![]);
-                assert_eq!(app.sessions.allocation_sandbox, busy);
+                assert_eq!(app.slurm.sandboxed, busy);
                 assert!(
                     snapshot["buttons"]
                         .as_array()
@@ -150,15 +148,13 @@ fn allocation_controls_show_both_modes_and_block_unavailable_or_busy_launches() 
                                 })
                             ))
                 );
-                for name in ["slurm-allocate", "slurm-reserve"] {
-                    let button = snapshot["buttons"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|b| b["name"] == name)
-                        .unwrap();
-                    assert_eq!(button["enabled"], !busy);
-                }
+                let button = snapshot["buttons"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|b| b["name"] == "slurm-create")
+                    .unwrap();
+                assert_eq!(button["enabled"], !busy);
                 assert_eq!(app.workbench.terminal_sandbox(), preferred);
                 assert_eq!(app.workbench.slurm_sandbox(), slurm_preferred);
                 assert_eq!(app.session_plan().active, active);
@@ -215,8 +211,8 @@ fn allocation_footer_stays_visible_with_expanded_options_errors_and_scaled_windo
             // centring them in unused viewport space. Text fields share their
             // row's control height even when the interface is zoomed out.
             let (snapshot, output) = render(&mut app, large, vec![]);
-            let actions = control(&snapshot, "slurm-allocate");
-            let lifetime = control(&snapshot, "slurm-lifetime");
+            let actions = control(&snapshot, "slurm-create");
+            let lifetime = control(&snapshot, "slurm-keep");
             assert!(
                 actions.top() - lifetime.bottom() <= 2. * actions.height(),
                 "Detached footer at {theme}/{scale}: {lifetime:?}, {actions:?}"
@@ -231,7 +227,7 @@ fn allocation_footer_stays_visible_with_expanded_options_errors_and_scaled_windo
             }
             // Open real disclosure controls before resizing, so retained grid
             // widths and long content exercise the same modal as native input.
-            for name in ["slurm-lifetime", "slurm-advanced"] {
+            for name in ["slurm-advanced"] {
                 let (snapshot, _) = render(&mut app, large, vec![]);
                 let point = control(&snapshot, name).center();
                 for pressed in [true, false] {
@@ -250,8 +246,8 @@ fn allocation_footer_stays_visible_with_expanded_options_errors_and_scaled_windo
                     );
                 }
             }
-            app.sessions.slurm_error = "Scheduler temporarily unavailable. ".repeat(20);
-            app.sessions.allocation_error = "Invalid allocation setting. ".repeat(20);
+            app.slurm.error = "Scheduler temporarily unavailable. ".repeat(20);
+            app.slurm.form_error = "Invalid allocation setting. ".repeat(20);
             for size in [
                 large,
                 egui::vec2(850., 560.),
@@ -263,8 +259,7 @@ fn allocation_footer_stays_visible_with_expanded_options_errors_and_scaled_windo
                 }
                 let (snapshot, output) = render(&mut app, size, vec![]);
                 let viewport = ctx.content_rect().shrink(8.);
-                let buttons = ["slurm-allocate", "slurm-reserve", "slurm-close"]
-                    .map(|name| control(&snapshot, name));
+                let buttons = ["slurm-create", "slurm-close"].map(|name| control(&snapshot, name));
                 for (index, rect) in buttons.iter().enumerate() {
                     assert!(
                         viewport.contains_rect(*rect),
@@ -290,8 +285,7 @@ fn allocation_footer_stays_visible_with_expanded_options_errors_and_scaled_windo
                 }
                 for shape in &output.shapes {
                     if let egui::Shape::Text(text) = &shape.shape
-                        && ["Allocate in new terminal", "Reserve for notebooks", "Close"]
-                            .contains(&text.galley.text())
+                        && ["Create allocation", "Close"].contains(&text.galley.text())
                     {
                         let bounds = egui::Rect::from_min_size(text.pos, text.galley.size());
                         assert!(
@@ -304,15 +298,15 @@ fn allocation_footer_stays_visible_with_expanded_options_errors_and_scaled_windo
             }
             // Submitting invalid input must reveal feedback even when the
             // expanded form is scrolled away from the validation message.
-            app.sessions.slurm_error.clear();
-            app.sessions.allocation_error.clear();
-            app.sessions.allocation_draft.time = "2:99".into();
+            app.slurm.error.clear();
+            app.slurm.form_error.clear();
+            app.slurm.draft.time = "2:99".into();
             let size = egui::vec2(850., 560.);
             for _ in 0..5 {
                 render(&mut app, size, vec![]);
             }
             let (snapshot, _) = render(&mut app, size, vec![]);
-            let point = control(&snapshot, "slurm-allocate").center();
+            let point = control(&snapshot, "slurm-create").center();
             for pressed in [true, false] {
                 render(
                     &mut app,
@@ -332,11 +326,11 @@ fn allocation_footer_stays_visible_with_expanded_options_errors_and_scaled_windo
                 render(&mut app, size, vec![]);
             }
             let (_, output) = render(&mut app, size, vec![]);
-            assert!(!app.sessions.allocation_error.is_empty());
+            assert!(!app.slurm.form_error.is_empty());
             assert!(
                 output.shapes.iter().any(|shape| {
                     if let egui::Shape::Text(text) = &shape.shape {
-                        text.galley.text() == app.sessions.allocation_error
+                        text.galley.text() == app.slurm.form_error
                             && shape.clip_rect.contains_rect(egui::Rect::from_min_size(
                                 text.pos,
                                 text.galley.size(),
@@ -346,7 +340,7 @@ fn allocation_footer_stays_visible_with_expanded_options_errors_and_scaled_windo
                     }
                 }),
                 "Validation feedback is hidden at {theme}/{scale}: {}",
-                app.sessions.allocation_error
+                app.slurm.form_error
             );
         }
     }

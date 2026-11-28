@@ -13,19 +13,28 @@ struct Spec {
     root: String,
     prefix: Vec<String>,
     python: String,
-    debugger: bool,
+    runtime: Runtime,
     helper: String,
     digest: String,
     architecture: String,
 }
 
+/// The CLI entry point fixes runtime kind before any captured metadata is used.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Runtime {
+    Notebook,
+    Debugger,
+    Terminal,
+}
+
 /// Capture a native compute invocation. The scheduler host hashes the helper at launch,
 /// then the compute node verifies its shared copy before executing any helper code.
-pub fn argv(
+pub(super) fn argv(
     target: &super::Target,
     plan: &crate::sandbox::Plan,
     python: &str,
-    debugger: bool,
+    runtime: Runtime,
 ) -> Result<Vec<String>> {
     let mut compute_plan = compute_plan(plan)?;
     let helper = match &compute_plan.native_helper {
@@ -38,14 +47,19 @@ pub fn argv(
         root: plan.root.clone(),
         prefix: compute_plan.execution_prefix(python)?,
         python: python.into(),
-        debugger,
+        runtime,
         helper: helper.clone(),
         digest: String::new(),
         architecture: String::new(),
     };
     let encoded = serde_json::to_string(&spec)?;
     parse(std::slice::from_ref(&encoded))?;
-    Ok(vec![helper, "--slurm-step".into(), encoded])
+    let entry = if matches!(runtime, Runtime::Terminal) {
+        "--slurm-terminal"
+    } else {
+        "--slurm-step"
+    };
+    Ok(vec![helper, entry.into(), encoded])
 }
 
 /// Replace a desktop-only retained image with the shared headless helper before
@@ -149,7 +163,21 @@ fn scheduler_environment() -> BTreeMap<String, String> {
 
 /// Revalidate the allocation on the scheduler host and replace this process with srun.
 pub fn step(arguments: &[String]) -> Result<()> {
+    launch_step(arguments, false)
+}
+
+/// Terminal steps use the same identity, helper and compute-policy verification
+/// as kernels, adding a PTY only for the explicitly selected login shell.
+pub fn terminal(arguments: &[String]) -> Result<()> {
+    launch_step(arguments, true)
+}
+
+fn launch_step(arguments: &[String], terminal: bool) -> Result<()> {
     let mut spec = parse(arguments)?;
+    ensure!(
+        matches!(spec.runtime, Runtime::Terminal) == terminal,
+        "Slurm runtime does not match its helper entry point"
+    );
     let root = crate::files::expand_home(&spec.root).canonicalize()?;
     let environment = scheduler_environment();
     let mut query = Command::new(crate::command::resolve_program(&root, &spec.target.queue));
@@ -206,23 +234,25 @@ pub fn step(arguments: &[String]) -> Result<()> {
         digest = quote(&spec.digest),
         spec = quote(&serde_json::to_string(&spec)?),
     );
-    Err(
-        Command::new(crate::command::resolve_program(&root, &spec.target.runner))
-            .args([
-                format!("--jobid={}", spec.target.id),
-                "--overlap".into(),
-                "--export=ALL".into(),
-                "--nodes=1".into(),
-                "--ntasks=1".into(),
-                "/bin/sh".into(),
-                "-c".into(),
-                bootstrap,
-            ])
-            .current_dir(root)
-            .env_clear()
-            .envs(environment)
-            .exec(),
-    )
+    let mut command = Command::new(crate::command::resolve_program(&root, &spec.target.runner));
+    if terminal {
+        command.arg("--pty");
+    }
+    Err(command
+        .args([
+            format!("--jobid={}", spec.target.id),
+            "--overlap".into(),
+            "--export=ALL".into(),
+            "--nodes=1".into(),
+            "--ntasks=1".into(),
+            "/bin/sh".into(),
+            "-c".into(),
+            bootstrap,
+        ])
+        .current_dir(root)
+        .env_clear()
+        .envs(environment)
+        .exec())
     .context("Cannot start native Slurm step")
 }
 
@@ -247,8 +277,13 @@ pub fn compute(arguments: &[String], inside: bool) -> Result<()> {
         return Err(crate::command::from_argv(&argv)?.current_dir(root).exec())
             .context("Cannot apply compute sandbox");
     }
-    if spec.debugger {
+    if spec.runtime == Runtime::Debugger {
         return crate::debugger::bridge::coordinator();
+    }
+    if spec.runtime == Runtime::Terminal {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        return Err(Command::new(shell).arg("-l").current_dir(root).exec())
+            .context("Cannot start the allocated login shell");
     }
     let python = crate::project::python_path(&root, &spec.python);
     Err(Command::new(&python)

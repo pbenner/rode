@@ -486,42 +486,56 @@ impl EditorApp {
             let mut target = self.debugger.target.clone();
             let (queue, _) = self.slurm_programs();
             let runner = self.workbench.slurm_allocation().runner.clone();
-            crate::keyboard::ComboBox::new("debugger-execution-target", "Debugger execution target")
-                .selected_text(target.as_ref().map(|t| format!("Slurm job {}", t.id))
-                    .unwrap_or_else(|| "Project host".into()))
-                .show_ui(ui, |ui| {
-                crate::keyboard::selectable_value(ui, &mut target, None, "Project host");
-                if let Some(snapshot) = &self.sessions.slurm {
-                    for job in &snapshot.jobs {
-                        if job.state == "RUNNING" && job.id.bytes().all(|b| b.is_ascii_digit()) {
-                            crate::keyboard::selectable_value(ui,
-                                &mut target,
-                                Some(crate::slurm::Target {
-                                    id: job.id.clone(), name: job.name.clone(),
-                                    queue: queue.clone(), runner: runner.clone(),
-                                }),
-                                format!("Job {} · {}", job.id, job.nodes),
-                            );
-                        }
-                    }
-                }
-            }).response.on_hover_text("The coordinator, adapter and launched program run together on this target. Changing it detaches persistent work; Start creates a new debugger.");
+            ui.add_enabled_ui(!self.debugger_active(), |ui| {
+                super::slurm_view::target_picker(
+                    ui,
+                    "debugger-execution-target",
+                    &mut target,
+                    self.slurm.snapshot.as_ref(),
+                    (&queue, &runner),
+                    "debugger-target",
+                )
+            });
             if target != self.debugger.target {
-                if let Some(client) = self.debugger.client.as_mut().filter(|c| c.lifetime_pending()) {
-                    client.error = "Wait for submitted debugger changes before changing execution targets".into();
+                if let Some(client) = self
+                    .debugger
+                    .client
+                    .as_mut()
+                    .filter(|c| c.lifetime_pending())
+                {
+                    client.error =
+                        "Wait for submitted debugger changes before changing execution targets"
+                            .into();
                 } else {
                     self.leave_debugger();
                     self.debugger.client = None;
                     self.debugger.target = target;
                 }
             }
-            if ui.add_enabled(!self.sessions.slurm_busy, crate::keyboard::Button::new("Refresh targets")).clicked() {
+            if ui
+                .add_enabled(
+                    !self.slurm.busy,
+                    crate::keyboard::Button::new("Refresh targets"),
+                )
+                .clicked()
+            {
                 self.refresh_slurm(None, ctx);
             }
-            let on = self.debugger.client.as_ref().map_or(self.debugger.persistent, Client::persistent);
+            let on = self
+                .debugger
+                .client
+                .as_ref()
+                .map_or(self.debugger.persistent, Client::persistent);
             let persist = ui.add_enabled(
-                self.debugger.client.as_ref().is_none_or(|c| !c.lifetime_pending()),
-                crate::keyboard::Button::new(if on { "Persist debugger: on" } else { "Persist debugger: off" }),
+                self.debugger
+                    .client
+                    .as_ref()
+                    .is_none_or(|c| !c.lifetime_pending()),
+                crate::keyboard::Button::new(if on {
+                    "Persist debugger: on"
+                } else {
+                    "Persist debugger: off"
+                }),
             );
             ui_probe::button(ui, "debugger-persist", &persist);
             if persist.clicked() {
@@ -537,10 +551,17 @@ impl EditorApp {
             if crate::keyboard::small_button(ui, "Running debuggers…").clicked() {
                 self.open_sessions(ctx);
             }
-            if on && ui.add_enabled(
-                self.debugger.client.as_ref().is_none_or(|c| !c.lifetime_pending()),
-                crate::keyboard::Button::new("Detach debugger").small(),
-            ).clicked() {
+            if on
+                && ui
+                    .add_enabled(
+                        self.debugger
+                            .client
+                            .as_ref()
+                            .is_none_or(|c| !c.lifetime_pending()),
+                        crate::keyboard::Button::new("Detach debugger").small(),
+                    )
+                    .clicked()
+            {
                 self.leave_debugger();
             }
         });

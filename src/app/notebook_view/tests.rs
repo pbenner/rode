@@ -776,7 +776,10 @@ fn toolbar_is_compact_and_expanded_settings_leave_a_separated_cell_viewport() {
     for theme in ["atelier-dark", "atelier-light"] {
         for width in [320., 650., 1100.] {
             for scale in [1., 1.5, 2.] {
+                let directory = tempfile::tempdir().unwrap();
+                let state_path = directory.path().join("kernel-settings.json");
                 let ctx = egui::Context::default();
+                ui_probe::install_at(&ctx, state_path.clone());
                 let cc = eframe::CreationContext::_new_kittest(ctx.clone());
                 let mut app = EditorApp::new(
                     &cc,
@@ -788,6 +791,8 @@ fn toolbar_is_compact_and_expanded_settings_leave_a_separated_cell_viewport() {
                 ctx.set_pixels_per_point(scale);
                 app.new_notebook();
                 let mut view = app.documents[0].take_notebook().unwrap();
+                view.kernel_name =
+                    "Research kernel with a deliberately long display name ".repeat(10);
                 let mut closed_height = 0.;
                 for expanded in [false, true] {
                     view.settings_open = expanded;
@@ -822,6 +827,40 @@ fn toolbar_is_compact_and_expanded_settings_leave_a_separated_cell_viewport() {
                             );
                         } else {
                             assert!(body.top() - top <= closed_height + 260.);
+                            if width >= 650. {
+                                let state: serde_json::Value =
+                                    serde_json::from_slice(&std::fs::read(&state_path).unwrap())
+                                        .unwrap();
+                                let controls = state["buttons"].as_array().unwrap();
+                                let fields: Vec<[f32; 4]> =
+                                    ["notebook-target", "notebook-python", "notebook-kernel"]
+                                        .into_iter()
+                                        .map(|name| {
+                                            let field = controls
+                                                .iter()
+                                                .find(|field| field["name"] == name)
+                                                .unwrap_or_else(|| {
+                                                    panic!("Missing {name}: {state}")
+                                                });
+                                            serde_json::from_value(field["rect"].clone()).unwrap()
+                                        })
+                                        .collect();
+                                for field in &fields {
+                                    assert!(
+                                        (field[0] - fields[0][0]).abs() < 1.
+                                            && (field[2] - fields[0][2]).abs() < 1.,
+                                        "Unaligned kernel selectors: {theme}/{width}/{scale}: {fields:?}"
+                                    );
+                                    assert!(
+                                        field[2] - field[0] <= 261.,
+                                        "Long selection widened the form: {field:?}"
+                                    );
+                                }
+                                assert!(
+                                    fields[0][3] <= fields[1][1] && fields[1][3] <= fields[2][1],
+                                    "Execution fields must follow target, environment, kernel order"
+                                );
+                            }
                         }
                         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                             egui::Shape::Rect(rect) if rect.fill == app.themes.active().palette.panel

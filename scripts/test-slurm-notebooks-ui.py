@@ -101,10 +101,12 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             ui = project_ui(process, env, root, log.name)
             window = ui.window
             command = ui.command
-            command("Terminal: Allocate Slurm resources")
+            command("Slurm: Manage allocations")
+            ui.click("slurm-new")
+            ui.click("slurm-keep")
             ui.value("slurm-execution-mode", "outside_sandbox")
             screenshot(window, "reserve-form.png")
-            ui.click("slurm-reserve")
+            ui.click("slurm-create")
             wait_for(lambda: (state / "job.json").exists(), "Reserve button did not submit")
             wait_for(
                 lambda: json.loads((state / "job.json").read_text())["state"] == "RUNNING",
@@ -180,6 +182,8 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             marker.unlink()
             ui.click("notebook-target")
             ui.click("notebook-target:host")
+            ui.value("notebook-target-value", "4242")
+            ui.click("notebook-target-confirm")
             ui.value("notebook-target-value", "host")
             command("Notebook: Run all cells")
             wait_for(marker.exists, "Host kernel did not start after changing target")

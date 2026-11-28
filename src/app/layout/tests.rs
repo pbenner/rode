@@ -698,7 +698,10 @@ fn document_terminal_and_dialog_buttons_align_at_multiple_sizes_and_scales() {
                             );
                             if scene == "terminal" {
                                 let persist = button_frame(&output, "Persist: off").0;
-                                let mut labels = vec!["Slurm…", "New terminal"];
+                                let mut labels = vec!["New terminal"];
+                                if !button_frames(&output, "Slurm…").is_empty() {
+                                    labels.push("Slurm…");
+                                }
                                 if button_frames(&output, "More").is_empty() {
                                     labels.extend(["Copy", "Sessions", "Detach session"]);
                                 } else {

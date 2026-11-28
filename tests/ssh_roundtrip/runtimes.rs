@@ -530,7 +530,7 @@ pub(super) fn interactive_allocation_roundtrip(remote: &Remote, plan: &rode::san
         ..Default::default()
     };
     let runtime = root.parent().unwrap().join("slurm-runtime");
-    for reserve in [false, true] {
+    for persistent in [false, true] {
         if state.join("ended").exists() {
             fs::remove_file(state.join("ended")).unwrap();
         }
@@ -546,12 +546,8 @@ pub(super) fn interactive_allocation_roundtrip(remote: &Remote, plan: &rode::san
                         plan: Box::new(plan.clone()),
                         policy: rode::sessions::fingerprint(plan),
                         python: "off".into(),
-                        persistent: reserve,
-                        allocation: Some(if reserve {
-                            settings.reserve(plan, &id).unwrap()
-                        } else {
-                            settings.launch(plan, &id).unwrap()
-                        }),
+                        persistent,
+                        allocation: Some(settings.reserve(&id).unwrap()),
                     },
                     directory: Some(runtime.to_string_lossy().into()),
                 },
@@ -563,18 +559,79 @@ pub(super) fn interactive_allocation_roundtrip(remote: &Remote, plan: &rode::san
         let rode_session::Response::Session(info) = &reply.response else {
             panic!()
         };
-        assert_eq!(info.allocation, Some(format!("rode-{id}")));
+        assert_eq!(info.allocation, Some(rode::slurm::owner_name(&id)));
         let view = native_attach(remote, &reply, info);
-        if reserve {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !view.contents().contains("is ready") {
+            assert!(
+                view.is_alive() && Instant::now() < deadline,
+                "Reservation did not start: {}",
+                view.contents()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Shared terminal steps use the verified compute helper on both
+        // SSH backends; closing the shell must preserve the reservation.
+        let target = rode::slurm::Target {
+            id: "4242".into(),
+            name: info.allocation.clone().unwrap(),
+            queue: tools.join("squeue").to_string_lossy().into(),
+            runner: settings.runner.clone(),
+        };
+        let response = remote
+            .request(&Request::Tool {
+                request: rode::project::Request::Sessions {
+                    root: plan.root.clone(),
+                    directory: Some(runtime.to_string_lossy().into()),
+                    operation: rode::sessions::Operation::Create {
+                        id: rode_session::new_id().unwrap(),
+                        name: "Shared compute shell".into(),
+                        plan: Box::new(plan.clone()),
+                        policy: rode::sessions::fingerprint(plan),
+                        python: "off".into(),
+                        environment: Default::default(),
+                        persistent: false,
+                        allocation: Some(target.terminal_launch(plan, "off").unwrap()),
+                    },
+                },
+            })
+            .unwrap();
+        let Some(rode::project::Response::Sessions(step_reply)) = response.tool else {
+            panic!()
+        };
+        let rode_session::Response::Session(step_info) = &step_reply.response else {
+            panic!()
+        };
+        assert_eq!(step_info.execution_target, Some(target));
+        let step = native_attach(remote, &step_reply, step_info);
+        terminal_ui::wait_for_prompt(&step);
+        step.send(
+            b"printf 'SHARED_STEP_%s_%s\\n' \"$SLURM_JOB_ID\" \"$CUDA_VISIBLE_DEVICES\"\n".to_vec(),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !step.contents().contains("SHARED_STEP_4242_0,1") {
+            assert!(
+                step.is_alive() && Instant::now() < deadline,
+                "{}",
+                step.contents()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        step.send(b"exit\n".to_vec()).unwrap();
+        while step.is_alive() {
+            assert!(
+                Instant::now() < deadline,
+                "Shared compute shell did not exit"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            view.is_alive() && state.join("job.json").exists(),
+            "Closing a shared shell released its allocation"
+        );
+        if persistent {
             let deadline = Instant::now() + Duration::from_secs(10);
-            while !view.contents().contains("is ready") {
-                assert!(
-                    view.is_alive() && Instant::now() < deadline,
-                    "Reservation did not start: {}",
-                    view.contents()
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            }
             remote
                 .request(&Request::Tool {
                     request: rode::project::Request::Sessions {
@@ -595,32 +652,15 @@ pub(super) fn interactive_allocation_roundtrip(remote: &Remote, plan: &rode::san
                 );
                 std::thread::sleep(Duration::from_millis(20));
             }
-            drop(view); // Close the SSH allocation channel without explicit cancellation.
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while state.join("job.json").exists() || !state.join("ended").exists() {
-                assert!(
-                    Instant::now() < deadline,
-                    "Nonpersistent SSH reservation survived its last view"
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        } else {
-            terminal_ui::wait_for_prompt(&view);
-            view.send(b"printf 'SSH_SLURM_%s_%s_%s\\n' \"$SLURM_JOB_ID\" \"$SLURM_STEP_ID\" \"$CUDA_VISIBLE_DEVICES\"\n".to_vec()).unwrap();
-            let end = Instant::now() + Duration::from_secs(10);
-            while !view.contents().contains("SSH_SLURM_4242_0_0,1") {
-                assert!(
-                    view.is_alive() && Instant::now() < end,
-                    "{}",
-                    view.contents()
-                );
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            view.send(b"exit\n".to_vec()).unwrap();
-            while view.is_alive() {
-                assert!(Instant::now() < end, "SSH allocation did not exit");
-                std::thread::sleep(Duration::from_millis(25));
-            }
+        }
+        drop(view); // Close the SSH allocation channel without explicit cancellation.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.join("job.json").exists() || !state.join("ended").exists() {
+            assert!(
+                Instant::now() < deadline,
+                "Nonpersistent SSH reservation survived its last view"
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
         assert!(state.join("ended").exists());
         assert!(remote.connected());

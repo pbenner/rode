@@ -376,3 +376,41 @@ fn one_terminal_creation_menu_requires_a_mode_without_changing_the_current_shell
         }
     }
 }
+
+#[test]
+fn project_commands_do_not_enter_an_allocated_shell_with_the_same_policy() {
+    let ctx = egui::Context::default();
+    let (terminal, _stream) = Terminal::stream(&ctx, "Compute shell".into(), |_| {});
+    let plan = sandbox::Plan {
+        root: "/project".into(),
+        ..Default::default()
+    };
+    let policy = service::fingerprint(&plan);
+    let native = serde_json::from_value(serde_json::json!({
+        "id": "step", "name": "Compute shell", "root": plan.root,
+        "policy": policy, "mode": "NORMAL MODE", "alive": true,
+        "clients": 1, "created": 0, "exit_code": null, "persistent": false,
+        "allocation": "shared allocation"
+    }))
+    .unwrap();
+    let mut sessions = Sessions {
+        active: Some(Meta {
+            key: "step".into(),
+            order: 0,
+            name: "Compute shell".into(),
+            native: Some(native),
+            policy,
+            mode: "NORMAL MODE".into(),
+        }),
+        ..Default::default()
+    };
+    sessions
+        .enqueue("project-host-command".into(), plan.clone())
+        .unwrap();
+    let requested = sessions
+        .drain_commands(Some(&terminal), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(requested.root, plan.root);
+    assert_eq!(sessions.queued.len(), 1);
+}

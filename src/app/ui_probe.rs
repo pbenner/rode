@@ -848,10 +848,7 @@ mod tests {
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = crate::app::EditorApp::new(&cc, Default::default());
         app.set_dialog(crate::app::Dialog::Commands);
-        for (text, matched) in [
-            ("Terminal: Sessions", false),
-            (" and Slurm allocations", true),
-        ] {
+        for (text, matched) in [("Terminal: Manage", false), (" sessions", true)] {
             let _ = ctx.run(
                 egui::RawInput {
                     events: vec![egui::Event::Text(text.into())],
@@ -864,13 +861,15 @@ mod tests {
             let state: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert_eq!(
-                state["buttons"].as_array().unwrap().iter().any(|button| {
-                    button["name"] == "command-match:Terminal: Sessions and Slurm allocations"
-                }),
+                state["buttons"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|button| { button["name"] == "command-match:Terminal: Manage sessions" }),
                 matched,
             );
         }
-        assert_eq!(app.dialog_input, "Terminal: Sessions and Slurm allocations");
+        assert_eq!(app.dialog_input, "Terminal: Manage sessions");
         assert!(matches!(app.dialog, crate::app::Dialog::Commands));
     }
 

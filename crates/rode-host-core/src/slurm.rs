@@ -2,10 +2,16 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, process::Command, time::Duration};
-mod interactive;
+mod allocation;
 mod target;
-pub use interactive::{Allocation, Launch};
+pub use allocation::{Allocation, Launch};
 pub use target::Target;
+/// Stable scheduler name for a resource-owner session. Consumers retain their
+/// independently captured job ID and name in [`Target`].
+pub fn owner_name(session: &str) -> String {
+    format!("rode-allocation-{session}")
+}
+
 /// One user-owned Slurm allocation; scheduler resource counts are distinct from live GPU
 /// utilization.
 #[derive(Clone, Debug, Serialize, Deserialize)]

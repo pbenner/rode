@@ -7,15 +7,19 @@ use super::{
 };
 use crate::{app::workers::WorkspaceEvent, environment, files::Request};
 use anyhow::Context;
-use std::time::Instant;
+
+/// Each request has exactly one execution intent: a shell step or a resource owner.
+pub(in crate::app) enum Start {
+    Shell(Option<slurm::Target>),
+    Allocation(slurm::Allocation),
+}
 
 /// Captured creation inputs; the UI contributes readiness and interpreter preferences.
 /// The session owner controls limits, identities and pending acknowledgements.
-pub(super) struct Create {
+pub(in crate::app) struct Create {
     pub plan: sandbox::Plan,
     pub persistent: bool,
-    pub allocation: Option<slurm::Allocation>,
-    pub reserve: bool,
+    pub kind: Start,
     pub ready: bool,
     pub python: String,
     pub environment: environment::Settings,
@@ -28,7 +32,6 @@ pub(super) struct Completion {
     pub created_persistence: Option<bool>,
     pub ended: Option<String>,
     pub notice: Option<String>,
-    pub allocation_cancelled: bool,
 }
 
 impl Sessions {
@@ -105,10 +108,13 @@ impl Sessions {
     /// A live view must match the queued command's exact policy before receiving input.
     pub(super) fn matches(&self, terminal: Option<&Terminal>, plan: &sandbox::Plan) -> bool {
         terminal.is_some_and(Terminal::is_alive)
-            && self
-                .active
-                .as_ref()
-                .is_some_and(|meta| meta.policy == service::fingerprint(plan))
+            && self.active.as_ref().is_some_and(|meta| {
+                meta.policy == service::fingerprint(plan)
+                    && meta
+                        .native
+                        .as_ref()
+                        .is_none_or(|info| info.allocation.is_none())
+            })
     }
 
     /// Release this window's attachments according to their acknowledged host
@@ -196,7 +202,8 @@ impl Sessions {
         if self.busy() {
             return Ok(None);
         }
-        if self.other.len() >= 15 {
+        let reserve = matches!(request.kind, Start::Allocation(_));
+        if !reserve && self.other.len() >= 15 {
             return Err(
                 "At most 16 terminal views per window. Detach an existing view first.".into(),
             );
@@ -206,21 +213,15 @@ impl Sessions {
         }
         let id = rode_session::new_id().map_err(|error| error.to_string())?;
         self.next += 1;
-        let allocation = match request
-            .allocation
-            .map(|settings| {
-                if request.reserve {
-                    settings.reserve(&request.plan, &id)
-                } else {
-                    settings.launch(&request.plan, &id)
-                }
-            })
-            .transpose()
-        {
-            Ok(launch) => launch,
-            Err(error) => {
-                self.allocation_error = error.to_string();
-                return Ok(None);
+        let allocation = match request.kind {
+            Start::Shell(None) => None,
+            Start::Shell(Some(target)) => Some(
+                target
+                    .terminal_launch(&request.plan, &request.python)
+                    .map_err(|error| error.to_string())?,
+            ),
+            Start::Allocation(settings) => {
+                Some(settings.reserve(&id).map_err(|error| error.to_string())?)
             }
         };
         let policy = service::fingerprint(&request.plan);
@@ -230,8 +231,8 @@ impl Sessions {
                 id,
                 name: format!(
                     "{} {}",
-                    if request.reserve {
-                        "Notebook allocation"
+                    if reserve {
+                        "Slurm allocation"
                     } else if allocation.is_some() {
                         "Slurm"
                     } else {
@@ -287,43 +288,6 @@ impl Sessions {
         });
     }
 
-    /// Submit a scheduler read or confirmed cancellation with captured executable choices.
-    pub(super) fn refresh_slurm(
-        &mut self,
-        cancel: Option<String>,
-        root: String,
-        queue: String,
-        cancel_program: String,
-        work: execution::Work,
-    ) {
-        if self.slurm_busy {
-            return;
-        }
-        self.slurm_busy = true;
-        self.slurm_last = Some(Instant::now());
-        let job = if cancel.is_some() {
-            Job::Release
-        } else {
-            Job::Slurm
-        };
-        let request = Request::Tool {
-            request: project::Request::Slurm {
-                root,
-                queue,
-                cancel_program,
-                cancel,
-            },
-        };
-        std::thread::spawn(move || {
-            let result = work
-                .target
-                .request(&request)
-                .and_then(|response| response.tool.context("Missing Slurm response"))
-                .map_err(|error| format!("{error:#}"));
-            work.send(WorkspaceEvent::Session { job, result });
-        });
-    }
-
     /// Acknowledge matching state and validate creation policy before returning UI effects.
     /// Errors clear the failed domain's queue/busy markers and remain with that domain.
     pub(super) fn complete(
@@ -332,11 +296,7 @@ impl Sessions {
         result: Result<project::Response, String>,
         plan: &sandbox::Plan,
     ) -> Result<Completion, String> {
-        if matches!(job, Job::Slurm | Job::Release) {
-            self.slurm_busy = false;
-        } else {
-            self.busy = false;
-        }
+        self.busy = false;
         if matches!(job, Job::Create { .. }) {
             self.starting = false;
         }
@@ -353,12 +313,8 @@ impl Sessions {
             Ok(response)
         });
         let response = result.inspect_err(|error| {
-            if matches!(job, Job::Slurm | Job::Release) {
-                self.slurm_error = error.clone();
-            } else {
-                self.error = error.clone();
-                self.queued.clear();
-            }
+            self.error = error.clone();
+            self.queued.clear();
         })?;
         let mut effects = Completion::default();
         match response {
@@ -371,9 +327,6 @@ impl Sessions {
                         self.available = infos;
                     }
                     rode_session::Response::Session(info) => {
-                        if info.allocation.is_some() && matches!(job, Job::Create { .. }) {
-                            self.slurm_last = None;
-                        }
                         if let Job::Create { persistent, .. } = job {
                             effects.created_persistence = Some(*persistent);
                         }
@@ -387,18 +340,6 @@ impl Sessions {
                 }
                 if let Job::End(id) = job {
                     effects.ended = Some(id.clone());
-                }
-            }
-            project::Response::Slurm(snapshot) => {
-                self.slurm = Some(snapshot);
-                self.slurm_error.clear();
-            }
-            project::Response::Command(output) if matches!(job, Job::Release) => {
-                if output.success() {
-                    self.slurm_error.clear();
-                    effects.allocation_cancelled = true;
-                } else {
-                    self.slurm_error = output.stderr + &output.stdout;
                 }
             }
             _ => effects.notice = Some("Unexpected session response".into()),

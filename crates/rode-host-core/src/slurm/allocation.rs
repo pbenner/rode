@@ -1,7 +1,5 @@
-//! Allocations belong to native sessions. Interactive sessions end with their
-//! srun shell; notebook reservations instead hold salloc until their owning session ends. The job
-//! name is tied to a random session ID so reattachment and renaming retain the
-//! association without saving another allocation database.
+//! Resource reservations belong to native session owners, independently of
+//! compute steps. A stable scheduler name associates the owner without a job database.
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -25,9 +23,9 @@ pub struct Allocation {
     pub gpus: u32,
     /// Generic resources per node, e.g. gpu:2 or gpu:a100:2; empty requests no GRES.
     pub gres: String,
-    /// Number of allocated nodes; the interactive shell runs on the first node.
+    /// Number of allocated nodes; individual consumers select one node.
     pub nodes: u32,
-    /// CPUs for the interactive task.
+    /// CPUs per allocated task.
     pub cpus: u32,
     /// Optional memory per node with Slurm units, e.g. 32G.
     pub memory: String,
@@ -58,8 +56,11 @@ impl Default for Allocation {
 /// A validated, literal launch command shared by the local and SSH adapters.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Launch {
-    /// Unique scheduler job name retained in the native session metadata.
+    /// Scheduler name retained in owner or consumer session metadata.
     pub job_name: String,
+    /// Captured consumer placement; reservation owners have no compute target.
+    #[serde(default)]
+    pub target: Option<super::Target>,
     /// POSIX launcher including explicit scheduler and compute-shell arguments.
     pub argv: Vec<String>,
 }
@@ -102,26 +103,17 @@ impl Allocation {
         memory_limit(&self.memory)?;
         Ok(())
     }
-    /// Build one allocation and one interactive task. Reapply the prepared policy
-    /// on the compute node: Slurm's remote execution does not inherit the login
-    /// host's mount namespace. Missing compute-node sandboxing fails visibly.
-    pub fn launch(&self, plan: &crate::sandbox::Plan, id: &str) -> Result<Launch> {
-        self.launch_inner(plan, id, false)
-    }
-    /// Hold a reservation in a native session independently of interactive shells.
-    /// Its view is a progress log; cancellation or ending the session releases it.
-    pub fn reserve(&self, plan: &crate::sandbox::Plan, id: &str) -> Result<Launch> {
-        self.launch_inner(plan, id, true)
-    }
-    fn launch_inner(&self, plan: &crate::sandbox::Plan, id: &str, reserve: bool) -> Result<Launch> {
+    /// Hold resources independently of shell/kernel/debugger steps. Ending the
+    /// native owner relinquishes salloc and releases its reservation.
+    pub fn reserve(&self, id: &str) -> Result<Launch> {
         self.validate()?;
         ensure!(
             id.len() == 34
                 && id.starts_with("s-")
                 && id[2..].bytes().all(|b| b.is_ascii_hexdigit()),
-            "Invalid allocation terminal ID"
+            "Invalid allocation owner ID"
         );
-        let job_name = format!("rode-{id}");
+        let job_name = super::owner_name(id);
         let mut options = vec![
             format!("--job-name={job_name}"),
             format!("--nodes={}", self.nodes),
@@ -152,37 +144,9 @@ impl Allocation {
             Some(tail) => format!("\"$HOME\"/{}", quote(tail)),
             None => quote(value.trim()),
         };
-        let mut step = vec![
-            "--export=ALL".into(),
-            "--nodes=1".into(),
-            "--ntasks=1".into(),
-            "--pty".into(),
-        ];
-        if !reserve {
-            let compute = if plan.active || plan.environment.mise {
-                super::native::compute_plan(plan)?
-            } else {
-                plan.clone()
-            };
-            step.extend(compute.execution_prefix("")?);
-        }
-        step.extend([
-            "/bin/sh".into(), "-c".into(),
-            "if [ -z \"${SLURM_JOB_ID:-}\" ]; then printf '%s\\n' 'RODE: Slurm did not provide SLURM_JOB_ID; refusing an unallocated shell.' >&2; exit 1; fi; exec \"${SHELL:-/bin/sh}\" -l".into(),
-        ]);
-        // Clear inherited job identity/GPU visibility. Keep site configuration/auth such
-        // as SLURM_CONF and SLURM_JWT. The new values come from salloc/srun,
-        // never from an editor-side guess or a separate squeue response.
-        let command = if reserve {
-            ["/bin/sh", "-c", "printf 'Notebook allocation %s is ready. Select it in the notebook Execution target.\\nThis allocation follows its own Persist setting, separately from Persist kernel. Release it in Slurm controls when finished.\\n' \"$SLURM_JOB_ID\"; trap 'exit 0' HUP INT TERM; while :; do sleep 3600 & wait $!; done"]
-                .iter().map(|v| quote(v)).collect::<Vec<_>>().join(" ")
-        } else {
-            format!(
-                "{} {}",
-                program(&self.runner),
-                step.iter().map(|v| quote(v)).collect::<Vec<_>>().join(" ")
-            )
-        };
+        // The owner deliberately occupies no compute step while idle.
+        let command = ["/bin/sh", "-c", "printf 'Allocation %s is ready. Select it as the execution target in terminals, notebooks or the debugger.\\nRelease it from the Slurm panel when finished.\\n' \"$SLURM_JOB_ID\"; trap 'exit 0' HUP INT TERM; while :; do sleep 3600 & wait $!; done"]
+            .iter().map(|value| quote(value)).collect::<Vec<_>>().join(" ");
         let script = format!(
             "unset SLURM_JOB_ID SLURM_JOBID SLURM_STEP_ID SLURM_STEPID SLURM_CLUSTERS SLURM_STEP_GPUS SLURM_JOB_GPUS SLURM_GPUS_ON_NODE CUDA_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES GPU_DEVICE_ORDINAL; exec {} {} {}",
             program(&self.allocator),
@@ -195,6 +159,7 @@ impl Allocation {
         );
         Ok(Launch {
             job_name,
+            target: None,
             argv: vec!["/bin/sh".into(), "-c".into(), script],
         })
     }

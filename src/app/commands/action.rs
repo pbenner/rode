@@ -32,7 +32,6 @@ pub(in crate::app) enum Command {
     Terminal,
     CopyTerminal,
     Sidebar,
-    Slurm,
     Explorer,
     Find,
     Shortcuts,
@@ -166,7 +165,7 @@ impl Command {
         Self::DocxReload,
         Self::DocxFullscreen,
         Self::NewTerminal,
-        Self::Slurm,
+        Self::Panel(Panel::Slurm),
         Self::PersistentTerminal,
         Self::Sessions,
         Self::TemporaryTerminal,
@@ -311,12 +310,12 @@ impl Command {
             Self::DocxReload => Definition::new("Word: Reload preview", Icon::Refresh),
             Self::DocxFullscreen => Definition::new("Word: Toggle fullscreen", Icon::Files),
             Self::NewTerminal => Definition::new("Terminal: New terminal", Icon::Terminal),
-            Self::Slurm => Definition::new("Terminal: Allocate Slurm resources", Icon::Terminal),
             Self::PersistentTerminal => {
                 Definition::new("Terminal: New persistent terminal", Icon::Terminal)
             }
-            Self::Sessions => Definition::new("Terminals & Slurm", Icon::Terminal)
-                .palette("Terminal: Sessions and Slurm allocations"),
+            Self::Sessions => {
+                Definition::new("Sessions", Icon::Terminal).palette("Terminal: Manage sessions")
+            }
             Self::TemporaryTerminal => {
                 Definition::new("Terminal: New temporary terminal", Icon::Terminal)
             }
@@ -546,7 +545,6 @@ impl EditorApp {
             Command::Terminal => self.toggle_terminal(ctx),
             Command::CopyTerminal => self.copy_terminal_output(ctx),
             Command::Sidebar => self.toggle_sidebar(ctx),
-            Command::Slurm => self.open_slurm(ctx),
             Command::Explorer => {
                 let viewport = ctx.viewport_id();
                 let visible = self.explorer_visible(viewport)

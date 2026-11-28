@@ -22,14 +22,20 @@ impl Process {
 #[derive(Clone)]
 pub(super) enum Protocol {
     Raw,
-    Framed(Arc<AtomicBool>),
+    Framed {
+        persistent: Arc<AtomicBool>,
+        ready: Arc<AtomicBool>,
+    },
 }
 impl Protocol {
     pub fn framed(persistent: bool) -> Self {
-        Self::Framed(Arc::new(AtomicBool::new(persistent)))
+        Self::Framed {
+            persistent: Arc::new(AtomicBool::new(persistent)),
+            ready: Arc::new(AtomicBool::new(false)),
+        }
     }
     pub fn is_native(&self) -> bool {
-        matches!(self, Self::Framed(_))
+        matches!(self, Self::Framed { .. })
     }
 }
 
@@ -43,6 +49,7 @@ pub(super) enum Backend {
         process: Process,
         input: mpsc::SyncSender<Vec<u8>>,
         persistent: Arc<AtomicBool>,
+        ready: Arc<AtomicBool>,
     },
     Debugger {
         input: mpsc::SyncSender<Vec<u8>>,
@@ -54,15 +61,19 @@ impl Backend {
     pub fn process(process: Process, input: mpsc::SyncSender<Vec<u8>>, protocol: Protocol) -> Self {
         match protocol {
             Protocol::Raw => Self::Pty { process, input },
-            Protocol::Framed(persistent) => Self::Native {
+            Protocol::Framed { persistent, ready } => Self::Native {
                 process,
                 input,
                 persistent,
+                ready,
             },
         }
     }
     pub fn is_native(&self) -> bool {
         matches!(self, Self::Native { .. })
+    }
+    pub fn attached(&self) -> bool {
+        matches!(self, Self::Native { ready, .. } if ready.load(Ordering::Acquire))
     }
     pub fn persistent(&self) -> bool {
         matches!(self, Self::Native { persistent, .. } if persistent.load(Ordering::Acquire))

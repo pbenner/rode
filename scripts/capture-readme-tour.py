@@ -499,7 +499,8 @@ def main():
                     "learning_rate=0.04", "learning_rate=0.05"
                 )
                 capture(native, "08-agent-undo")
-                native.command("Terminal: Allocate Slurm resources")
+                native.command("Slurm: Manage allocations")
+                native.click("slurm-new")
                 native.control("menu-file", enabled=False)
                 capture(native, "09-slurm")
                 assert not (base / "slurm-state/job.json").exists(), (

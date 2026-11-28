@@ -84,4 +84,4 @@ Monitoring samples in background workers while explicitly running, with at most 
 
 ## Slurm allocations
 
-**View → Terminals & Slurm** lists your scheduler jobs and allocated GPU counts, with confirmed whole-allocation release. Use [native persistent terminals](terminals.md) for interactive jobs that should survive closing RODE; see the [Slurm workflow and host requirements](slurm.md). The host monitor measures physical utilization separately.
+**Project tools → Slurm** lists your scheduler jobs and allocated GPU counts, with confirmed whole-allocation release. Use [native persistent terminals](terminals.md) for interactive jobs that should survive closing RODE; see the [Slurm workflow and host requirements](slurm.md). The host monitor measures physical utilization separately.

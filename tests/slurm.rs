@@ -50,18 +50,25 @@ fn execute(request: &Request, peer: bool) -> anyhow::Result<Response> {
         .unwrap())
 }
 #[test]
-fn interactive_compute_uses_the_headless_helper_after_the_desktop_image_is_released() {
+fn terminal_compute_uses_the_headless_helper_after_the_desktop_image_is_released() {
     // A stale optional static helper in target/ must not replace Cargo's matching
     // artifact. Set the override in a child, never in the parallel test process.
     if std::env::var_os("RODE_SLURM_HELPER_CHILD").is_none() {
+        let copy = tempfile::tempdir().unwrap();
+        let executable = copy.path().join("compute-helper");
+        native_peer::copy_deployable(
+            std::path::Path::new(env!("CARGO_BIN_EXE_rode-sessiond")),
+            &executable,
+        )
+        .unwrap();
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
-                "interactive_compute_uses_the_headless_helper_after_the_desktop_image_is_released",
+                "terminal_compute_uses_the_headless_helper_after_the_desktop_image_is_released",
                 "--exact",
                 "--nocapture",
             ])
             .env("RODE_SLURM_HELPER_CHILD", "1")
-            .env("RODE_SESSION_HELPER", env!("CARGO_BIN_EXE_rode-sessiond"))
+            .env("RODE_SESSION_HELPER", &executable)
             .output()
             .unwrap();
         assert!(
@@ -75,14 +82,18 @@ fn interactive_compute_uses_the_headless_helper_after_the_desktop_image_is_relea
     let root = tempfile::tempdir().unwrap();
     let tools = root.path().join("tools");
     fs::create_dir(&tools).unwrap();
-    for name in ["salloc", "srun"] {
+    for name in ["squeue", "srun"] {
         let path = tools.join(name);
         fs::write(&path, include_str!("fixtures/slurm.py")).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
     let state = root.path().join("slurm-state");
     fs::create_dir(&state).unwrap();
-    fs::write(state.join("grant"), "").unwrap();
+    fs::write(
+        state.join("job.json"),
+        r#"{"id":"4242","state":"RUNNING","name":"retained-helper"}"#,
+    )
+    .unwrap();
     let mise = tools.join("mise");
     fs::write(&mise, "#!/bin/sh\nprintf '%s\\n' '{}'\n").unwrap();
     fs::set_permissions(&mise, fs::Permissions::from_mode(0o700)).unwrap();
@@ -102,14 +113,13 @@ fn interactive_compute_uses_the_headless_helper_after_the_desktop_image_is_relea
         },
         ..Default::default()
     };
-    let allocation = slurm::Allocation {
-        allocator: tools.join("salloc").to_string_lossy().into(),
+    let target = slurm::Target {
+        id: "4242".into(),
+        name: "retained-helper".into(),
+        queue: tools.join("squeue").to_string_lossy().into(),
         runner: tools.join("srun").to_string_lossy().into(),
-        ..Default::default()
     };
-    let launch = allocation
-        .launch(&plan, &rode_session::new_id().unwrap())
-        .unwrap();
+    let launch = target.terminal_launch(&plan, "off").unwrap();
     drop(plan);
     assert!(!desktop.exists());
     let mut command = Command::new(&launch.argv[0]);
@@ -121,7 +131,11 @@ fn interactive_compute_uses_the_headless_helper_after_the_desktop_image_is_relea
         .unwrap()
         .checked()
         .unwrap();
-    assert!(state.join("ended").exists());
+    assert!(state.join("step.json").exists());
+    assert!(
+        state.join("job.json").exists(),
+        "Ending a consumer cannot release its allocation"
+    );
 }
 
 #[test]
@@ -206,43 +220,28 @@ fn native_and_remote_slurm_queries_and_releases_use_exact_owned_allocations() {
 }
 
 #[test]
-fn allocation_fields_are_literal_and_compute_sandbox_failure_never_falls_back() {
+fn allocation_fields_are_literal_and_resource_defaults_are_normalized() {
     let root = tempfile::tempdir().unwrap();
     let allocator = root.path().join("allocator");
-    let runner = root.path().join("runner");
     let options = root.path().join("options.json");
-    fs::write(&allocator, format!("#!/usr/bin/python3\nimport json,os,sys\nargs=sys.argv[1:]\ni=next(i for i,v in enumerate(args) if not v.startswith('--'))\nopen({:?},'w').write(json.dumps(args[:i]))\nos.environ['SLURM_JOB_ID']='123'\nos.execv(args[i],args[i:])\n", options.to_str().unwrap())).unwrap();
-    fs::write(
-        &runner,
-        "#!/usr/bin/python3\nimport os,sys\nos.execv(sys.argv[5],sys.argv[5:])\n",
-    )
-    .unwrap();
-    for path in [&allocator, &runner] {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    fs::write(&allocator, format!("#!/usr/bin/python3\nimport json,sys\nargs=sys.argv[1:]\ni=next(i for i,v in enumerate(args) if not v.startswith('--'))\nopen({:?},'w').write(json.dumps(args[:i]))\n", options.to_str().unwrap())).unwrap();
+    fs::set_permissions(&allocator, fs::Permissions::from_mode(0o755)).unwrap();
     let settings = slurm::Allocation {
         allocator: allocator.to_string_lossy().into(),
-        runner: runner.to_string_lossy().into(),
         account: "science ' $(touch injected) ; echo wrong".into(),
         constraint: "gpu&fast".into(),
         time: "2:30".into(),
         ..Default::default()
     };
-    let plan = rode::sandbox::Plan {
-        active: true,
-        prefix: vec!["/bin/false".into()],
-        root: root.path().to_string_lossy().into(),
-        ..Default::default()
-    };
     let id = rode_session::new_id().unwrap();
-    let launch = settings.launch(&plan, &id).unwrap();
+    let launch = settings.reserve(&id).unwrap();
     let output = Command::new(&launch.argv[0])
         .args(&launch.argv[1..])
         .current_dir(root.path())
         .env("SHELL", "/bin/sh")
         .output()
         .unwrap();
-    assert!(!output.status.success());
+    assert!(output.status.success());
     assert!(!root.path().join("injected").exists());
     let args: Vec<String> = serde_json::from_slice(&fs::read(options).unwrap()).unwrap();
     assert!(args.contains(&format!("--account={}", settings.account)));
@@ -281,7 +280,7 @@ fn allocation_fields_are_literal_and_compute_sandbox_failure_never_falls_back() 
 }
 
 #[test]
-fn notebook_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy() {
+fn compute_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy() {
     // Exercise Cargo's fallback even when a local validation shell supplies a
     // smaller release helper. Keep environment changes in isolated children.
     if std::env::var_os("RODE_SLURM_NOTEBOOK_HELPER_CHILD").is_none() {
@@ -299,7 +298,7 @@ fn notebook_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy(
             let mut command = Command::new(std::env::current_exe().unwrap());
             command
                 .args([
-                    "notebook_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy",
+                    "compute_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy",
                     "--exact",
                     "--nocapture",
                 ])
@@ -362,7 +361,7 @@ fn notebook_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy(
     let argv = target
         .notebook_argv(&plan, runtime.to_str().unwrap())
         .unwrap();
-    let mut payload: serde_json::Value = serde_json::from_str(argv.last().unwrap()).unwrap();
+    let mut payload: serde_json::Value;
     let execute = |argv: &[String], peer: bool| {
         let mut command = if peer {
             let mut cmd = Command::new(native_peer::binary());
@@ -375,6 +374,7 @@ fn notebook_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy(
         };
         command
             .current_dir(root.path())
+            .env("SHELL", &runtime)
             .env("SLURM_JOB_ID", "stale")
             .env("CUDA_VISIBLE_DEVICES", "wrong")
             .env("SALLOC_NO_SHELL", "1")
@@ -406,44 +406,68 @@ fn notebook_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy(
         drop(input);
         output
     };
-    for peer in [false, true] {
-        let output = execute(&argv, peer);
+    let terminal = target.terminal_launch(&plan, "off").unwrap();
+    assert_eq!(terminal.job_name, target.name);
+    assert_eq!(terminal.argv[1], "--slurm-terminal");
+    for (launch, wrong_entry) in [
+        (&argv, "--slurm-terminal"),
+        (&terminal.argv, "--slurm-step"),
+    ] {
+        let output = Command::new(&launch[0])
+            .arg(wrong_entry)
+            .args(&launch[2..])
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
         assert!(
-            output.status.success(),
-            "peer={peer}, status={}: {}",
-            output.status,
             String::from_utf8_lossy(&output.stderr)
+                .contains("does not match its helper entry point")
         );
-        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(response["job"], "4242");
-        assert_eq!(response["gpu"], "0,1");
-        assert_eq!(response["request"]["code"], "hello");
-        assert_eq!(response["cwd"], root.path().to_string_lossy().as_ref());
-        assert!(!root.path().join("injected").exists());
+    }
+    for argv in [argv, terminal.argv] {
+        for peer in [false, true] {
+            let output = execute(&argv, peer);
+            assert!(
+                output.status.success(),
+                "peer={peer}, status={}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(response["job"], "4242");
+            assert_eq!(response["gpu"], "0,1");
+            assert_eq!(response["request"]["code"], "hello");
+            assert_eq!(response["cwd"], root.path().to_string_lossy().as_ref());
+            assert!(!root.path().join("injected").exists());
 
-        for changed in [
-            serde_json::json!({"id":"4242", "state":"PENDING", "name":job["name"]}),
-            serde_json::json!({"id":"4242", "state":"RUNNING", "name":"reused id"}),
-        ] {
-            fs::remove_file(state.join("step.json")).unwrap();
-            fs::write(&record, changed.to_string()).unwrap();
-            let failed = execute(&argv, peer);
-            assert!(!failed.status.success());
-            assert!(!state.join("step.json").exists());
-            assert!(String::from_utf8_lossy(&failed.stderr).contains("no longer your running job"));
+            for changed in [
+                serde_json::json!({"id":"4242", "state":"PENDING", "name":job["name"]}),
+                serde_json::json!({"id":"4242", "state":"RUNNING", "name":"reused id"}),
+            ] {
+                fs::remove_file(state.join("step.json")).unwrap();
+                fs::write(&record, changed.to_string()).unwrap();
+                let failed = execute(&argv, peer);
+                assert!(!failed.status.success());
+                assert!(!state.join("step.json").exists());
+                assert!(
+                    String::from_utf8_lossy(&failed.stderr).contains("no longer your running job")
+                );
+                fs::write(&record, job.to_string()).unwrap();
+                // Restore the marker for the next refusal case.
+                fs::write(state.join("step.json"), "").unwrap();
+            }
+            fs::remove_file(&record).unwrap();
+            assert!(!execute(&argv, peer).status.success());
             fs::write(&record, job.to_string()).unwrap();
-            // Restore the marker for the next refusal case.
-            fs::write(state.join("step.json"), "").unwrap();
+            let mut sandboxed = argv.clone();
+            payload = serde_json::from_str(argv.last().unwrap()).unwrap();
+            payload["prefix"] = serde_json::json!(["/bin/false"]);
+            *sandboxed.last_mut().unwrap() = payload.to_string();
+            let failed = execute(&sandboxed, peer);
+            assert!(!failed.status.success());
+            assert!(failed.stdout.is_empty());
         }
-        fs::remove_file(&record).unwrap();
-        assert!(!execute(&argv, peer).status.success());
-        fs::write(&record, job.to_string()).unwrap();
-        let mut sandboxed = argv.clone();
-        payload["prefix"] = serde_json::json!(["/bin/false"]);
-        *sandboxed.last_mut().unwrap() = payload.to_string();
-        let failed = execute(&sandboxed, peer);
-        assert!(!failed.status.success());
-        assert!(failed.stdout.is_empty());
     }
     for id in ["12_3", "12+1", "--all", "12.0"] {
         let mut invalid = target.clone();

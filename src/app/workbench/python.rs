@@ -48,17 +48,20 @@ impl EditorApp {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-    ) {
+    ) -> egui::Response {
         let mut selected = self.workbench.prefs.python.clone();
-        crate::keyboard::ComboBox::new("python-environment", "Python environment")
+        let title = if selected == "auto" {
+            "Auto · project .venv, then system"
+        } else if selected.is_empty() {
+            "System Python"
+        } else {
+            &selected
+        }
+        .to_owned();
+        let response = crate::keyboard::ComboBox::new("python-environment", "Python environment")
             .width(ui.available_width().min(380.))
-            .selected_text(if selected == "auto" {
-                "Auto · project .venv, then system"
-            } else if selected.is_empty() {
-                "System Python"
-            } else {
-                &selected
-            })
+            .truncate()
+            .selected_text(&title)
             .show_ui(ui, |ui| {
                 crate::keyboard::selectable_value(
                     ui,
@@ -84,7 +87,9 @@ impl EditorApp {
                         }
                     }
                 }
-            });
+            })
+            .response
+            .on_hover_text(title);
         if selected != self.workbench.prefs.python {
             self.leave_debugger();
             self.workbench.prefs.python = selected.clone();
@@ -95,6 +100,7 @@ impl EditorApp {
             self.workbench.save_preferences();
             self.refresh_environment(true, ctx);
         }
+        response
     }
 
     /// Render interpreter inspection and explicit environment creation controls on the project host.

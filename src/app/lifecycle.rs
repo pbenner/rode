@@ -54,6 +54,9 @@ impl EditorApp {
             self.leave_debugger();
         }
         self.cancel_agent_installation();
+        if !self.sessions.lifetime_pending() {
+            self.slurm.leave();
+        }
         let readiness = self.exit_readiness();
         match self.exit.request(readiness, self.documents.changes()) {
             exit::Decision::Close => self.final_quit(ctx),
@@ -92,7 +95,7 @@ impl EditorApp {
     /// Aggregate narrow domain readiness without transferring their cleanup owners.
     pub(super) fn exit_readiness(&self) -> exit::Readiness {
         exit::Readiness {
-            terminals: self.sessions.lifetime_pending(),
+            terminals: self.sessions.lifetime_pending() || self.slurm.lifetime_pending(),
             runtimes: self.sessions.runtime_shutdown_pending(),
             notebooks: self.notebook_lifetime_pending(),
             debugger: self.debugger.lifetime_pending(),

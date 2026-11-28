@@ -299,6 +299,7 @@ impl Server {
             mut env,
             persistent,
             allocation,
+            execution_target,
         } = request
         else {
             unreachable!()
@@ -315,9 +316,25 @@ impl Server {
         ensure!(
             allocation
                 .as_ref()
-                .is_none_or(|name| name == &format!("rode-{id}")),
-            "Allocation name must match its terminal ID"
+                .is_none_or(|name| !name.trim().is_empty()
+                    && name.len() <= 1024
+                    && !name.chars().any(char::is_control)),
+            "Invalid scheduler allocation name"
         );
+        if let Some(target) = &execution_target {
+            ensure!(
+                !target.id.is_empty()
+                    && target.id.len() <= 20
+                    && target.id.bytes().all(|b| b.is_ascii_digit())
+                    && allocation.as_deref() == Some(target.name.as_str()),
+                "Invalid terminal execution target"
+            );
+        } else if let Some(name) = &allocation {
+            ensure!(
+                *name == rode_host_core::slurm::owner_name(&id),
+                "Allocation owner name must match its session ID"
+            );
+        }
         ensure!(
             Path::new(&root).is_absolute() && root.len() <= 4096,
             "Invalid terminal root"
@@ -460,6 +477,7 @@ impl Server {
                     exit_code: None,
                     persistent,
                     allocation,
+                    execution_target,
                 };
                 let session = Arc::new(Session {
                     state: Mutex::new(State {
@@ -1120,6 +1138,7 @@ pub fn cli(args: &[String]) -> Result<()> {
     }
     match args.first().map(String::as_str) {
         Some("--slurm-step") => return rode_host_core::slurm::native::step(&args[1..]),
+        Some("--slurm-terminal") => return rode_host_core::slurm::native::terminal(&args[1..]),
         Some("--compute-step") => return rode_host_core::slurm::native::compute(&args[1..], false),
         Some("--compute-runtime") => {
             return rode_host_core::slurm::native::compute(&args[1..], true);

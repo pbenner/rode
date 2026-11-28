@@ -55,6 +55,6 @@ Open **Project tools** in the left activity bar. It opens Chat first, then remem
 
 Use **Connections** for saved projects, SSH profiles and tunnel setups. **System monitor**, **File transfers**, **Stocks** and **App settings** are separate application views in the left rail. Disabled extensions hide their controls. See [workspace layout](editing.md#workspace-layout).
 
-Use **New terminal** in the terminal header for multiple native shells; **Sessions** reattaches them and shows [Slurm allocations](slurm.md). Enable **Persist** for shells that should survive exit; new shells default to ending when their last view closes.
+Use **New terminal** in the terminal header for multiple native shells; **Sessions** reattaches them. The **Slurm** project-tool tab manages [shared allocations](slurm.md). Enable **Persist** for shells that should survive exit; new shells default to ending when their last view closes.
 
 For remote files, use [SSH connections](remote.md). For isolation, see [sandbox access](sandbox.md). Configuration paths and detailed theme settings are documented under [Themes](themes.md).

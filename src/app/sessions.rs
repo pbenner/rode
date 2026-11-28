@@ -1,16 +1,15 @@
-//! Multiple terminal views, native reattachment, Slurm allocation controls and
+//! Multiple terminal views, native reattachment, compute targets and
 //! per-session persistence. Session daemons own their PTYs independently.
 //!
 //! Views belong to this window; shells belong to the host service and obey their explicit
 //! persistence flags. Capture policy fingerprints for attachment, serialize pending lifetime
-//! edits with close/disconnect, and keep scheduler allocations separate from observed GPU
-//! utilization.
+//! edits with close/disconnect. The separate Slurm controller owns resource reservations.
 use super::*;
 use crate::project;
 use crate::{sessions as service, slurm};
 use std::collections::VecDeque;
-mod allocation;
 mod controller;
+pub(super) use controller::Start;
 mod runtimes;
 #[derive(Clone)]
 /// Stable window view identity/order and optional host-owned terminal metadata;
@@ -50,7 +49,7 @@ pub(super) enum Job {
     Persistence,
 }
 /// Captured identity for a destructive shell or scheduler action awaiting explicit confirmation.
-enum Confirm {
+pub(super) enum Confirm {
     End {
         id: String,
         policy: String,
@@ -68,26 +67,18 @@ pub(super) struct Sessions {
     pub active: Option<Meta>,
     other: Vec<Attached>,
     pub available: Vec<rode_session::Info>,
-    backend: Option<service::Reply>,
+    pub(super) backend: Option<service::Reply>,
     busy: bool,
-    starting: bool,
+    pub(super) starting: bool,
     error: String,
     next: usize,
     view_next: usize,
     pub queued: VecDeque<QueuedCommand>,
-    last: Option<Instant>,
-    pub(super) slurm: Option<slurm::Snapshot>,
-    pub(super) slurm_error: String,
-    pub(super) slurm_busy: bool,
-    slurm_last: Option<Instant>,
-    confirm: Option<Confirm>,
+    pub(super) last: Option<Instant>,
+    pub(super) confirm: Option<Confirm>,
     rename: Option<(String, String)>,
-    persistence_pending: bool,
+    pub(super) persistence_pending: bool,
     cleanups: Vec<Arc<AtomicBool>>,
-    allocation_draft: slurm::Allocation,
-    /// Execution mode for the next allocation; editing never changes an existing session.
-    allocation_sandbox: bool,
-    allocation_error: String,
 }
 impl Sessions {
     /// Inject persistence acknowledgement state for lifecycle fixtures without starting a worker.
@@ -154,7 +145,7 @@ impl EditorApp {
     }
 
     /// All terminal/allocation creation controls share the same host and lifecycle guards.
-    fn terminal_creation_ready(&self) -> bool {
+    pub(super) fn terminal_creation_ready(&self) -> bool {
         !self.session_busy()
             && !self.workspace.preparing()
             && !self.vaults.locking()
@@ -168,7 +159,7 @@ impl EditorApp {
         Sessions::compatible(info, &self.session_plan())
     }
 
-    fn session_remote(&self) -> Option<Remote> {
+    pub(super) fn session_remote(&self) -> Option<Remote> {
         self.workspace
             .as_ref()
             .and_then(|workspace| workspace.remote.clone())
@@ -180,6 +171,7 @@ impl EditorApp {
     /// Retire project discovery while preserving acknowledged runtime-shutdown ownership.
     pub(super) fn session_context_reset(&mut self) {
         self.sessions.reset_context();
+        self.slurm.reset_cache();
     }
     /// Register a new window-local terminal identity and make its view active.
     pub(super) fn add_terminal_view(&mut self, terminal: Terminal, key: String, name: String) {
@@ -258,32 +250,30 @@ impl EditorApp {
     }
     fn create_native_terminal(&mut self, persistent: bool, ctx: &egui::Context) {
         let plan = self.terminal_plan(self.workbench.terminal_sandbox());
-        self.create_terminal(persistent, None, false, plan, ctx);
+        self.create_terminal(persistent, plan, ctx);
     }
-    fn create_terminal(
-        &mut self,
-        persistent: bool,
-        allocation: Option<slurm::Allocation>,
-        reserve: bool,
-        plan: sandbox::Plan,
-        ctx: &egui::Context,
-    ) {
+    fn create_terminal(&mut self, persistent: bool, plan: sandbox::Plan, ctx: &egui::Context) {
         self.terminal_intent();
-        self.request_terminal(persistent, allocation, reserve, plan, ctx);
+        self.request_session(
+            persistent,
+            Start::Shell(self.current_terminal_target()),
+            plan,
+            ctx,
+        );
     }
-    /// Prepare the project's default shell without changing tool selection or focus history.
+    /// Project commands always use the project host, independently of the shell target picker.
     pub(in crate::app) fn start_project_terminal(&mut self, ctx: &egui::Context) {
         let plan = self.terminal_plan(self.workbench.terminal_sandbox());
-        self.request_terminal(false, None, false, plan, ctx);
+        self.request_session(false, Start::Shell(None), plan, ctx);
     }
-    fn request_terminal(
+    pub(super) fn request_session(
         &mut self,
         persistent: bool,
-        allocation: Option<slurm::Allocation>,
-        reserve: bool,
+        kind: Start,
         plan: sandbox::Plan,
         ctx: &egui::Context,
     ) {
+        let reserve = matches!(kind, Start::Allocation(_));
         let ready = self
             .workspace
             .as_ref()
@@ -291,15 +281,16 @@ impl EditorApp {
         let request = self.sessions.prepare_create(controller::Create {
             plan,
             persistent,
-            allocation,
-            reserve,
+            kind,
             ready,
             python: self.terminal_python_selection(),
             environment: self.workbench.environment_settings().clone(),
         });
         match request {
             Ok(Some((operation, job))) => {
-                self.show_terminal = true;
+                if !reserve {
+                    self.show_terminal = true;
+                }
                 self.session_request(operation, job, ctx);
             }
             Ok(None) => {}
@@ -307,7 +298,12 @@ impl EditorApp {
         }
     }
     /// Capture one host/reply/lease capability before handing execution to the session owner.
-    fn session_request(&mut self, operation: service::Operation, job: Job, ctx: &egui::Context) {
+    pub(super) fn session_request(
+        &mut self,
+        operation: service::Operation,
+        job: Job,
+        ctx: &egui::Context,
+    ) {
         if self.sessions.busy {
             return;
         }
@@ -319,26 +315,26 @@ impl EditorApp {
     pub(super) fn open_sessions(&mut self, ctx: &egui::Context) {
         self.set_dialog(Dialog::Sessions);
         self.refresh_sessions(ctx);
-        self.refresh_slurm(None, ctx);
         self.refresh_background_runtimes(ctx);
     }
-    fn refresh_sessions(&mut self, ctx: &egui::Context) {
+    pub(super) fn refresh_sessions(&mut self, ctx: &egui::Context) {
         self.sessions.last = Some(Instant::now());
         self.session_request(service::Operation::List, Job::List, ctx);
     }
     /// Capture scheduler configuration and project authority for the session owner.
     pub(super) fn refresh_slurm(&mut self, cancel: Option<String>, ctx: &egui::Context) {
-        if self.sessions.slurm_busy {
+        if self.slurm.busy {
             return;
         }
         let root = self.session_plan().root;
         let (queue, cancel_program) = self.slurm_programs();
         let work = self.capture_work(execution::Scope::Project, ctx);
-        self.sessions
+        self.slurm
             .refresh_slurm(cancel, root, queue, cancel_program, work);
     }
     /// Drain runtime completions, advance waiting exits and refresh visible session/scheduler caches.
     pub(super) fn session_tick(&mut self, ctx: &egui::Context) {
+        self.slurm_tick(ctx);
         self.poll_runtimes(ctx);
         self.sessions
             .cleanups
@@ -370,15 +366,25 @@ impl EditorApp {
             .documents
             .iter()
             .any(|doc| doc.notebook().is_some_and(|v| v.uses_slurm()));
-        if (manager || allocation_visible || notebook_allocation || self.dialog == Dialog::Slurm)
+        let scheduler_visible =
+            self.panel_visible(Panel::Slurm) || self.panel_visible(Panel::Debug);
+        if (scheduler_visible
+            || allocation_visible
+            || notebook_allocation
+            || self.dialog == Dialog::Slurm)
             && self
-                .sessions
-                .slurm_last
+                .slurm
+                .last
                 .is_none_or(|time| time.elapsed() >= Duration::from_secs(5))
         {
             self.refresh_slurm(None, ctx);
         }
-        if manager || allocation_visible || notebook_allocation || self.dialog == Dialog::Slurm {
+        if manager
+            || scheduler_visible
+            || allocation_visible
+            || notebook_allocation
+            || self.dialog == Dialog::Slurm
+        {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
     }
@@ -512,6 +518,15 @@ impl EditorApp {
         result: Result<project::Response, String>,
         ctx: &egui::Context,
     ) {
+        if matches!(job, Job::Slurm | Job::Release) {
+            if self.slurm.complete(result) {
+                self.refresh_slurm(None, ctx);
+            }
+            if !self.slurm.error.is_empty() {
+                self.report_runtime_failure(Some(self.slurm.error.clone()), ctx);
+            }
+            return;
+        }
         let effects = match self.sessions.complete(&job, result, &self.session_plan()) {
             Ok(effects) => effects,
             Err(error) => {
@@ -523,9 +538,19 @@ impl EditorApp {
             self.notify(error, true);
         }
         if let Some(info) = effects.info {
+            if slurm_view::is_owner(&info) {
+                self.sessions.update_info(&mut self.terminal, info.clone());
+                if let Some(backend) = self.sessions.backend.clone() {
+                    self.attach_allocation_owner(info, &backend, ctx);
+                }
+                self.slurm.last = None;
+                self.drain_terminal_commands(ctx, None);
+                self.advance_exit(ctx);
+                return;
+            }
             if let Some(persistent) = effects.created_persistence {
                 if info.persistent != persistent {
-                    self.notify("The running terminal service predates persistence controls. This session remains persistent; existing jobs were preserved. Finish old sessions before restarting the service.", true);
+                    self.notify("The terminal service returned a different persistence setting. Check Persist before closing this view.", true);
                 }
                 // Background attachment has no presentation effects. Avoid
                 // replaying navigation, which can clear another pane's focus,
@@ -542,10 +567,6 @@ impl EditorApp {
         if let Some(id) = effects.ended {
             self.sessions.finish_end(&mut self.terminal, &id);
         }
-        if effects.allocation_cancelled {
-            self.status = "Allocation cancellation requested; GPUs remain allocated until Slurm completes cleanup.".into();
-            self.refresh_slurm(None, ctx);
-        }
         let created_policy = if let Job::Create { policy, .. } = &job {
             Some(policy.as_str())
         } else {
@@ -559,8 +580,8 @@ impl EditorApp {
         let palette = self.themes.active().palette;
         layout::heading(
             ui,
-            "Terminals & Slurm",
-            "Manage terminal sessions, allocations and running kernels on this host",
+            "Sessions",
+            "Manage terminal sessions and running kernels on this host",
             palette,
         );
         let host = self
@@ -610,7 +631,13 @@ impl EditorApp {
         if !self.sessions.error.is_empty() {
             ui.colored_label(palette.error, &self.sessions.error);
         }
-        let available = self.sessions.available.clone();
+        let available: Vec<_> = self
+            .sessions
+            .available
+            .iter()
+            .filter(|info| !slurm_view::is_owner(info))
+            .cloned()
+            .collect();
         super::ui_probe::session_list(ui, available.iter().map(|info| info.id.as_str()));
         // Destructive confirmations remain visible even when the list scrolls.
         self.session_confirmation(ui, ctx);
@@ -698,15 +725,13 @@ impl EditorApp {
                     });
                 }
                 ui.add_space(12.);
-                layout::section(ui, "Your Slurm allocations", palette, |ui| self.slurm_allocations_ui(ui, ctx));
                 layout::section(ui, "Notebook kernels & debuggers", palette, |ui| self.runtimes_ui(ui, ctx));
-                self.slurm_settings_ui(ui);
             });
         if crate::keyboard::button(ui, "Close").clicked() {
             self.dialog = Dialog::None;
         }
     }
-    fn session_confirmation(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(super) fn session_confirmation(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(confirm) = &self.sessions.confirm else {
             return;
         };
@@ -746,7 +771,7 @@ impl EditorApp {
             // Native session polling and Slurm run through independent workers.
             // A terminal-list refresh must not disable allocation cancellation.
             let ready = if releasing {
-                !self.sessions.slurm_busy
+                !self.slurm.busy
             } else {
                 !self.sessions.busy
             };
@@ -774,93 +799,6 @@ impl EditorApp {
             }
         });
         ui.separator();
-    }
-    fn slurm_allocations_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let palette = self.themes.active().palette;
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    !self.sessions.slurm_busy,
-                    crate::keyboard::Button::new("Refresh allocations"),
-                )
-                .clicked()
-            {
-                self.refresh_slurm(None, ctx);
-            }
-            if self.sessions.slurm_busy {
-                ui.spinner();
-            }
-        });
-        if !self.sessions.slurm_error.is_empty() {
-            ui.colored_label(palette.muted, &self.sessions.slurm_error);
-        }
-        let Some(snapshot) = self.sessions.slurm.clone() else {
-            return;
-        };
-        let allocated = snapshot
-            .jobs
-            .iter()
-            .filter(|job| job.allocated())
-            .filter_map(|job| job.gpus)
-            .fold(0u64, u64::saturating_add);
-        let unknown = snapshot
-            .jobs
-            .iter()
-            .filter(|job| job.allocated() && job.gpus.is_none())
-            .count();
-        ui.strong(format!(
-            "{allocated} GPUs allocated{}",
-            if unknown > 0 {
-                format!(" · {unknown} allocations have unknown GPU counts")
-            } else {
-                String::new()
-            }
-        ));
-        ui.label(
-            palette.tag(
-                "Scheduler allocations, not GPU utilization. Pending GPU requests are separate.",
-            ),
-        );
-        if !snapshot.warning.is_empty() {
-            ui.colored_label(palette.muted, snapshot.warning);
-        }
-        for job in snapshot.jobs {
-            layout::card(ui, palette, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(format!("Job {} · {}", job.id, job.state));
-                    ui.label(format!(
-                        "{} GPUs {}",
-                        job.gpus
-                            .map(|n| n.to_string())
-                            .unwrap_or_else(|| "?".into()),
-                        if job.allocated() {
-                            "allocated"
-                        } else {
-                            "requested"
-                        }
-                    ));
-                    let action = if job.state == "PENDING" {
-                        "Cancel queued allocation"
-                    } else {
-                        "Release allocation"
-                    };
-                    let release = ui.add_enabled(
-                        !self.sessions.slurm_busy,
-                        crate::keyboard::Button::new(action),
-                    );
-                    super::ui_probe::button(ui, action, &release);
-                    if release.clicked() {
-                        self.sessions.confirm = Some(Confirm::Release(job.clone()));
-                    }
-                });
-                ui.label(format!(
-                    "{} · {} · {} elapsed · {} left",
-                    job.name, job.nodes, job.elapsed, job.remaining
-                ));
-                ui.add(egui::Label::new(palette.tag(&job.tres)).truncate());
-            });
-            ui.add_space(8.);
-        }
     }
     /// Render window-owned terminal views using their stable keys and retained creation order.
     pub(super) fn terminal_tabs(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -912,7 +850,8 @@ impl EditorApp {
             .drain_commands(self.terminal.as_ref(), created_policy)
         {
             Ok(Some(plan)) => {
-                self.create_terminal(false, None, false, plan, ctx);
+                self.terminal_intent();
+                self.request_session(false, Start::Shell(None), plan, ctx);
                 self.sessions.discard_unstarted_commands();
             }
             Ok(None) => {}

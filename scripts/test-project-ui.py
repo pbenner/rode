@@ -481,7 +481,7 @@ def run(remote=False, fallback=False):
                     ui.editor()
                     contents = (second / "beta.rs").read_text()
                     ui.copy("source-editor", contents)
-                    ui.command("Terminal: Sessions and Slurm allocations")
+                    ui.command("Terminal: Manage sessions")
                     ui.layout(
                         lambda state: persistent["id"] in (state["session_ids"] or []),
                         "The reconnected session manager did not list the persistent terminal",

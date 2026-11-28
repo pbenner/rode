@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native allocation form, pending/active indicators, environment and reattachment."""
+"""Shared allocation panel, shell steps, independent lifetimes and confirmed release."""
 
 import json
 import os
@@ -26,10 +26,6 @@ from ui_harness import (
 )
 
 wait_for = partial(wait_for_effect, timeout=18)
-
-
-def filled(name, expected):
-    ui.button_fill("terminal-allocation", "terminal-new-menu", name, filled=expected)
 
 
 with fixture_directory(prefix="rode-slurm-ui-") as base:
@@ -90,11 +86,12 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             ui.navigate("t")
             ui.terminal_input()
             text("TOKEN=untouched\n")
-            ui.click("terminal-allocation")
+            command("Slurm: Manage allocations")
+            ui.click("slurm-new")
             ui.control("slurm-mode-sandbox", enabled=False)
             ui.value("slurm-execution-mode", "outside_sandbox")
             ui.resize(850, 560)
-            for name in ("slurm-allocate", "slurm-reserve", "slurm-close"):
+            for name in ("slurm-create", "slurm-close"):
                 ui.control(name)
             screenshot(window, "compact-form.png")
             ui.resize(1380, 900)
@@ -105,11 +102,10 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             key("a", ("Control_L",))
             text("2")
             key("Return")
-            ui.hint("Allocate in new terminal")
-            key("Return")
+            ui.click("slurm-create")
             wait_for(
                 lambda: any(info.get("allocation") for info in rpc("list")),
-                "Allocation form did not create a terminal",
+                "Allocation form did not create an owner",
             )
             info = next(info for info in rpc("list") if info.get("allocation"))
             assert not info["persistent"]
@@ -120,34 +116,49 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             assert json.loads((state / "job.json").read_text())["state"] == "PENDING"
             args = json.loads((state / "job.json").read_text())["args"]
             assert "--gpus=2" in args and "--time=2:00:00" in args and "--mem=80G" in args, args
-            filled("pending.png", False)
+            ui.control("slurm-job:4242:PENDING")
+            screenshot(window, "pending.png")
             (state / "grant").touch()
             wait_for(
                 lambda: json.loads((state / "job.json").read_text())["state"] == "RUNNING",
                 "Allocation did not start",
             )
-            filled("active.png", True)
+            ui.control("slurm-job:4242:RUNNING")
+            screenshot(window, "active.png")
             theme("phosphor", ui=ui)
-            filled("active-phosphor.png", True)
+            ui.control("slurm-job:4242:RUNNING")
+            screenshot(window, "active-phosphor.png")
             theme("carbon", ui=ui)
-            (state / "queue-error").touch()
-            filled("query-error.png", False)
-            (state / "queue-error").unlink()
-            filled("query-recovered.png", True)
-            ui.navigate("t")
+            # Creating a shell step must not replace the allocation owner.
+            command("Terminal: New terminal")
+            ui.click("terminal-target")
+            ui.click("terminal-target:4242")
+            ui.value("terminal-target-value", "4242")
             ui.terminal_input()
             text(
                 'printf \'%s:%s:%s:%s\' "$SLURM_JOB_ID" "$SLURM_STEP_ID" "$SLURM_STEP_GPUS" "$CUDA_VISIBLE_DEVICES" > allocation.env\n'
             )
             wait_for(lambda: (root / "allocation.env").exists(), "No interactive allocation shell")
             assert (root / "allocation.env").read_text() == "4242:0:0,1:0,1"
-            ui.click("terminal-persist:off")
+            step = next(
+                i
+                for i in rpc("list")
+                if i.get("allocation") == info["allocation"] and i["id"] != info["id"]
+            )
+            text("exit\n")
+            wait_for(
+                lambda: not any(i["id"] == step["id"] and i["alive"] for i in rpc("list")),
+                "Shell step did not finish",
+            )
+            assert (state / "job.json").exists(), "Closing a shell released its shared allocation"
+            command("Slurm: Manage allocations")
+            ui.click("slurm-keep:" + info["id"])
             wait_for(
                 lambda: any(i["id"] == info["id"] and i["persistent"] for i in rpc("list")),
                 "Could not persist the allocation",
             )
             ui.resize(850, 560)
-            filled("compact-active.png", True)
+            screenshot(window, "compact-active.png")
             close_window(window, process)
             assert any(i["id"] == info["id"] for i in rpc("list"))
             preferences = read_preferences(base / "data/rode/app.ron")
@@ -157,12 +168,22 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             assert saved.get("slurm_sandbox", False) is False, saved
             assert saved.get("terminal_sandbox", True) is True, saved
             launch()
-            command("Terminal: Sessions and Slurm allocations")
-            screenshot(window, "reattach-list.png")
-            # The original nonpersistent shell ended on exit, leaving this one row.
-            ui.click("session-attach:" + info["id"])
-            ui.terminal_input()
-            screenshot(window, "reattached.png")
+            command("Slurm: Manage allocations")
+            ui.control("slurm-job:4242:RUNNING")
+            screenshot(window, "retained-allocation.png")
+            # Persistent allocation owners remain separate from interactive shell tabs.
+            command("Terminal: Manage sessions")
+            ui.layout(
+                lambda layout: (
+                    not any(b["name"] == "session-attach:" + info["id"] for b in layout["buttons"])
+                ),
+                "Allocation owner appeared as an interactive terminal",
+            )
+            key("Escape")
+            command("Terminal: New terminal")
+            ui.click("terminal-target")
+            ui.click("terminal-target:4242")
+            ui.value("terminal-target-value", "4242")
             ui.navigate("t")
             ui.terminal_input()
             text("printf '%s' \"$SLURM_JOB_ID\" > reattached.env\n")
@@ -170,7 +191,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
                 lambda: (root / "reattached.env").exists(), "Could not reattach the allocation"
             )
             assert (root / "reattached.env").read_text() == "4242"
-            ui.click("terminal-allocation")
+            command("Slurm: Manage allocations")
             screenshot(window, "release.png")
             assert not (state / "cancelled").exists()
             ui.hint("Release allocation")
@@ -182,11 +203,16 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             wait_for(
                 lambda: (state / "cancelled").exists(), "Confirmed allocation release did not run"
             )
-            key("Escape")
-            filled("released.png", False)
+            ui.layout(
+                lambda layout: (
+                    not any(b["name"].startswith("slurm-job:4242:") for b in layout["buttons"])
+                ),
+                "Released allocation stayed listed",
+            )
+            screenshot(window, "released.png")
             close_window(window, process)
             print(
-                "Slurm form, pending/active fill, scheduler environment, compact header, persistent reattachment and confirmed release passed."
+                "Shared Slurm allocations, shell steps, scheduler environment, independent lifetimes, persistence and confirmed release passed."
             )
         except Exception:
             if process and process.poll() is None and window:

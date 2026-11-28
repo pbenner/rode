@@ -8,8 +8,8 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Required service protocol, including RAM budgets, chunked replay and output deltas.
-pub const PROTOCOL: u32 = 30;
+/// Required service protocol, including shared Slurm allocation owners and terminal steps.
+pub const PROTOCOL: u32 = 31;
 
 /// Host-service metadata for one terminal; no live PTY handle is transferred to clients.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,9 +34,12 @@ pub struct Info {
     pub exit_code: Option<u32>,
     /// Keep running with no attached views.
     pub persistent: bool,
-    /// Scheduler job name for a managed interactive allocation, retained across
-    /// renames and shared attachments.
+    /// Scheduler name associated with an allocation owner or consumer step.
+    /// Display/association metadata only; launches separately verify scheduler identity.
     pub allocation: Option<String>,
+    /// Exact consumer identity, including ID and name, independent of queue order.
+    #[serde(default)]
+    pub execution_target: Option<rode_host_core::slurm::Target>,
 }
 /// Owner-only Unix-socket control protocol, serialized as JSON with an `action` tag.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -137,8 +140,11 @@ pub enum Request {
         env: BTreeMap<String, String>,
         /// Whether to retain the shell after its final view disconnects.
         persistent: bool,
-        /// Unique scheduler job name, if this terminal owns an allocation.
+        /// Scheduler job name for an allocation owner or consumer step.
         allocation: Option<String>,
+        /// Compute placement for a shared-allocation consumer, not an owner.
+        #[serde(default)]
+        execution_target: Option<rode_host_core::slurm::Target>,
     },
     /// Attach a streaming view after verifying the workspace policy fingerprint.
     Attach {

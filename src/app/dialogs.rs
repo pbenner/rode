@@ -402,7 +402,7 @@ mod tests {
         };
         for (dialog, field, action) in [
             (Dialog::Connect, "Host / alias", "Connect"),
-            (Dialog::Slurm, "GPUs (total)", "Allocate in new terminal"),
+            (Dialog::Slurm, "GPUs (total)", "Create allocation"),
             (Dialog::Extensions, "Extensions", "Close"),
         ] {
             render(Dialog::Commands);

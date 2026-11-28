@@ -269,7 +269,7 @@ def run():
                     "exited.ready",
                     "ready\n",
                 )
-                command("Terminal: Sessions and Slurm allocations")
+                command("Terminal: Manage sessions")
                 expected_ids = {info["id"] for info in (first, second, third, exited)}
                 ui_state(
                     lambda state: set(state.get("session_ids") or []) == expected_ids,
@@ -303,7 +303,7 @@ def run():
                 (root / "resume").touch()
                 wait_for_marker(root / "trained.ok", "done\n", "Training stopped when RODE exited")
                 process, window = launch()
-                command("Terminal: Sessions and Slurm allocations")
+                command("Terminal: Manage sessions")
                 screenshot(window, "reattach-list.png")
                 click_control("session-attach:" + first["id"])
                 terminal_ready(first)
@@ -312,7 +312,7 @@ def run():
                     "printf '%s' \"$TOKEN\" > reattached.ok", "reattached.ok", "preserved"
                 )
                 other, other_window = launch()
-                command("Terminal: Sessions and Slurm allocations", other, other_window)
+                command("Terminal: Manage sessions", other, other_window)
                 click_control("session-attach:" + first["id"], other, other_window)
                 terminal_ready(first, 2, other, other_window)
                 shell_command("printf '%s' \"$TOKEN\" > shared.ok", "shared.ok", "preserved")
@@ -331,13 +331,8 @@ def run():
                 shell_command(
                     "printf '%s' \"$TOKEN\" > still-shared.ok", "still-shared.ok", "preserved"
                 )
-                command("Terminal: Sessions and Slurm allocations")
+                command("Slurm: Manage allocations")
                 screenshot(window, "before-release.png")
-                # Refresh and removed terminal rows can move the allocation
-                # below the viewport, especially on a scaled/restored window.
-                clients[process.pid].scroll_to_control(
-                    "Release allocation", over="session-attach:" + first["id"]
-                )
                 click_control("Release allocation")
                 control("session-confirm")
                 assert not released.exists(), "Release ran without confirmation"

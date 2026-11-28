@@ -1,5 +1,4 @@
-//! Terminal-header allocation workflow. Scheduler polling is demand driven;
-//! terminal creation captures the host/policy through the normal session worker.
+//! Resource request form. Allocation owners are created without opening a shell.
 use super::*;
 
 #[cfg(test)]
@@ -8,9 +7,10 @@ mod tests;
 impl EditorApp {
     /// Open the allocation form using this project's saved scheduler defaults.
     pub(in crate::app) fn open_slurm(&mut self, ctx: &egui::Context) {
-        self.sessions.allocation_draft = self.workbench.slurm_allocation().clone();
-        self.sessions.allocation_sandbox = self.workbench.slurm_sandbox();
-        self.sessions.allocation_error.clear();
+        self.slurm.draft = self.workbench.slurm_allocation().clone();
+        self.slurm.sandboxed = self.workbench.slurm_sandbox();
+        self.slurm.form_error.clear();
+        self.slurm.keep = false;
         self.sessions.confirm = None;
         self.set_dialog(Dialog::Slurm);
         self.refresh_slurm(None, ctx);
@@ -19,8 +19,8 @@ impl EditorApp {
     /// A sandbox choice must never silently degrade to an unrestricted allocation.
     /// The returned plan is captured by the same controller used for ordinary terminals.
     fn slurm_allocation_plan(&self) -> Result<sandbox::Plan, String> {
-        let plan = self.terminal_plan(self.sessions.allocation_sandbox);
-        if self.sessions.allocation_sandbox && !plan.active {
+        let plan = self.terminal_plan(self.slurm.sandboxed);
+        if self.slurm.sandboxed && !plan.active {
             return Err(if plan.requested && !plan.reason.is_empty() {
                 format!("Project sandbox unavailable: {}", plan.reason)
             } else {
@@ -29,123 +29,6 @@ impl EditorApp {
         }
         Ok(plan)
     }
-    fn current_allocation(&self) -> Option<&slurm::Job> {
-        let name = self
-            .sessions
-            .active
-            .as_ref()?
-            .native
-            .as_ref()?
-            .allocation
-            .as_ref()?;
-        self.sessions
-            .slurm
-            .as_ref()?
-            .jobs
-            .iter()
-            .find(|job| &job.name == name)
-    }
-    /// Keep persistence at the far right and allocation immediately beside it.
-    /// Only a fresh RUNNING scheduler state gets the active fill; terminal liveness
-    /// and query errors must not leave a misleading green allocation indicator.
-    pub(in crate::app) fn slurm_terminal_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let palette = self.themes.active().palette;
-        let height = layout::compact_control_height(ui);
-        let managed = self
-            .sessions
-            .active
-            .as_ref()
-            .and_then(|m| m.native.as_ref())
-            .is_some_and(|info| info.allocation.is_some());
-        let alive = self.terminal.as_ref().is_some_and(Terminal::is_alive);
-        let stale = !self.sessions.slurm_error.is_empty()
-            || self
-                .sessions
-                .slurm_last
-                .is_none_or(|time| time.elapsed() > Duration::from_secs(25));
-        let job = self.current_allocation().cloned();
-        let active =
-            managed && alive && !stale && job.as_ref().is_some_and(|job| job.state == "RUNNING");
-        let label = if managed && !alive {
-            "Slurm: offline".into()
-        } else if managed && !self.sessions.slurm_error.is_empty() {
-            "Slurm: error".into()
-        } else if managed && stale {
-            "Slurm: checking".into()
-        } else if let Some(job) = &job {
-            if active {
-                format!(
-                    "Slurm: {} GPU",
-                    job.gpus
-                        .map(|n| n.to_string())
-                        .unwrap_or_else(|| "?".into())
-                )
-            } else {
-                format!(
-                    "Slurm: {}",
-                    if job.state == "PENDING" {
-                        "pending"
-                    } else {
-                        &job.state
-                    }
-                )
-            }
-        } else if managed {
-            "Slurm: pending".into()
-        } else {
-            "Slurm…".into()
-        };
-        let mut button = crate::keyboard::Button::new(RichText::new(label).color(if active {
-            palette.background
-        } else {
-            palette.text
-        }))
-        .small()
-        .min_size(egui::vec2(100., height));
-        if active {
-            button = button
-                .fill(palette.accent)
-                .stroke(egui::Stroke::new(1.0_f32, palette.accent));
-        }
-        let ready = self
-            .workspace
-            .as_ref()
-            .is_none_or(|w| w.ready && w.connected);
-        let mut detail = job
-            .as_ref()
-            .map(|j| format!("Job {} · {} · {}\n{}", j.id, j.state, j.nodes, j.tres))
-            .unwrap_or_else(|| {
-                "Request an interactive allocation in a new terminal on this host.".into()
-            });
-        if managed && !alive {
-            detail = "Terminal view ended; the allocation may still be running. Open Sessions to reattach or use this control to query/release it.".into();
-        }
-        if !self.sessions.slurm_error.is_empty() {
-            detail.push('\n');
-            detail.extend(self.sessions.slurm_error.chars().take(320));
-        }
-        let response = ui.add_enabled_ui(ready && !self.session_busy(), |ui| ui.add_sized([112., height], button.truncate())).inner
-            .on_hover_text(format!("{detail}\nAllocate resources, inspect progress or release the allocation. Persistence is controlled separately."));
-        super::super::ui_probe::button(ui, "terminal-allocation", &response);
-        if response.clicked() {
-            self.open_slurm(ctx);
-        }
-        if let Some(job) = job.filter(|job| job.state == "PENDING")
-            && ui
-                .add_enabled(
-                    ready && !self.sessions.slurm_busy,
-                    crate::keyboard::Button::new("Cancel queued")
-                        .small()
-                        .min_size(egui::vec2(0., height)),
-                )
-                .on_hover_text("Cancel this terminal's queued Slurm allocation.")
-                .clicked()
-        {
-            self.open_slurm(ctx);
-            self.sessions.confirm = Some(Confirm::Release(job));
-        }
-    }
-
     /// Validate requested resources and queue an explicit allocation on the selected project host.
     pub(in crate::app) fn slurm_dialog(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
@@ -153,7 +36,7 @@ impl EditorApp {
         layout::heading(
             ui,
             "Slurm allocation",
-            "Choose compute resources for a terminal or notebook.",
+            "Reserve compute resources to reuse in terminals, notebooks and the debugger.",
             palette,
         );
         let host = self
@@ -164,7 +47,7 @@ impl EditorApp {
             .on_hover_text(&host);
         ui.add_space(8.);
         let ready = self.terminal_creation_ready();
-        let labels = ["Allocate in new terminal", "Reserve for notebooks", "Close"];
+        let labels = ["Create allocation", "Close"];
         let spacing = ui.spacing().item_spacing;
         let stacked = labels
             .iter()
@@ -176,7 +59,7 @@ impl EditorApp {
         // Reserve the actual action rows before sizing the sole scroll area.
         // Errors, expanded options and short viewports cannot displace the footer.
         let actions_height = if stacked {
-            3. * control_height + 2. * spacing.y
+            2. * control_height + spacing.y
         } else {
             control_height
         };
@@ -189,7 +72,7 @@ impl EditorApp {
             .auto_shrink([false, true])
             .min_scrolled_height(body_height)
             .max_height(body_height)
-            .show(ui, |ui| self.slurm_allocation_form(ui, ctx));
+            .show(ui, |ui| self.slurm_allocation_form(ui));
         ui.separator();
         ui.add_space(8.);
         let plan = self.slurm_allocation_plan();
@@ -201,86 +84,65 @@ impl EditorApp {
         };
         // A horizontal scope otherwise centres controls in all remaining height.
         // Bound both footer variants to their measured rows, even in a tall modal.
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), actions_height), action_layout, |ui| {
-            let interactive = ui.add_enabled(ready && plan.is_ok(),
-                crate::keyboard::Button::new(RichText::new(labels[0]).color(palette.background).strong())
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), actions_height),
+            action_layout,
+            |ui| {
+                let create = ui.add_enabled(
+                    ready && plan.is_ok(),
+                    crate::keyboard::Button::new(
+                        RichText::new(labels[0]).color(palette.background).strong(),
+                    )
                     .fill(palette.accent)
-                    .min_size(egui::vec2(action_width, control_height)))
-                .on_hover_text("Wait for resources, then open a login shell on the first allocated node. Your current terminal keeps running. Use Persist to keep the new terminal after closing RODE.");
-            super::super::ui_probe::button(ui, "slurm-allocate", &interactive);
-            let reserve = ui.add_enabled(
-                ready && plan.is_ok(),
-                crate::keyboard::Button::new(labels[1])
                     .min_size(egui::vec2(action_width, control_height)),
-            ).on_hover_text("Reserve resources for notebook kernels. Starts with Persist on; turn it off in the allocation's progress view to release resources when its last view closes or SSH disconnects. Persist kernel is separate.");
-            super::super::ui_probe::button(ui, "slurm-reserve", &reserve);
-            if interactive.clicked() || reserve.clicked() {
-                let settings = self.sessions.allocation_draft.clone();
-                match settings.validate() {
-                    Ok(()) => {
-                        let Ok(plan) = plan else {
-                            return;
-                        };
-                        self.workbench.save_slurm_allocation(settings.clone());
-                        self.workbench
-                            .save_slurm_sandbox(self.sessions.allocation_sandbox);
-                        self.create_terminal(
-                            reserve.clicked(),
-                            Some(settings),
-                            reserve.clicked(),
-                            plan,
-                            ctx,
-                        );
-                        if self.sessions.starting {
-                            self.dialog = Dialog::None;
+                );
+                super::super::ui_probe::button(ui, "slurm-create", &create);
+                if create.clicked() {
+                    let settings = self.slurm.draft.clone();
+                    match settings.validate() {
+                        Ok(()) => {
+                            if let Ok(plan) = plan {
+                                self.workbench.save_slurm_allocation(settings.clone());
+                                self.workbench.save_slurm_sandbox(self.slurm.sandboxed);
+                                self.request_session(
+                                    self.slurm.keep,
+                                    super::super::sessions::Start::Allocation(settings),
+                                    plan,
+                                    ctx,
+                                );
+                                if self.sessions.starting {
+                                    self.dialog = Dialog::None;
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            self.slurm.form_error = error.to_string();
+                            let mut state = form.state;
+                            state.offset.y = form.content_size.y;
+                            state.store(ctx, form.id);
+                            ctx.request_repaint();
                         }
                     }
-                    Err(error) => {
-                        self.sessions.allocation_error = error.to_string();
-                        // Feedback is at the end of the scrollable form. Reveal it
-                        // after a rejected submission, including expanded forms.
-                        let mut state = form.state;
-                        state.offset.y = form.content_size.y;
-                        state.store(ctx, form.id);
-                        ctx.request_repaint();
-                    }
                 }
-            }
-            let close = ui.add(crate::keyboard::Button::new(labels[2])
-                .min_size(egui::vec2(action_width, control_height)));
-            super::super::ui_probe::button(ui, "slurm-close", &close);
-            if close.clicked() {
-                self.dialog = Dialog::None;
-            }
-        });
+                let close = ui.add(
+                    crate::keyboard::Button::new(labels[1])
+                        .min_size(egui::vec2(action_width, control_height)),
+                );
+                super::super::ui_probe::button(ui, "slurm-close", &close);
+                if close.clicked() {
+                    self.dialog = Dialog::None;
+                }
+            },
+        );
     }
 
     /// Scrollable fields and feedback; all creation actions live in the fixed footer.
-    fn slurm_allocation_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn slurm_allocation_form(&mut self, ui: &mut egui::Ui) {
         let palette = self.themes.active().palette;
         let project = self.session_plan();
         let ready = self.terminal_creation_ready();
-        if let Some(job) = self.current_allocation().cloned() {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(format!("Job {} · {} · {}", job.id, job.state, job.nodes));
-                if ui
-                    .add_enabled(
-                        !self.sessions.slurm_busy,
-                        crate::keyboard::Button::new(if job.state == "PENDING" {
-                            "Cancel pending allocation"
-                        } else {
-                            "Release allocation"
-                        }),
-                    )
-                    .clicked()
-                {
-                    self.sessions.confirm = Some(Confirm::Release(job));
-                }
-            });
-        }
-        self.session_confirmation(ui, ctx);
-        if !self.sessions.slurm_error.is_empty() {
-            ui.colored_label(palette.error, &self.sessions.slurm_error);
+        if !self.slurm.error.is_empty() {
+            ui.colored_label(palette.error, &self.slurm.error);
         }
         ui.horizontal_wrapped(|ui| {
             ui.strong("Execution mode");
@@ -292,7 +154,7 @@ impl EditorApp {
                     .add_enabled_ui(ready && (!sandboxed || project.active), |ui| {
                         crate::keyboard::selectable_value(
                             ui,
-                            &mut self.sessions.allocation_sandbox,
+                            &mut self.slurm.sandboxed,
                             sandboxed,
                             title,
                         )
@@ -311,7 +173,7 @@ impl EditorApp {
             }
         });
         let warning = ui.add(egui::Label::new(RichText::new(
-                    if self.sessions.allocation_sandbox {
+                    if self.slurm.sandboxed {
                         "GPU tools need Device access grants and readable driver files in the project sandbox rules. Compute nodes must support the same sandbox backend."
                     } else {
                         "Outside sandbox: commands have your normal access to host files, devices and network."
@@ -321,7 +183,7 @@ impl EditorApp {
             ui,
             "slurm-execution-mode",
             &warning,
-            if self.sessions.allocation_sandbox {
+            if self.slurm.sandboxed {
                 "sandboxed"
             } else {
                 "outside_sandbox"
@@ -331,7 +193,7 @@ impl EditorApp {
             "Notebook kernels use the project sandbox independently of this allocation's mode.",
         );
         layout::section(ui, "Resources", palette, |ui| {
-            let draft = &mut self.sessions.allocation_draft;
+            let draft = &mut self.slurm.draft;
             let compact = ui.available_width() < 460.;
             egui::Grid::new("slurm-resources")
                 .num_columns(if compact { 1 } else { 2 })
@@ -426,16 +288,15 @@ impl EditorApp {
             super::super::ui_probe::button(ui, "slurm-advanced", &advanced.header_response);
             self.slurm_settings_ui(ui);
         });
-        let lifetime = crate::keyboard::collapsing(ui, "Session lifetime", |ui| {
-            ui.label("Persist controls whether an allocation survives its last view closing or SSH disconnecting. Notebook reservations start with Persist on; change it in their progress view. Persist kernel controls only the notebook kernel. Release retained allocations explicitly when finished.");
-        });
-        super::super::ui_probe::button(ui, "slurm-lifetime", &lifetime.header_response);
+        let keep = crate::keyboard::checkbox(ui, &mut self.slurm.keep, "Keep after disconnect")
+            .on_hover_text("Keep this allocation after closing RODE or disconnecting. Otherwise it is released when the last RODE allocation view disconnects. Closing a terminal or kernel does not release it.");
+        super::super::ui_probe::button(ui, "slurm-keep", &keep);
         let plan = self.slurm_allocation_plan();
         if let Err(reason) = &plan {
             ui.colored_label(palette.error, reason);
         }
-        if !self.sessions.allocation_error.is_empty() {
-            ui.colored_label(palette.error, &self.sessions.allocation_error);
+        if !self.slurm.form_error.is_empty() {
+            ui.colored_label(palette.error, &self.slurm.form_error);
         }
     }
 }
