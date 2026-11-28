@@ -402,6 +402,12 @@ impl EditorApp {
         }
         self.editor_intent_in(viewport);
         if self.documents.begin_open_in(path.clone(), viewport) {
+            // Chrome may already have been painted in this input frame. Publish
+            // loading feedback before waiting for any host or decoder reply.
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+            if viewport != egui::ViewportId::ROOT {
+                ctx.request_repaint_of(viewport);
+            }
             let request = if let Some(format) = crate::pdf::Format::for_path(&path) {
                 self.status = format!("Opening {} preview…", format.label());
                 Request::ReadBinary { path: path.clone() }

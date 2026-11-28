@@ -8,21 +8,20 @@ import shutil
 import struct
 import subprocess
 import sys
-import time
 import zlib
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(
     Path(__file__).resolve().parent.parent / "target/agent-attachments-ui"
 )
+from ui_fixture import project_args
 from ui_harness import (
     ARTIFACTS,
-    BINARY,
     ROOT,
     NativeUI,
-    assert_running,
     close_window,
     fixture_directory,
+    fixture_environment,
     focus_window,
     key,
     read_json_lines,
@@ -62,37 +61,36 @@ with fixture_directory(prefix="rode-attach-ui-") as base:
     document.write_text(snapshot)
     queued = base / "queued.txt"
     queued.write_text("Queued snapshot")
+    copied = base / "copied λ document.txt"
+    copied.write_text("Copied file snapshot")
+    binary = base / "unsupported.bin"
+    binary.write_bytes(b"binary\x00contents")
     pdf = base / "pages.pdf"
     shutil.copy2(ROOT / "tests/fixtures/pages.pdf", pdf)
+    environment = fixture_environment(base)
     config = base / "data/rode"
     config.mkdir(parents=True)
-    profile = json.dumps(["LOCAL", str(project), ""], separators=(",", ":"))
+    remote = os.environ.get("RODE_AGENT_ATTACHMENTS_UI_REMOTE") == "1"
+    profile = json.dumps(
+        [
+            "SSH rode-test" if remote else "LOCAL",
+            str(project),
+            os.environ["RODE_TEST_SSH_CONFIG"] if remote else "",
+        ],
+        separators=(",", ":"),
+    )
     (config / "app.ron").write_text(
         json.dumps({"agent_preferences": json.dumps({profile: {"codex": "./agent.py"}})})
     )
-    environment = dict(
-        os.environ,
-        XDG_CONFIG_HOME=str(base / "config"),
-        XDG_DATA_HOME=str(base / "data"),
-        RODE_SESSION_DIR=str(base / "runtime"),
-        RODE_UI_TEST_STATE=str(base / "ui-state.json"),
-    )
     log_path = ARTIFACTS / "attachments.log"
+    clipboard_owners = []
     with log_path.open("w") as log:
         process = subprocess.Popen(
-            [str(BINARY), str(project)], env=environment, stdout=log, stderr=log
+            project_args(project, remote=remote), env=environment, stdout=log, stderr=log
         )
         window = None
+        ui = None
         try:
-
-            def wait(check, message):
-                deadline = time.monotonic() + 20
-                while time.monotonic() < deadline:
-                    assert_running(process, log_path)
-                    if check():
-                        return
-                    time.sleep(0.05)
-                raise AssertionError(message)
 
             def turns():
                 return [
@@ -103,6 +101,43 @@ with fixture_directory(prefix="rode-attach-ui-") as base:
 
             def attachment(path):
                 return "agent-attachment:" + hashlib.sha256(path.name.encode()).hexdigest()
+
+            def clipboard(data, target):
+                owner = subprocess.Popen(
+                    ["xclip", "-selection", "clipboard", "-t", target, "-quiet"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                clipboard_owners.append(owner)
+                owner.stdin.write(data)
+                owner.stdin.close()
+
+                def ready():
+                    try:
+                        return (
+                            subprocess.check_output(
+                                ["xclip", "-selection", "clipboard", "-t", target, "-o"],
+                                timeout=3,
+                                stderr=subprocess.DEVNULL,
+                            )
+                            == data
+                        )
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                        return False
+
+                ui.wait(
+                    ready,
+                    "Native clipboard contents were not ready",
+                )
+
+            def paste_files(*paths):
+                clipboard(
+                    ("\r\n".join(path.as_uri() for path in paths) + "\r\n").encode(),
+                    "text/uri-list",
+                )
+                ui.click("agent-composer")
+                key("v", ("Control_L",))
 
             def attach(path):
                 ui.click("agent-attach")
@@ -125,47 +160,87 @@ with fixture_directory(prefix="rode-attach-ui-") as base:
             ui = NativeUI(window, process, log_path, base / "ui-state.json", project)
             key("a", ("Control_L", "Shift_L"))
             ui.control("agent-composer")
-            attach(image)
-            screenshot(window, "image-attached.png")
+            # Plain copied paths and URLs remain text, rather than attaching
+            # arbitrary files mentioned by a document or terminal selection.
+            ui.click("agent-composer")
+            literal = image.as_uri() + "\nordinary pasted text λ"
+            clipboard(literal.encode(), "UTF8_STRING")
+            key("v", ("Control_L",))
+            ui.value("agent-composer-value", literal)
+            key("a", ("Control_L",))
+            key("BackSpace")
+            ui.control("agent-composer-empty")
+            clipboard(image.read_bytes(), "image/png")
+            key("v", ("Control_L",))
+            ui.control(attachment(Path("clipboard.png")))
+            ui.control("agent-composer-empty")
+            screenshot(ui.window, "image-attached.png")
             ui.click("agent-attachment-remove:0")
-            ui.absent(attachment(image))
+            ui.absent(attachment(Path("clipboard.png")))
             attach(image)
-            attach(document)
+            # A failed multi-file paste is atomic and retains the earlier image.
+            paste_files(document, binary)
+            ui.control("agent-attachment-error")
+            ui.control(attachment(image))
+            ui.absent(attachment(document))
+            paste_files(document, copied)
+            ui.control(attachment(document))
+            ui.control(attachment(copied))
+            ui.control("agent-composer-empty")
             document.write_text("Changed after attaching")
-            screenshot(window, "ready-to-send.png")
+            screenshot(ui.window, "ready-to-send.png")
             send("Inspect these files")
-            wait(lambda: len(turns()) == 1, "Attached message did not reach the agent")
+            ui.wait(lambda: len(turns()) == 1, "Attached message did not reach the agent")
             first = turns()[0]
             assert first[0]["text"] == "Inspect these files"
             assert sum(block.get("type") == "image" for block in first) == 1
             assert any(block.get("text", "").endswith(snapshot) for block in first)
+            assert any(block.get("text", "").endswith("Copied file snapshot") for block in first)
+            root_ui = ui
+            ui.click("workspace-detach-tab:Chat")
+            ui = root_ui.child_window("RODE · Chat")
+            ui.click("agent-composer")
+            clipboard(image.read_bytes(), "image/png")
+            key("v", ("Control_L",))
+            ui.control(attachment(Path("clipboard.png")))
             attach(pdf)
             attach(queued)
-            screenshot(window, "queued-files-draft.png")
+            screenshot(ui.window, "queued-files-draft.png")
             send("Follow-up with documents")
             digest = hashlib.sha256(b"Follow-up with documents").hexdigest()
             ui.control("agent-queue-0-value:" + digest)
             queued.write_text("Changed after queuing")
             assert len(turns()) == 1, "Queued attachments interrupted the active turn"
-            screenshot(window, "queued-files.png")
+            screenshot(ui.window, "queued-files.png")
             (project / "continue").write_text("")
-            wait(lambda: len(turns()) == 2, "Queued attachments did not dispatch")
+            ui.wait(lambda: len(turns()) == 2, "Queued attachments did not dispatch")
             second = turns()[1]
             assert second[0]["text"] == "Follow-up with documents"
             assert any(block.get("text", "").endswith("Queued snapshot") for block in second)
             assert any("Attached document: pages.pdf" in block.get("text", "") for block in second)
+            assert sum(block.get("type") == "image" for block in second) == 1
             assert not any("Changed after" in block.get("text", "") for block in second)
             ui.control("agent-idle")
-            screenshot(window, "sent-files.png")
+            screenshot(ui.window, "sent-files.png")
+            ui.click("workspace-reattach:Chat")
+            ui = root_ui
+            ui.click("agent-composer")
+            clipboard(b"Paste after reattaching", "UTF8_STRING")
+            key("v", ("Control_L",))
+            ui.value("agent-composer-value", "Paste after reattaching")
             close_window(window, process)
             print(
-                "Native attachments: image/document/PDF payloads, large prompts and immutable queued snapshots passed."
+                "Native attachments: clipboard images/files, text paste, atomic failures, detached/reattached Chat, picker/PDF payloads and immutable queued snapshots passed."
             )
         except BaseException:
             if window and process.poll() is None:
-                screenshot(window, "failure.png")
+                screenshot(ui.window if ui is not None else window, "failure.png")
             raise
         finally:
             stop_process(process)
+            for owner in clipboard_owners:
+                if owner.poll() is None:
+                    owner.terminate()
+                    owner.wait(timeout=5)
             if not stop_fixture_agents(environment, project) and sys.exc_info()[0] is None:
                 raise AssertionError("The fixture's agent service did not clean up")

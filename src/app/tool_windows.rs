@@ -601,6 +601,7 @@ impl EditorApp {
     fn in_tool_viewport(&mut self, ctx: &egui::Context, render: impl FnOnce(&mut Self)) {
         let previous = self.ui_viewport;
         self.ui_viewport = ctx.viewport_id();
+        self.agent_clipboard_input(ctx);
         render(self);
         self.ui_viewport = previous;
     }

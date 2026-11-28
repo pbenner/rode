@@ -368,6 +368,7 @@ impl Agents {
                     ctx.request_repaint();
                 }
             }
+            agents.clipboard.observe_composer(&response);
             ui_probe::button(ui, "agent-composer", &response);
             crate::keyboard::field_target(ui, "Message", &response);
             if agents.draft.len() <= 64 * 1024 {
@@ -451,7 +452,7 @@ impl Agents {
                                 agents.queue.clear();
                             }
                             let attach_button = ui.add_enabled(!offline && !modal && !agents.history_open && !agents.files.pending && agents.files.files.len() < rode_agent_core::attachment::MAX_ATTACHMENTS,
-                                crate::keyboard::Button::new("Attach…")).on_hover_text("Attach images, PDF text, or UTF-8 documents. Files stay with this message, including when queued.");
+                                crate::keyboard::Button::new("Attach…")).on_hover_text("Attach images, PDF text, or UTF-8 documents. You can also paste an image or copied files into the prompt with Ctrl+V (Cmd+V on macOS). Files stay with this message, including when queued.");
                             ui_probe::button(ui, "agent-attach", &attach_button);
                             if attach_button.clicked() { attach = true; }
                             if ui.available_width() > 100. {

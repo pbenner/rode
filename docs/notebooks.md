@@ -2,6 +2,8 @@
 
 Open `.ipynb` files from the explorer or **Ctrl+P**, or choose **File → New Jupyter notebook**. The native **Jupyter notebooks** extension is enabled by default and can be managed in **View → Extensions**. Viewing and editing saved notebooks require no Jupyter installation.
 
+While a file is opening, a loading circle appears beside its name in the explorer and in the bottom status bar, including while a remote notebook is being transferred and parsed.
+
 ## Cells and outputs
 
 Code cells use the independent syntax theme and the kernel's language. Markdown previews use a compact, unboxed layout with restrained headings so text cells can structure the notebook. The **Edit** button opens the source and the existing cell toolbar, including the type selector, move and delete controls. Change Markdown/HTML styling in the source, then choose **Preview** or **Shift+Enter** to render it again. Code and Markdown cells can also be inserted from the notebook toolbar.

@@ -791,6 +791,7 @@ impl eframe::App for EditorApp {
         self.ui_viewport = egui::ViewportId::ROOT;
         self.begin_editor_frame();
         self.activate_editor(egui::ViewportId::ROOT);
+        self.agent_clipboard_input(ctx);
         self.poll(ctx);
         self.poll_vaults(ctx);
         self.restore_local_workspace(ctx);

@@ -620,6 +620,7 @@ impl EditorApp {
                 for index in range {
                     let TreeRow { entry, depth } = self.explorer_state.tree_rows[index].clone();
                     let expanded = self.explorer_state.expanded.contains(&entry.path);
+                    let opening = !entry.dir && self.documents.is_opening(&entry.path);
                     let selected = (ctx.memory(|m| m.has_focus(explorer_id))
                         && self.explorer_state.selection.path.as_deref() == Some(&entry.path))
                         || self
@@ -657,19 +658,29 @@ impl EditorApp {
                         palette.muted
                     };
                     let left = rect.left() + depth as f32 * 13. + 6.;
+                    let icon_rect = egui::Rect::from_center_size(
+                        egui::pos2(left + 7., rect.center().y),
+                        egui::vec2(14., 14.),
+                    );
                     if entry.dir {
                         let icon = if expanded {
                             Icon::ChevronDown
                         } else {
                             Icon::ChevronRight
                         };
-                        icon.paint(
-                            &painter,
-                            egui::Rect::from_center_size(
-                                egui::pos2(left + 7., rect.center().y),
-                                egui::vec2(14., 14.),
-                            ),
-                            color,
+                        icon.paint(&painter, icon_rect, color);
+                    } else if opening {
+                        // Use the existing icon slot without allocating another widget
+                        // or changing row geometry, including partially visible rows.
+                        let mut spinner_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                        spinner_ui.set_clip_rect(painter.clip_rect());
+                        egui::Spinner::new()
+                            .color(palette.accent)
+                            .paint_at(&spinner_ui, icon_rect);
+                        ui_probe::button(
+                            ui,
+                            &format!("explorer-opening:{}", entry.path),
+                            &response,
                         );
                     }
                     let x = left + 18.;
@@ -707,7 +718,11 @@ impl EditorApp {
                         keyboard_selected || response.has_focus(),
                         |ui| self.explorer_menu(ui, &entry, false, ctx),
                     );
-                    let response = response.on_hover_text(&entry.path);
+                    let response = response.on_hover_text(if opening {
+                        format!("Opening…\n{}", entry.path)
+                    } else {
+                        entry.path.clone()
+                    });
                     if response.clicked() {
                         self.explorer_state.selection.path = Some(entry.path.clone());
                         ctx.memory_mut(|m| m.request_focus(explorer_id));

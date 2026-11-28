@@ -16,6 +16,7 @@ use crate::agent::{
 use serde_json::json;
 pub(super) mod attachments;
 mod background;
+mod clipboard;
 mod composer;
 mod controller;
 mod controls;
@@ -47,6 +48,7 @@ pub(super) struct Agents {
     composer: composer::State,
     queue: queue::Queue,
     pub(super) files: attachments::State,
+    clipboard: clipboard::State,
     arguments: String,
     argument_error: String,
     settings: bool,
@@ -96,6 +98,7 @@ impl Agents {
             composer: composer::State::default(),
             queue: queue::Queue::default(),
             files: attachments::State::default(),
+            clipboard: Default::default(),
             arguments: "[]".into(),
             argument_error: String::new(),
             settings: false,
@@ -238,6 +241,59 @@ impl Agents {
 }
 
 impl EditorApp {
+    /// Rich paste is scoped to the visible, focused chat owner and the desktop
+    /// clipboard, independently of the project's SSH transport or sandbox policy.
+    pub(super) fn agent_clipboard_input(&mut self, ctx: &egui::Context) {
+        let owner = if ctx.embed_viewports() {
+            egui::ViewportId::ROOT
+        } else {
+            self.tool_viewport(ToolTab::Panel(Panel::Agent))
+        };
+        self.agents
+            .clipboard
+            .relocate(owner, &mut self.agents.files);
+        if ctx.viewport_id() != owner || !self.agents.clipboard.begin_frame(ctx) {
+            return;
+        }
+        let enabled = self.feature(crate::extensions::Feature::Agents)
+            && self.panel_visible(Panel::Agent)
+            && ctx.memory(|memory| memory.has_focus(egui::Id::new("agent-composer")))
+            && !egui::Popup::is_any_open(ctx)
+            && self.dialog == Dialog::None
+            && !self.pending.modal()
+            && !self.workbench_modal()
+            && !self.agents.history_open
+            && !self
+                .agents
+                .chat
+                .prompts
+                .front()
+                .is_some_and(|prompt| !prompt.questions.is_empty());
+        // Immediate viewports bypass eframe's raw-input hook. Use this same
+        // boundary inside each viewport's pass, while its focus state is valid.
+        let viewport = ctx.viewport_id();
+        let mut raw = ctx.input_mut(|input| egui::RawInput {
+            viewport_id: viewport,
+            events: std::mem::take(&mut input.events),
+            modifiers: input.modifiers,
+            focused: input.focused,
+            ..Default::default()
+        });
+        self.agents.clipboard.input(
+            &mut raw,
+            enabled,
+            &mut self.agents.files,
+            &self.image_budget,
+            ctx,
+        );
+        ctx.input_mut(|input| input.events = raw.events);
+        // Native paste has already left egui's event list. Keep an older-page
+        // jump from replacing its draft/caret while the clipboard is pending.
+        if self.agents.clipboard.busy() {
+            self.agents.composer.finish_older();
+        }
+    }
+
     /// Derive the execution root, display host and configuration key from the selected
     /// workspace; SSH configuration participates in the key to separate transport contexts.
     fn agent_location(&self) -> (String, String, String) {

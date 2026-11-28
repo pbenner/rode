@@ -115,6 +115,78 @@ fn folder_disclosure_uses_vector_icons_and_aligned_filename_labels() {
     }
 }
 
+#[test]
+fn opening_files_keep_their_row_layout_and_clip_loading_indicators() {
+    for width in [180., 450.] {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        app.explorer_state.directories.insert(
+            "/project".into(),
+            vec![
+                entry("/project/folder", true),
+                entry("/project/source.rs", false),
+                entry("/project/notebook.ipynb", false),
+            ],
+        );
+        let mut positions = None;
+        // An unrelated pending read must not mark another entry as loading, and
+        // finishing this notebook must restore its original, aligned layout.
+        for opening in [false, true, false] {
+            if opening {
+                app.documents.begin_open("/project/notebook.ipynb".into());
+                app.documents.begin_open("/elsewhere/other.ipynb".into());
+            } else {
+                app.documents.finish_open("/project/notebook.ipynb");
+            }
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 120.),
+                    )),
+                    time: Some(0.25),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.tree(ui, "/project", ctx));
+                },
+            );
+            let labels: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.pos),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(labels.len(), 3);
+            assert!(labels.iter().all(|pos| pos.x == labels[0].x));
+            assert_eq!(*positions.get_or_insert(labels.clone()), labels);
+            let spinners: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Path(path) if path.points.len() >= 8 => {
+                        Some((path, shape.clip_rect))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(spinners.len(), usize::from(opening));
+            for (path, clip) in spinners {
+                assert_eq!(clip.height(), 25.);
+                assert!(path.points.iter().all(|point| clip.contains(*point)));
+                assert!(path.points.iter().all(|point| point.x < labels[2].x));
+                assert_eq!(
+                    path.stroke.color,
+                    egui::epaint::ColorMode::Solid(app.themes.active().palette.accent)
+                );
+            }
+        }
+    }
+}
+
 impl eframe::Storage for Policies {
     fn get_string(&self, key: &str) -> Option<String> {
         (key == "project_preferences").then(|| self.0.clone())

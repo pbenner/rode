@@ -10,6 +10,13 @@ const TAB_HEIGHT: f32 = 36.0;
 const TAB_MIN: f32 = 140.0;
 const TAB_MAX: f32 = 260.0;
 
+/// Status-bar content is only 19 points high. Keep activity indicators smaller
+/// than that row, independently of the theme's normal control/font sizing.
+fn status_spinner(ui: &mut egui::Ui, color: egui::Color32, label: &str) -> egui::Response {
+    ui.add(egui::Spinner::new().size(14.).color(color))
+        .on_hover_text(label)
+}
+
 #[derive(Default)]
 /// Window-local tab overflow, reveal and focus state. Stable document IDs,
 /// rather than vector positions, survive tab reordering.
@@ -64,6 +71,12 @@ impl EditorApp {
                     if roomy {
                         ui.label(palette.tag("RODE 0.1"));
                     }
+                    // Pending reads include parsing and queued editor admission. Keep
+                    // feedback visible even before the first tab or with a hidden tree.
+                    if self.documents.has_pending_opens() {
+                        let opening = status_spinner(ui, palette.accent, "Opening files…");
+                        ui_probe::button(ui, "document-opening", &opening);
+                    }
                     if let Some(doc) = self.documents.active() {
                         if let Some(book)=doc.notebook() {ui.label(palette.tag(format!("Notebook · {} cells",book.book.cells.len())));}
                         else if let Some(hex)=doc.hex() {ui.label(palette.tag(format!("Binary · {} bytes",hex.buffer.bytes().len())));}
@@ -86,7 +99,8 @@ impl EditorApp {
                             );
                         }
                         if doc.saving {
-                            ui.spinner();
+                            let saving = status_spinner(ui, palette.accent, "Saving document…");
+                            ui_probe::button(ui, "document-saving", &saving);
                             if roomy {
                                 ui.label(palette.tag("SAVING"));
                             }
@@ -830,6 +844,80 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         (EditorApp::new(&cc, Startup::default()), ctx)
+    }
+    #[test]
+    fn pending_file_feedback_survives_hidden_explorer_and_clears_after_completion() {
+        let directory = tempfile::tempdir().unwrap();
+        let probe_path = directory.path().join("status.json");
+        let (mut app, ctx) = editor();
+        ui_probe::install_at(&ctx, probe_path.clone());
+        assert!(app.documents.active().is_none());
+        for width in [850., 1380.] {
+            for phase in 0..5 {
+                match phase {
+                    1 => {
+                        app.documents.begin_open("book.ipynb".into());
+                        app.documents.begin_open("missing.ipynb".into());
+                    }
+                    2 => {
+                        app.workers
+                            .workspace(&ctx)
+                            .send(WorkspaceEvent::Done {
+                                job: Job::Open("missing.ipynb".into()),
+                                result: Box::new(Err("read failed".into())),
+                            })
+                            .unwrap();
+                        app.poll(&ctx);
+                    }
+                    3 => {
+                        app.workers
+                            .workspace(&ctx)
+                            .send(WorkspaceEvent::Done {
+                                job: Job::Open("book.ipynb".into()),
+                                result: Box::new(Ok(Response {
+                                    path: "book.ipynb".into(),
+                                    ..Default::default()
+                                })),
+                            })
+                            .unwrap();
+                        app.poll(&ctx);
+                    }
+                    4 => {
+                        app.documents.begin_open("cancelled.ipynb".into());
+                        app.documents.cancel_opens();
+                    }
+                    _ => {}
+                }
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 560.),
+                        )),
+                        time: Some(0.25),
+                        ..Default::default()
+                    },
+                    |ctx| app.statusbar(ctx),
+                );
+                let state: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&probe_path).unwrap()).unwrap();
+                let indicator = state["buttons"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|button| button["name"] == "document-opening");
+                assert_eq!(indicator.is_some(), matches!(phase, 1 | 2));
+                if let Some(indicator) = indicator {
+                    let rect: [f32; 4] = serde_json::from_value(indicator["rect"].clone()).unwrap();
+                    assert!(rect[1] >= 533. && rect[3] <= 560.);
+                    assert_eq!(rect[2] - rect[0], 14.);
+                    assert_eq!(rect[3] - rect[1], 14.);
+                    assert!(output.shapes.iter().any(|shape| matches!(
+                        &shape.shape, egui::Shape::Path(path) if path.points.len() >= 8
+                    )));
+                }
+            }
+        }
     }
     #[test]
     fn duplicate_filenames_use_the_shortest_unique_parent_suffix() {

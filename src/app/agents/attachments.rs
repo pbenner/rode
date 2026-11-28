@@ -31,14 +31,19 @@ impl State {
     }
     /// Accept only the current token and validate the combined attachment budget before replacement.
     pub fn finish(&mut self, token: u64, result: Result<Attachment, String>) {
+        self.finish_many(token, result.map(|file| vec![file]));
+    }
+    /// Admit a copied file group atomically, retaining existing snapshots on any error.
+    pub(super) fn finish_many(&mut self, token: u64, result: Result<Vec<Attachment>, String>) {
         if self.token != token {
             return;
         }
         self.pending = false;
         match result {
-            Ok(file) => {
+            Ok(incoming) if incoming.is_empty() => {}
+            Ok(incoming) => {
                 let mut files = self.files.clone();
-                files.push(file);
+                files.extend(incoming);
                 match attachment::validate("", &files) {
                     Ok(()) => self.files = files,
                     Err(error) => self.error = error.to_string(),
@@ -46,6 +51,10 @@ impl State {
             }
             Err(error) => self.error = error,
         }
+    }
+    /// Clipboard completions obey the same conversation boundary as file-picker reads.
+    pub(super) fn accepts(&self, token: u64) -> bool {
+        self.pending && self.token == token
     }
     /// Reserve one compact row only when files, a pending read or an error are present.
     pub fn height(&self) -> f32 {
@@ -118,13 +127,15 @@ impl State {
                         });
                     }
                     if !self.error.is_empty() {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&self.error).color(ui.visuals().error_fg_color),
+                        let error = ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new(&self.error).color(ui.visuals().error_fg_color),
+                                )
+                                .truncate(),
                             )
-                            .truncate(),
-                        )
-                        .on_hover_text(&self.error);
+                            .on_hover_text(&self.error);
+                        ui_probe::button(ui, "agent-attachment-error", &error);
                     }
                 });
             });
@@ -179,7 +190,7 @@ pub(in crate::app) fn prepare(
         Attachment::Document { name, text }
     } else if crate::images::format_for(path).is_some() {
         let decoded = crate::images::decode_bytes(&bytes, path, budget, 2048)?;
-        let mut image = image::RgbaImage::from_raw(
+        let image = image::RgbaImage::from_raw(
             decoded.pixels.size[0] as u32,
             decoded.pixels.size[1] as u32,
             decoded
@@ -190,34 +201,7 @@ pub(in crate::app) fn prepare(
                 .collect(),
         )
         .context("Invalid image pixels")?;
-        let opaque = image.pixels().all(|p| p.0[3] == 255);
-        let (mime_type, data) = loop {
-            let mut buffer = std::io::Cursor::new(Vec::new());
-            image::DynamicImage::ImageRgba8(image.clone())
-                .write_to(&mut buffer, image::ImageFormat::Png)?;
-            let mut mime_type = "image/png";
-            if opaque && buffer.get_ref().len().div_ceil(3) * 4 > attachment::CONTENT_LIMIT {
-                buffer = std::io::Cursor::new(Vec::new());
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buffer, 88)
-                    .encode_image(&image::DynamicImage::ImageRgba8(image.clone()).into_rgb8())?;
-                mime_type = "image/jpeg";
-            }
-            let data = STANDARD.encode(buffer.into_inner());
-            if data.len() <= attachment::CONTENT_LIMIT {
-                break (mime_type.to_owned(), data);
-            }
-            anyhow::ensure!(
-                image.width().max(image.height()) > 256,
-                "Image cannot fit the attachment limit."
-            );
-            let side = (image.width().max(image.height()) * 3 / 4).max(256);
-            image = image::imageops::thumbnail(&image, side, side);
-        };
-        Attachment::Image {
-            name,
-            mime_type,
-            data,
-        }
+        return prepare_image(name, image);
     } else {
         anyhow::ensure!(
             bytes.len() <= attachment::CONTENT_LIMIT,
@@ -235,6 +219,50 @@ pub(in crate::app) fn prepare(
             name,
             text: text.trim_start_matches('\u{feff}').into(),
         }
+    };
+    attachment::validate("", std::slice::from_ref(&file))?;
+    Ok(file)
+}
+
+/// Normalize file and clipboard rasters through the same size, alpha and payload rules.
+pub(super) fn prepare_image(
+    name: String,
+    mut image: image::RgbaImage,
+) -> anyhow::Result<Attachment> {
+    if image.width().max(image.height()) > 2048 {
+        image = image::DynamicImage::ImageRgba8(image)
+            .thumbnail(2048, 2048)
+            .into_rgba8();
+    }
+    let opaque = image.pixels().all(|p| p.0[3] == 255);
+    let (mime_type, data) = loop {
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image.clone())
+            .write_to(&mut buffer, image::ImageFormat::Png)?;
+        let mut mime_type = "image/png";
+        if opaque && buffer.get_ref().len().div_ceil(3) * 4 > attachment::CONTENT_LIMIT {
+            buffer = std::io::Cursor::new(Vec::new());
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buffer, 88)
+                .encode_image(&image::DynamicImage::ImageRgba8(image.clone()).into_rgb8())?;
+            mime_type = "image/jpeg";
+        }
+        let data = STANDARD.encode(buffer.into_inner());
+        if data.len() <= attachment::CONTENT_LIMIT {
+            break (mime_type.to_owned(), data);
+        }
+        anyhow::ensure!(
+            image.width().max(image.height()) > 256,
+            "Image cannot fit the attachment limit."
+        );
+        let side = (image.width().max(image.height()) * 3 / 4).max(256);
+        image = image::DynamicImage::ImageRgba8(image)
+            .thumbnail(side, side)
+            .into_rgba8();
+    };
+    let file = Attachment::Image {
+        name,
+        mime_type,
+        data,
     };
     attachment::validate("", std::slice::from_ref(&file))?;
     Ok(file)
@@ -329,6 +357,41 @@ mod tests {
         assert_eq!(state.files, vec![doc]);
         assert_eq!(state.error, "unreadable");
         assert!(!state.pending);
+    }
+    #[test]
+    fn pasted_groups_are_atomic_and_clipboard_images_keep_alpha_and_fit_the_shared_limits() {
+        let doc = Attachment::Document {
+            name: "notes.txt".into(),
+            text: "keep this".into(),
+        };
+        let mut state = State::default();
+        let token = state.begin();
+        state.finish(token, Ok(doc.clone()));
+        let token = state.begin();
+        state.finish_many(token, Ok(vec![doc.clone(); attachment::MAX_ATTACHMENTS]));
+        assert_eq!(state.files.as_slice(), std::slice::from_ref(&doc));
+        assert!(!state.error.is_empty());
+        let token = state.begin();
+        state.clear();
+        state.finish_many(token, Ok(vec![doc]));
+        assert!(state.files.is_empty());
+
+        let image = image::RgbaImage::from_pixel(4096, 64, image::Rgba([120, 180, 230, 128]));
+        let Attachment::Image {
+            name,
+            mime_type,
+            data,
+        } = prepare_image("clipboard.png".into(), image).unwrap()
+        else {
+            panic!("Expected an image")
+        };
+        assert_eq!(name, "clipboard.png");
+        assert_eq!(mime_type, "image/png");
+        let image = image::load_from_memory(&STANDARD.decode(data).unwrap())
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(image.dimensions(), (2048, 32));
+        assert_eq!(image.get_pixel(0, 0).0, [120, 180, 230, 128]);
     }
     #[test]
     fn queued_files_stay_with_their_prompt_and_failed_sends_keep_the_draft() {
