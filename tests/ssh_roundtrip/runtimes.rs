@@ -175,7 +175,10 @@ fn persistent_slurm_runtimes_reattach_after_complete_ssh_disconnect() {
             self,
             protocol::{Client, Phase},
         },
-        notebook::kernel::{Event, Kernel, Run},
+        notebook::{
+            Cell, Notebook,
+            kernel::{Event, Kernel, Run},
+        },
         runtime,
     };
     use rode_runtime_core::service::Info;
@@ -346,24 +349,55 @@ fn persistent_slurm_runtimes_reattach_after_complete_ssh_disconnect() {
             run.uid += 100;
             run.version = 3;
         }
+        // Apply retained snapshots and incremental edits through the notebook
+        // model, as the editor does. Host-owned replays no longer emit the
+        // foreground kernel's Event::Output, and stream text may be fragmented.
+        let mut replay = Notebook::default();
+        replay.cells = rebound
+            .iter()
+            .map(|run| {
+                let mut cell = Cell::new("code");
+                cell.set_source(run.code.clone());
+                cell.uid = run.uid;
+                cell.version = run.version;
+                cell.data["id"] = run.cell.clone().into();
+                cell
+            })
+            .collect();
         kernel.bind(rebound);
         let until = Instant::now() + Duration::from_secs(35);
-        let mut restored = false;
-        while !restored {
+        while !replay.cells[1]
+            .outputs()
+            .iter()
+            .any(|output| output["text"] == "42\n")
+        {
             for e in kernel.poll() {
                 match e {
-                    Event::Output { run, output, .. }
-                        if run.uid == 102 && output["text"] == "42\n" =>
-                    {
-                        restored = true
-                    }
+                    Event::Edits {
+                        run,
+                        reset,
+                        edits,
+                        count,
+                    } => assert!(
+                        replay
+                            .apply_host_edits(run.uid, run.version, reset, &edits, count)
+                            .unwrap(),
+                        "Replay did not match the reopened cell: {run:?}"
+                    ),
                     Event::Error(error) => panic!("{error}"),
                     _ => {}
                 }
             }
-            assert!(Instant::now() < until, "No source-bound output replay");
+            assert!(
+                Instant::now() < until,
+                "No source-bound output replay ({jump:?}): {}; outputs: {:?}",
+                kernel.status,
+                replay.cells[1].outputs()
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(replay.cells[0].data["execution_count"], 1);
+        assert_eq!(replay.cells[1].data["execution_count"], 2);
         let file = root.join("main.py");
         fs::write(&file, "answer=42\n").unwrap();
         let adapter = root.join("adapter.py");

@@ -1104,6 +1104,11 @@ cached static build.
 
 `RODE_TEST_JUPYTER=/path/to/python cargo test --test runtimes` exercises real native-service queues surviving loss of their controlling view, source-bound output retention, kernel-variable continuity, exclusive attachments, policy rejection, acknowledged persistence changes and last-view cleanup. The deterministic DAP case retains pause/stack/scope/variable state, rejects an obsolete inspection epoch and steps after reattachment. `RODE_TEST_JUPYTER=/path/to/python RODE_SSH_TEST_FILTER=persistent_slurm_runtimes scripts/test-ssh.sh` repeats kernel and debugger reattachment after dropping complete SSH connections, directly and through ProxyJump, with scheduler fixtures. Ended debugger cleanup must preserve the independent kernel. Use a current release/stripped native helper for remote tests; debug helpers containing symbols can exceed the existing 24 MiB upload limit.
 
+The SSH replay check applies retained snapshots and incremental output edits to
+reopened notebook cells through the same model as the editor. It verifies
+remapped cell identities, restored text and execution counts without depending
+on the foreground kernel's output events or stream-fragment boundaries.
+
 Run `RODE_TEST_BINARY="$PWD/target/release/rode" xvfb-run -a -s "-screen 0 1600x1100x24" python3 scripts/test-slurm-ui.py` for the allocation panel/form, pending/running job state, actual shell-step variables, independent shell/allocation lifetimes, compact layout and persistence. Artifacts go to `target/slurm-ui/`. It uses installed executable fixtures and never submits a real scheduler job.
 
 With `RODE_TEST_JUPYTER` set, `xvfb-run -a -s "-screen 0 1600x1100x24" python3 scripts/test-slurm-notebooks-ui.py` exercises **Slurm → New allocation**, its explicitly persistent owner, selection of the running job, real cell execution with scheduler/GPU variables, enabling persistence on the existing kernel, complete desktop restart, reattachment preserving Python state, confirming a switch back to a fresh host kernel, and retention of the allocation after kernel changes. Screenshots and logs go to `target/slurm-notebook-ui/`; it uses the same scheduler fixtures. The debugger UI smoke test additionally enables persistence, restarts the desktop, reattaches the paused controller and exercises stepping and terminal input.
