@@ -8,7 +8,6 @@ impl EditorApp {
     /// Open the allocation form using this project's saved scheduler defaults.
     pub(in crate::app) fn open_slurm(&mut self, ctx: &egui::Context) {
         self.slurm.draft = self.workbench.slurm_allocation().clone();
-        self.slurm.sandboxed = self.workbench.slurm_sandbox();
         self.slurm.form_error.clear();
         self.slurm.keep = false;
         self.sessions.confirm = None;
@@ -16,19 +15,6 @@ impl EditorApp {
         self.refresh_slurm(None, ctx);
     }
 
-    /// A sandbox choice must never silently degrade to an unrestricted allocation.
-    /// The returned plan is captured by the same controller used for ordinary terminals.
-    fn slurm_allocation_plan(&self) -> Result<sandbox::Plan, String> {
-        let plan = self.terminal_plan(self.slurm.sandboxed);
-        if self.slurm.sandboxed && !plan.active {
-            return Err(if plan.requested && !plan.reason.is_empty() {
-                format!("Project sandbox unavailable: {}", plan.reason)
-            } else {
-                "Enable the project sandbox in Project settings to use Sandboxed.".into()
-            });
-        }
-        Ok(plan)
-    }
     /// Validate requested resources and queue an explicit allocation on the selected project host.
     pub(in crate::app) fn slurm_dialog(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
@@ -75,7 +61,6 @@ impl EditorApp {
             .show(ui, |ui| self.slurm_allocation_form(ui));
         ui.separator();
         ui.add_space(8.);
-        let plan = self.slurm_allocation_plan();
         let action_width = if stacked { ui.available_width() } else { 0. };
         let action_layout = if stacked {
             Layout::top_down(Align::Min)
@@ -89,7 +74,7 @@ impl EditorApp {
             action_layout,
             |ui| {
                 let create = ui.add_enabled(
-                    ready && plan.is_ok(),
+                    ready,
                     crate::keyboard::Button::new(
                         RichText::new(labels[0]).color(palette.background).strong(),
                     )
@@ -101,18 +86,15 @@ impl EditorApp {
                     let settings = self.slurm.draft.clone();
                     match settings.validate() {
                         Ok(()) => {
-                            if let Ok(plan) = plan {
-                                self.workbench.save_slurm_allocation(settings.clone());
-                                self.workbench.save_slurm_sandbox(self.slurm.sandboxed);
-                                self.request_session(
-                                    self.slurm.keep,
-                                    super::super::sessions::Start::Allocation(settings),
-                                    plan,
-                                    ctx,
-                                );
-                                if self.sessions.starting {
-                                    self.dialog = Dialog::None;
-                                }
+                            self.workbench.save_slurm_allocation(settings.clone());
+                            self.request_session(
+                                self.slurm.keep,
+                                super::super::sessions::Start::Allocation(settings),
+                                self.session_plan(),
+                                ctx,
+                            );
+                            if self.sessions.starting {
+                                self.dialog = Dialog::None;
                             }
                         }
                         Err(error) => {
@@ -139,59 +121,9 @@ impl EditorApp {
     /// Scrollable fields and feedback; all creation actions live in the fixed footer.
     fn slurm_allocation_form(&mut self, ui: &mut egui::Ui) {
         let palette = self.themes.active().palette;
-        let project = self.session_plan();
-        let ready = self.terminal_creation_ready();
         if !self.slurm.error.is_empty() {
             ui.colored_label(palette.error, &self.slurm.error);
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Execution mode");
-            for (sandboxed, title, probe) in [
-                (true, "Sandboxed", "slurm-mode-sandbox"),
-                (false, "Outside sandbox", "slurm-mode-host"),
-            ] {
-                let response = ui
-                    .add_enabled_ui(ready && (!sandboxed || project.active), |ui| {
-                        crate::keyboard::selectable_value(
-                            ui,
-                            &mut self.slurm.sandboxed,
-                            sandboxed,
-                            title,
-                        )
-                    })
-                    .inner;
-                super::super::ui_probe::button(ui, probe, &response);
-                if sandboxed && !project.active {
-                    response.on_disabled_hover_text(
-                        if project.requested && !project.reason.is_empty() {
-                            project.reason.as_str()
-                        } else {
-                            "Enable the project sandbox in Project settings."
-                        },
-                    );
-                }
-            }
-        });
-        let warning = ui.add(egui::Label::new(RichText::new(
-                    if self.slurm.sandboxed {
-                        "GPU tools need Device access grants and readable driver files in the project sandbox rules. Compute nodes must support the same sandbox backend."
-                    } else {
-                        "Outside sandbox: commands have your normal access to host files, devices and network."
-                    }
-                ).small().color(palette.accent)).wrap());
-        super::super::ui_probe::value(
-            ui,
-            "slurm-execution-mode",
-            &warning,
-            if self.slurm.sandboxed {
-                "sandboxed"
-            } else {
-                "outside_sandbox"
-            },
-        );
-        ui.small(
-            "Notebook kernels use the project sandbox independently of this allocation's mode.",
-        );
         layout::section(ui, "Resources", palette, |ui| {
             let draft = &mut self.slurm.draft;
             let compact = ui.available_width() < 460.;
@@ -291,10 +223,6 @@ impl EditorApp {
         let keep = crate::keyboard::checkbox(ui, &mut self.slurm.keep, "Keep after disconnect")
             .on_hover_text("Keep this allocation after closing RODE or disconnecting. Otherwise it is released when the last RODE allocation view disconnects. Closing a terminal or kernel does not release it.");
         super::super::ui_probe::button(ui, "slurm-keep", &keep);
-        let plan = self.slurm_allocation_plan();
-        if let Err(reason) = &plan {
-            ui.colored_label(palette.error, reason);
-        }
         if !self.slurm.form_error.is_empty() {
             ui.colored_label(palette.error, &self.slurm.form_error);
         }

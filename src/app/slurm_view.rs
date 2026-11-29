@@ -16,7 +16,6 @@ pub(super) struct State {
     pub busy: bool,
     pub last: Option<Instant>,
     pub draft: slurm::Allocation,
-    pub sandboxed: bool,
     pub form_error: String,
     pub keep: bool,
     cancelling: bool,

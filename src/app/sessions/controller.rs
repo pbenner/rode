@@ -194,7 +194,8 @@ impl Sessions {
         self.select(terminal, &tabs[target].key)
     }
 
-    /// Validate and reserve one creation; rejected allocation drafts retain their local error.
+    /// Validate one creation. Allocation owners use normal host permissions;
+    /// shell steps retain the policy explicitly selected for their workload.
     pub(super) fn prepare_create(
         &mut self,
         request: Create,
@@ -211,20 +212,25 @@ impl Sessions {
         if !request.ready {
             return Err("Open a connected project before starting a terminal.".into());
         }
+        let plan = if reserve {
+            execution::outside_sandbox(&request.plan)
+        } else {
+            request.plan
+        };
         let id = rode_session::new_id().map_err(|error| error.to_string())?;
         self.next += 1;
         let allocation = match request.kind {
             Start::Shell(None) => None,
             Start::Shell(Some(target)) => Some(
                 target
-                    .terminal_launch(&request.plan, &request.python)
+                    .terminal_launch(&plan, &request.python)
                     .map_err(|error| error.to_string())?,
             ),
             Start::Allocation(settings) => {
                 Some(settings.reserve(&id).map_err(|error| error.to_string())?)
             }
         };
-        let policy = service::fingerprint(&request.plan);
+        let policy = service::fingerprint(&plan);
         self.starting = true;
         Ok(Some((
             service::Operation::Create {
@@ -240,7 +246,7 @@ impl Sessions {
                     },
                     self.next
                 ),
-                plan: Box::new(request.plan),
+                plan: Box::new(plan),
                 policy: policy.clone(),
                 python: request.python,
                 environment: Box::new(request.environment),

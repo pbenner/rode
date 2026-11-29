@@ -84,8 +84,16 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             text("TOKEN=untouched\n")
             command("Slurm: Manage allocations")
             ui.click("slurm-new")
-            ui.control("slurm-mode-sandbox", enabled=False)
-            ui.value("slurm-execution-mode", "outside_sandbox")
+            ui.control("slurm-create")
+            ui.layout(
+                lambda layout: (
+                    not any(
+                        button["name"].startswith(("slurm-mode-", "slurm-execution-mode:"))
+                        for button in layout["buttons"]
+                    )
+                ),
+                "Allocation form still exposes a sandbox choice",
+            )
             ui.resize(850, 560)
             for name in ("slurm-create", "slurm-close"):
                 ui.control(name)
@@ -188,8 +196,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             preferences = read_preferences(base / "data/rode/app.ron")
             projects = json.loads(preferences["project_preferences"])
             saved = projects[json.dumps([None, str(root)], separators=(",", ":"))]
-            # Allocation mode and the explicitly chosen terminal mode are independent.
-            assert saved.get("slurm_sandbox", False) is False, saved
+            assert "slurm_sandbox" not in saved, saved
             assert saved.get("terminal_sandbox", True) is False, saved
             launch()
             command("Slurm: Manage allocations")

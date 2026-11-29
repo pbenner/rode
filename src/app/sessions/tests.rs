@@ -59,6 +59,72 @@ fn reattachment_accepts_both_user_modes_but_not_other_roots_or_policies() {
 }
 
 #[test]
+fn allocation_owners_use_host_access_while_shells_keep_their_selected_policy() {
+    for (requested, active) in [(false, false), (true, false), (true, true)] {
+        let project = sandbox::Plan {
+            root: "/project".into(),
+            requested,
+            active,
+            project_read_only: true,
+            host_context: Some("restricted-context".into()),
+            native_helper: Some("/host/helper".into()),
+            prefix: vec!["sandbox-fixture".into(), "--".into()],
+            ..Default::default()
+        };
+        for reserve in [false, true] {
+            let mut sessions = Sessions::default();
+            let expected = if reserve {
+                execution::outside_sandbox(&project)
+            } else {
+                project.clone()
+            };
+            let (operation, job) = sessions
+                .prepare_create(controller::Create {
+                    plan: project.clone(),
+                    persistent: false,
+                    kind: if reserve {
+                        Start::Allocation(Default::default())
+                    } else {
+                        Start::Shell(None)
+                    },
+                    ready: true,
+                    python: "off".into(),
+                    environment: Default::default(),
+                })
+                .unwrap()
+                .unwrap();
+            let service::Operation::Create {
+                plan,
+                policy,
+                allocation,
+                ..
+            } = operation
+            else {
+                panic!("Expected session creation");
+            };
+            assert_eq!(plan.root, project.root);
+            assert_eq!(plan.environment, project.environment);
+            assert_eq!(plan.native_helper, project.native_helper);
+            assert_eq!(plan.prefix, expected.prefix);
+            assert_eq!(plan.active, expected.active);
+            assert_eq!(plan.requested, expected.requested);
+            assert_eq!(plan.host_context, expected.host_context);
+            assert_eq!(plan.project_read_only, expected.project_read_only);
+            assert_eq!(policy, service::fingerprint(&expected));
+            let Job::Create {
+                policy: acknowledged,
+                ..
+            } = job
+            else {
+                panic!("Expected creation acknowledgement");
+            };
+            assert_eq!(acknowledged, policy);
+            assert_eq!(allocation.is_some(), reserve);
+        }
+    }
+}
+
+#[test]
 fn queued_commands_keep_their_policy_and_never_fall_through_to_a_host_shell() {
     use crate::terminal::StreamControl;
     let ctx = egui::Context::default();

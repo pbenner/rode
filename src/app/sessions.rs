@@ -321,14 +321,14 @@ impl EditorApp {
         self.sessions.last = Some(Instant::now());
         self.session_request(service::Operation::List, Job::List, ctx);
     }
-    /// Capture scheduler configuration and project authority for the session owner.
+    /// Scheduler queries and releases are host management, independent of workload policy.
     pub(super) fn refresh_slurm(&mut self, cancel: Option<String>, ctx: &egui::Context) {
         if self.slurm.busy {
             return;
         }
         let root = self.session_plan().root;
         let (queue, cancel_program) = self.slurm_programs();
-        let work = self.capture_work(execution::Scope::Project, ctx);
+        let work = self.capture_work(execution::Scope::Host, ctx);
         self.slurm
             .refresh_slurm(cancel, root, queue, cancel_program, work);
     }

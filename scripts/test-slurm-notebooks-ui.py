@@ -105,7 +105,6 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             command("Slurm: Manage allocations")
             ui.click("slurm-new")
             ui.click("slurm-keep")
-            ui.value("slurm-execution-mode", "outside_sandbox")
             screenshot(window, "reserve-form.png")
             ui.click("slurm-create")
             ui.wait(
@@ -118,6 +117,7 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             )
             owner = next(info for info in rpc("list") if info.get("allocation"))
             assert owner["persistent"]
+            assert owner["mode"] == "NORMAL MODE", owner
             screenshot(window, "reserved.png")
             ui.open_file("demo.ipynb")
             screenshot(window, "notebook.png")

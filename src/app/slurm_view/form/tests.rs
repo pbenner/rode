@@ -1,4 +1,4 @@
-//! Allocation mode selection, admission and captured policy stay independent of running shells.
+//! Host allocation management preserves workload policy and compact form layout.
 use super::*;
 
 fn app(ctx: &egui::Context, requested: bool, active: bool) -> EditorApp {
@@ -19,58 +19,34 @@ fn app(ctx: &egui::Context, requested: bool, active: bool) -> EditorApp {
 }
 
 #[test]
-fn slurm_remembers_its_own_mode_without_bypassing_an_unavailable_sandbox() {
+fn opening_allocations_preserves_saved_resources_and_terminal_preferences() {
     for (requested, active) in [(false, false), (true, false), (true, true)] {
         for terminal_mode in [false, true] {
-            for slurm_mode in [false, true] {
-                let ctx = egui::Context::default();
-                let mut app = app(&ctx, requested, active);
-                app.workbench.save_terminal_sandbox(terminal_mode);
-                app.workbench.save_slurm_sandbox(slurm_mode);
-                // Observe opening the form without starting scheduler discovery.
-                app.slurm.busy = true;
-                app.open_slurm(&ctx);
-                assert_eq!(app.slurm.sandboxed, slurm_mode);
-                assert_eq!(app.workbench.terminal_sandbox(), terminal_mode);
-                assert_eq!(app.workbench.slurm_sandbox(), slurm_mode);
-                let plan = app.slurm_allocation_plan();
-                if slurm_mode && !active {
-                    assert!(plan.is_err());
-                    if requested {
-                        assert!(plan.unwrap_err().contains("Fixture sandbox unavailable"));
-                    }
-                } else {
-                    assert_eq!(plan.unwrap().active, slurm_mode && active);
-                }
-            }
+            let ctx = egui::Context::default();
+            let mut app = app(&ctx, requested, active);
+            app.workbench.save_terminal_sandbox(terminal_mode);
+            app.workbench.save_slurm_allocation(slurm::Allocation {
+                gpus: 3,
+                ..Default::default()
+            });
+            let project = app.session_plan();
+            // Observe opening the form without starting scheduler discovery.
+            app.slurm.busy = true;
+            app.open_slurm(&ctx);
+            assert_eq!(app.slurm.draft.gpus, 3);
+            assert!(!app.slurm.keep);
+            assert_eq!(app.workbench.terminal_sandbox(), terminal_mode);
+            assert_eq!(
+                service::fingerprint(&app.session_plan()),
+                service::fingerprint(&project)
+            );
+            assert_eq!(app.sessions.view_count(), 0);
         }
     }
 }
 
 #[test]
-fn allocation_modes_capture_the_selected_policy_and_preserve_the_project_plan() {
-    let ctx = egui::Context::default();
-    let mut app = app(&ctx, true, true);
-    let project = app.session_plan();
-    for sandboxed in [false, true] {
-        app.slurm.sandboxed = sandboxed;
-        let plan = app.slurm_allocation_plan().unwrap();
-        assert_eq!(plan.root, project.root);
-        assert_eq!(plan.active, sandboxed);
-        assert_eq!(plan.prefix.is_empty(), !sandboxed);
-        assert_eq!(
-            service::fingerprint(&plan),
-            service::fingerprint(&app.terminal_plan(sandboxed))
-        );
-        assert_eq!(
-            service::fingerprint(&app.session_plan()),
-            service::fingerprint(&project)
-        );
-    }
-}
-
-#[test]
-fn allocation_controls_show_both_modes_and_block_unavailable_or_busy_launches() {
+fn allocation_creation_controls_require_host_readiness_without_a_sandbox_choice() {
     for width in [430., 900.] {
         for active in [false, true] {
             for busy in [false, true] {
@@ -78,19 +54,16 @@ fn allocation_controls_show_both_modes_and_block_unavailable_or_busy_launches() 
                 let path = directory.path().join("allocation.json");
                 let ctx = egui::Context::default();
                 let mut app = app(&ctx, true, active);
-                app.slurm.sandboxed = true;
                 app.sessions.starting = busy;
                 let preferred = app.workbench.terminal_sandbox();
-                let slurm_preferred = app.workbench.slurm_sandbox();
                 super::super::super::ui_probe::install_at(&ctx, path.clone());
-                let render = |app: &mut EditorApp, events| {
+                let render = |app: &mut EditorApp| {
                     let _ = ctx.run(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
                                 egui::Pos2::ZERO,
                                 egui::vec2(width, 1000.),
                             )),
-                            events,
                             ..Default::default()
                         },
                         |ctx| {
@@ -100,63 +73,28 @@ fn allocation_controls_show_both_modes_and_block_unavailable_or_busy_launches() 
                     serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap())
                         .unwrap()
                 };
-                render(&mut app, vec![]);
-                let snapshot = render(&mut app, vec![]);
+                render(&mut app);
+                let snapshot = render(&mut app);
                 let controls = snapshot["buttons"].as_array().unwrap();
-                assert!(controls.iter().any(|b| b["name"]
-                    == format!(
-                        "slurm-execution-mode:{}",
-                        crate::files::digest(b"sandboxed")
-                    )));
-                let control = |name| controls.iter().find(|b| b["name"] == name).unwrap();
-                assert_eq!(control("slurm-mode-sandbox")["enabled"], active && !busy);
-                assert_eq!(control("slurm-mode-host")["enabled"], !busy);
-                assert_eq!(control("slurm-create")["enabled"], active && !busy);
-                let rect = &control("slurm-mode-host")["rect"];
-                let point = egui::pos2(
-                    (rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap()) as f32 / 2.,
-                    (rect[1].as_f64().unwrap() + rect[3].as_f64().unwrap()) as f32 / 2.,
-                );
-                for pressed in [true, false] {
-                    render(
-                        &mut app,
-                        vec![
-                            egui::Event::PointerMoved(point),
-                            egui::Event::PointerButton {
-                                pos: point,
-                                button: egui::PointerButton::Primary,
-                                pressed,
-                                modifiers: Default::default(),
-                            },
-                        ],
-                    );
-                }
-                let snapshot = render(&mut app, vec![]);
-                assert_eq!(app.slurm.sandboxed, busy);
-                assert!(
-                    snapshot["buttons"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|b| b["name"]
-                            == format!(
-                                "slurm-execution-mode:{}",
-                                crate::files::digest(if busy {
-                                    b"sandboxed"
-                                } else {
-                                    b"outside_sandbox"
-                                })
-                            ))
-                );
-                let button = snapshot["buttons"]
+                assert!(!controls.iter().any(|button| {
+                    let name = button["name"].as_str().unwrap();
+                    name.starts_with("slurm-mode-") || name.starts_with("slurm-execution-mode:")
+                }));
+                let create = controls
+                    .iter()
+                    .find(|button| button["name"] == "slurm-create")
+                    .unwrap();
+                assert_eq!(create["enabled"], !busy);
+                app.workspace.as_mut().unwrap().ready = false;
+                let snapshot = render(&mut app);
+                let create = snapshot["buttons"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .find(|b| b["name"] == "slurm-create")
+                    .find(|button| button["name"] == "slurm-create")
                     .unwrap();
-                assert_eq!(button["enabled"], !busy);
+                assert_eq!(create["enabled"], false);
                 assert_eq!(app.workbench.terminal_sandbox(), preferred);
-                assert_eq!(app.workbench.slurm_sandbox(), slurm_preferred);
                 assert_eq!(app.session_plan().active, active);
                 assert_eq!(app.sessions.view_count(), 0);
             }
