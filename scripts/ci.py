@@ -26,6 +26,7 @@ from test_capabilities import inventory, read_skip_records
 
 ROOT = Path(__file__).resolve().parent.parent
 PROGRESS_INTERVAL = 30
+FAILURE_PREFIX = "CI FAILURE: "
 FAST = ["workspace", "agents", "terminals", "ssh"]
 EXTENDED = ["tools", "documents", "remote", "runtimes", "sandbox", "landlock"]
 TEST_BINARIES = {
@@ -388,24 +389,84 @@ def extended_suites(paths, full=False):
     return [name for name in EXTENDED if name in selected]
 
 
-def rust_failure_output(logfile, limit=12000):
-    """Keep bounded libtest failure sections even when later binaries fill the log tail."""
-    result = bytearray()
-    capturing = False
+def failure_output(logfile, limit=12000):
+    """Put failed child targets and assertions ahead of buffered startup output.
+
+    Nested runners replay these same headlines, so deduplicate them. Prefer
+    panic/traceback excerpts to libtest's captured stdout, which can itself be
+    large enough to hide the assertion. Every buffer and the final excerpt are
+    bounded; the artifact retains the complete original output.
+    """
+    headlines, diagnostics, libtest, pending = (bytearray() for _ in range(4))
+    seen_headlines, seen_diagnostics = set(), set()
+    capture_libtest = False
+    diagnostic = None
+    truncated = set()
+    prefix = FAILURE_PREFIX.encode()
+
+    def append(target, line, kind, capacity=limit):
+        remaining = max(0, capacity - len(target))
+        target.extend(line[:remaining])
+        if len(line) > remaining:
+            truncated.add(kind)
+
+    def finish_diagnostic():
+        nonlocal diagnostic
+        block = bytes(pending).rstrip(b"\n")
+        # Traceback headings are identical across Python errors, and Rust can
+        # panic twice at the same location with different assertion values.
+        if block and block not in seen_diagnostics:
+            if len(diagnostics) < limit:
+                seen_diagnostics.add(block)
+            append(diagnostics, (b"\n" if diagnostics else b"") + block + b"\n", "diagnostics")
+        pending.clear()
+        diagnostic = None
+
     with logfile.open("rb") as output:
         for line in output:
+            if line.startswith(prefix):
+                finish_diagnostic()
+                if line not in seen_headlines:
+                    append(headlines, line, "headlines", limit // 3)
+                    if "headlines" not in truncated:
+                        seen_headlines.add(line)
+                continue
             if line.strip() == b"failures:":
-                capturing = True
-            if capturing:
-                remaining = limit - len(result)
-                if len(line) > remaining:
-                    result.extend(line[:remaining])
-                    result.extend(b"\n... further failure details are in the log artifact ...\n")
-                    break
-                result.extend(line)
+                capture_libtest = True
+            if capture_libtest:
+                append(libtest, line, "libtest")
                 if line.startswith(b"test result:"):
-                    capturing = False
-    return bytes(result)
+                    capture_libtest = False
+            panic = line.startswith(b"thread ") and b" panicked at " in line
+            traceback = line.startswith(b"Traceback (most recent call last):")
+            if panic or traceback:
+                finish_diagnostic()
+                diagnostic = "traceback" if traceback else "panic"
+            elif (
+                line.startswith((b"test result:", b"---- ", b"::", b"rust-tests ["))
+                or line.strip() == b"failures:"
+                or (line.startswith(b"test ") and b" ... " in line)
+            ):
+                finish_diagnostic()
+            if diagnostic:
+                append(pending, line, "diagnostics")
+                # The final Python exception starts in column zero. Rust panic
+                # messages may have several unindented assertion/detail lines.
+                if (
+                    diagnostic == "traceback"
+                    and not traceback
+                    and line.strip()
+                    and not line[:1].isspace()
+                ):
+                    finish_diagnostic()
+    finish_diagnostic()
+    kind = "diagnostics" if diagnostics else "libtest"
+    result = headlines + (b"\n" if headlines and not headlines.endswith(b"\n") else b"")
+    result += diagnostics or libtest
+    clipped = len(result) > limit or bool(truncated & {"headlines", kind})
+    return bytes(result[:limit]) + (
+        b"\n... further failure details are in the log artifact ...\n" if clipped else b""
+    )
 
 
 def results_root():
@@ -496,6 +557,12 @@ def measure(
 
     def emit(*args, **kwargs):
         print(*args, file=console_file, **kwargs)
+
+    def replay(data):
+        # Child group markers would hide diagnostics in collapsed Actions
+        # headings. Flatten both excerpts and ordinary replay, keeping raw logs.
+        console = data.decode(errors="replace").replace("::group::", "").replace("::endgroup::", "")
+        emit(console.rstrip("\n"), flush=True)
 
     directory = results_root() / group
     directory.mkdir(parents=True, exist_ok=True)
@@ -600,33 +667,31 @@ def measure(
                 if main_thread:
                     signal.signal(signal.SIGTERM, previous)
     elapsed = round(time.monotonic() - start, 2)
-    with logfile.open("rb") as output:
-        start_output = output.read(12000)
-        rest = output.read(12001)
-        if len(rest) > 12000:
-            output.seek(-12000, os.SEEK_END)
-            rest = b"\n... middle omitted; full output is in the log artifact ...\n" + output.read()
-            if code:
-                failures = rust_failure_output(logfile)
-                if failures:
-                    rest = b"\n... Rust test failure details ...\n" + failures + rest
-        # Nested suite output is already captured inside this command's group.
-        # Replaying child group markers hides its traceback in another collapsed
-        # heading on Actions. Preserve the raw artifact, flatten console output.
-        console = (start_output + rest).decode(errors="replace")
-        emit(console.replace("::group::", "").replace("::endgroup::", ""), flush=True)
     skipped, metadata_errors = [], []
     for path, record, error in read_skip_records(skip_directory.glob("*.json")):
         if error:
             metadata_errors.append(dict(report=str(path), error=error))
             message = f"Invalid coverage metadata in {path}: {error}\n"
-            emit(message, end="", flush=True)
             with logfile.open("a") as output:
                 output.write(message)
         else:
             skipped.append(record)
     if metadata_errors and not code:
         code, state = 1, "failed"
+    if code:
+        emit(
+            f"{FAILURE_PREFIX}{label}; {state}; exit {code}; elapsed {elapsed}s; log: {logfile}",
+            flush=True,
+        )
+        if failures := failure_output(logfile):
+            replay(failures)
+    with logfile.open("rb") as output:
+        start_output = output.read(12000)
+        rest = output.read(12001)
+        if len(rest) > 12000:
+            output.seek(-12000, os.SEEK_END)
+            rest = b"\n... middle omitted; full output is in the log artifact ...\n" + output.read()
+        replay(start_output + rest)
     if not code and skipped:
         state = "passed-with-skips"
         for omitted in skipped:

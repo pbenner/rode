@@ -466,7 +466,13 @@ class RunnerTests(unittest.TestCase):
                 ],
             )
         self.assertEqual(error.exception.code, 101)
-        self.assertIn(failure, console.getvalue())
+        self.assertIn("thread 'compact_layout' panicked at", console.getvalue())
+        self.assertIn("panel overflows at fractional zoom", console.getvalue())
+        self.assertIn("CI FAILURE: rust; failed; exit 101", console.getvalue())
+        self.assertLess(
+            console.getvalue().index("panel overflows at fractional zoom"),
+            console.getvalue().index("passing test output"),
+        )
         self.assertIn("middle omitted", console.getvalue())
         self.assertLess(len(console.getvalue()), 37000)
         self.assertEqual((self.root / "target/ci-results/commands/rust.log").read_text(), source)
@@ -474,8 +480,129 @@ class RunnerTests(unittest.TestCase):
     def test_rust_failure_excerpt_is_bounded(self):
         transcript = self.root / "transcript.log"
         transcript.write_text("failures:\n" + "large assertion detail\n" * 5000)
-        output = ci.rust_failure_output(transcript)
+        output = ci.failure_output(transcript)
         self.assertLess(len(output), 12100)
+        self.assertIn(b"further failure details", output)
+
+    def test_nested_crashed_target_is_reported_before_discovery_output(self):
+        driver = self.root / "nested.py"
+        crash = "import os,signal;os.kill(os.getpid(),signal.SIGKILL)"
+        passing = "print('passing output\\n'*2000)"
+        driver.write_text(
+            "import os,sys\n"
+            f"sys.path.insert(0,{str(Path(ci.__file__).parent)!r})\n"
+            "import ci_jobs\n"
+            "print('Cargo discovery output\\n'*2000,flush=True)\n"
+            "jobs=[\n"
+            f" ci_jobs.Job('04-background_agents',[sys.executable,'-c',{crash!r}],dict(os.environ)),\n"
+            f" ci_jobs.Job('following',[sys.executable,'-c',{passing!r}],dict(os.environ))]\n"
+            "results=ci_jobs.run(jobs,1)\n"
+            "sys.exit(any(result.exit_code for result in results))\n"
+        )
+        console = io.StringIO()
+        with patch("sys.stdout", console), self.assertRaises(SystemExit) as error:
+            ci.measure("rust-tests", [sys.executable, str(driver)])
+        self.assertEqual(error.exception.code, 1)
+        failure = "CI FAILURE: 04-background_agents; failed; exit -9"
+        self.assertIn(failure, console.getvalue()[:1500])
+        self.assertLess(
+            console.getvalue().index(failure), console.getvalue().index("Cargo discovery output")
+        )
+        self.assertIn("following: passed", console.getvalue())
+        raw = (self.root / "target/ci-results/commands/rust-tests.log").read_text()
+        self.assertEqual(raw.count("Cargo discovery output"), 2000)
+
+    def test_failure_excerpt_includes_aborted_panics_and_python_tracebacks(self):
+        for diagnostic in (
+            "thread 'lease' panicked at tests/background_agents.rs:315:21:\nlease did not expire\n",
+            "Traceback (most recent call last):\n  File 'test.py', line 3\nAssertionError: missing control\n",
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                transcript = self.root / "transcript.log"
+                transcript.write_text("discovery output\n" * 2000 + diagnostic)
+                self.assertIn(diagnostic.encode(), ci.failure_output(transcript))
+
+    def test_failure_excerpt_prioritizes_assertions_and_deduplicates_nested_headlines(self):
+        headline = "CI FAILURE: background_agents; failed; exit 101; log: child.log\n"
+        diagnostic = (
+            "thread 'lease' panicked at tests/background_agents.rs:315:21:\n"
+            "assertion `left == right` failed\n  left: 1\n right: 0\n"
+        )
+        transcript = self.root / "transcript.log"
+        transcript.write_text(
+            "failures:\n---- lease stdout ----\n"
+            + "captured stdout\n" * 2000
+            + diagnostic
+            + "test result: FAILED. 1 failed\n"
+            + headline * 2
+            + diagnostic
+            + "test lease ... FAILED\n"
+            + "CI FAILURE: another; timeout; exit 124; log: another.log\n"
+        )
+        output = ci.failure_output(transcript).decode()
+        self.assertTrue(output.startswith(headline))
+        self.assertIn("CI FAILURE: another; timeout; exit 124", output)
+        self.assertIn(diagnostic, output)
+        self.assertEqual(output.count(headline), 1)
+        self.assertEqual(output.count(diagnostic), 1)
+        self.assertNotIn("captured stdout", output)
+
+    def test_distinct_failures_with_the_same_heading_remain_visible(self):
+        for heading in (
+            "Traceback (most recent call last):\n  File 'test.py', line 3\n",
+            "thread 'lease' panicked at tests/background_agents.rs:315:21:\n",
+        ):
+            with self.subTest(heading=heading):
+                first = heading + "AssertionError: first failure\n"
+                second = heading + "AssertionError: second failure\n"
+                transcript = self.root / "transcript.log"
+                transcript.write_text(
+                    first
+                    + "test first ... FAILED\n"
+                    + second
+                    + "test second ... FAILED\n"
+                    + first
+                    + "test first ... FAILED\n"
+                )
+                output = ci.failure_output(transcript).decode()
+                self.assertEqual(output.count(first), 1)
+                self.assertEqual(output.count(second), 1)
+
+    def test_panic_message_starting_with_test_is_not_a_test_result(self):
+        diagnostic = (
+            "thread 'lease' panicked at tests/background_agents.rs:315:21:\n"
+            "test process did not release its lease\n"
+        )
+        transcript = self.root / "transcript.log"
+        transcript.write_text(diagnostic + "test lease ... FAILED\n")
+        self.assertIn(diagnostic.encode(), ci.failure_output(transcript))
+
+    def test_libtest_failure_excerpt_also_flattens_nested_groups(self):
+        child = (
+            "failures:\n---- lease stdout ----\n"
+            "::group::captured helper\nlease did not expire\n::endgroup::\n"
+            "test result: FAILED. 1 failed\n"
+        )
+        console = io.StringIO()
+        with patch("sys.stdout", console), self.assertRaises(SystemExit):
+            ci.measure("nested", [sys.executable, "-c", f"print({child!r}, end='');exit(1)"])
+        lines = console.getvalue().splitlines()
+        self.assertEqual(sum(line.startswith("::group::") for line in lines), 1)
+        self.assertEqual(sum(line == "::endgroup::" for line in lines), 1)
+        self.assertEqual((self.root / "target/ci-results/commands/nested.log").read_text(), child)
+
+    def test_failure_headlines_and_diagnostics_share_a_bounded_budget(self):
+        transcript = self.root / "transcript.log"
+        transcript.write_text(
+            "".join(
+                f"CI FAILURE: target-{i}; failed; exit 1; log: target.log\n" for i in range(1000)
+            )
+            + "thread 'lease' panicked at tests/background_agents.rs:315:21:\n"
+            + "assertion detail\n" * 2000
+        )
+        output = ci.failure_output(transcript)
+        self.assertLess(len(output), 12100)
+        self.assertIn(b"thread 'lease' panicked at", output)
         self.assertIn(b"further failure details", output)
 
     def test_nested_suite_failure_keeps_one_console_group_and_the_full_raw_log(self):
@@ -501,9 +628,11 @@ class RunnerTests(unittest.TestCase):
             "'import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(60)'])\n"
             f"Path({str(child_pid)!r}).write_text(str(child.pid))\ntime.sleep(60)\n"
         )
-        with self.assertRaises(SystemExit) as error:
+        console = io.StringIO()
+        with patch("sys.stdout", console), self.assertRaises(SystemExit) as error:
             ci.measure("timeout", [sys.executable, "-c", source], timeout=0.5)
         self.assertEqual(error.exception.code, 124)
+        self.assertIn("CI FAILURE: timeout; timeout; exit 124", console.getvalue())
         self.assertEqual(self.record()["status"], "timeout")
         self.assertEqual(self.record()["exit_code"], 124)
         self.assertEqual(self.record()["timeout_seconds"], 0.5)
