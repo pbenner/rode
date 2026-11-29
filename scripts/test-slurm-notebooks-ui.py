@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import subprocess
-from functools import partial
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(
@@ -24,8 +23,6 @@ from ui_harness import (
     screenshot,
     wait_for_effect,
 )
-
-wait_for = partial(wait_for_effect, timeout=30)
 
 
 def save_completed(ui, source):
@@ -66,8 +63,11 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             execution_count=None,
             source="import json, os\nfrom pathlib import Path\n"
             "counter = globals().get('counter', 0) + 1\n"
-            "Path('executed.json').write_text(json.dumps(dict(job=os.environ.get('SLURM_JOB_ID'), "
-            "gpu=os.environ.get('CUDA_VISIBLE_DEVICES'), counter=counter)))\nprint(counter)",
+            "ready = Path('executed.json')\n"
+            "pending = ready.with_suffix('.pending')\n"
+            "pending.write_text(json.dumps(dict(job=os.environ.get('SLURM_JOB_ID'), "
+            "gpu=os.environ.get('CUDA_VISIBLE_DEVICES'), counter=counter)))\n"
+            "pending.replace(ready)\nprint(counter)",
         )
     ]
     (root / "demo.ipynb").write_text(json.dumps(book))
@@ -85,6 +85,7 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
                 [str(BINARY), "--session-service", "request"],
                 input=json.dumps(dict(action=action, **values)).encode(),
                 env=env,
+                timeout=15,
             )
         )
         assert result["kind"] != "error", result
@@ -107,10 +108,13 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             ui.value("slurm-execution-mode", "outside_sandbox")
             screenshot(window, "reserve-form.png")
             ui.click("slurm-create")
-            wait_for(lambda: (state / "job.json").exists(), "Reserve button did not submit")
-            wait_for(
+            ui.wait(
+                lambda: (state / "job.json").exists(), "Reserve button did not submit", timeout=30
+            )
+            ui.wait(
                 lambda: json.loads((state / "job.json").read_text())["state"] == "RUNNING",
                 "Reservation was not granted",
+                timeout=30,
             )
             owner = next(info for info in rpc("list") if info.get("allocation"))
             assert owner["persistent"]
@@ -126,22 +130,26 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             ui.value("notebook-target-value", "4242")
             command("Notebook: Run all cells")
             marker = root / "executed.json"
-            wait_for(marker.exists, "Notebook did not execute on selected target")
+            # The kernel publishes a complete record by rename, so existence
+            # acknowledges the data rather than merely opening the output file.
+            ui.wait(marker.exists, "Notebook did not execute on selected target", timeout=30)
             result = json.loads(marker.read_text())
             assert result == dict(job="4242", gpu="0,1", counter=1), result
             screenshot(window, "compute-kernel.png")
             # Toggle persistence on the existing kernel, then destroy the entire desktop.
             ui.click("notebook-persistence")
-            wait_for(
+            ui.wait(
                 lambda: any(i["persistent"] for i in rpc("runtimes")),
                 "Kernel persistence was not acknowledged",
+                timeout=30,
             )
             kernel = next(i for i in rpc("runtimes") if i["persistent"])
             save_completed(ui, root / "demo.ipynb")
             close_window(window, process)
-            wait_for(
+            wait_for_effect(
                 lambda: any(i["id"] == kernel["id"] and not i["attached"] for i in rpc("runtimes")),
                 "Kernel did not detach",
+                timeout=30,
             )
             # Reattach with a different UI interpreter selection. The retained
             # kernel must keep its captured interpreter and Python variables.
@@ -164,9 +172,10 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             # A newly opened view starts compact; reveal its lifetime controls.
             ui.click("notebook-settings")
             ui.click("notebook-reattach")
-            wait_for(
+            ui.wait(
                 lambda: any(i["id"] == kernel["id"] and i["attached"] for i in rpc("runtimes")),
                 "Kernel did not reattach",
+                timeout=30,
             )
             ui.layout(
                 lambda state: state.get("notebook") is not None and not state["notebook"]["busy"],
@@ -174,7 +183,7 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             )
             marker.unlink()
             command("Notebook: Run all cells")
-            wait_for(marker.exists, "Reattached kernel did not execute")
+            ui.wait(marker.exists, "Reattached kernel did not execute", timeout=30)
             result = json.loads(marker.read_text())
             assert result == dict(job="4242", gpu="0,1", counter=2), result
             screenshot(window, "reattached-kernel.png")
@@ -186,7 +195,7 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             ui.click("notebook-target-confirm")
             ui.value("notebook-target-value", "host")
             command("Notebook: Run all cells")
-            wait_for(marker.exists, "Host kernel did not start after changing target")
+            ui.wait(marker.exists, "Host kernel did not start after changing target", timeout=30)
             result = json.loads(marker.read_text())
             assert result["job"] is None and result["counter"] == 1, result
             host_kernel = next(i for i in rpc("runtimes") if i["alive"] and i["target"] is None)
@@ -208,13 +217,16 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
                 rpc("end_runtime", id=info["id"], policy=info["policy"])
             for info in rpc("list") or []:
                 rpc("end", id=info["id"], policy=info["policy"])
-            wait_for(
+            wait_for_effect(
                 lambda: not rpc("runtimes") and not rpc("list"),
                 "Notebook fixture services did not stop",
+                timeout=30,
             )
             if owner is not None:
-                wait_for(
-                    (state / "ended").exists, "Allocation fixture did not finish shutting down"
+                wait_for_effect(
+                    (state / "ended").exists,
+                    "Allocation fixture did not finish shutting down",
+                    timeout=30,
                 )
 print(
     "Notebook reservation, compute execution, desktop restart, kernel reattachment and target restart passed"

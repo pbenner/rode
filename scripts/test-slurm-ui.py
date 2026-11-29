@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import subprocess
-from functools import partial
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(Path(__file__).resolve().parent.parent / "target/slurm-ui")
@@ -22,11 +21,7 @@ from ui_harness import (
     screenshot,
     text,
     theme,
-    wait_for_effect,
 )
-
-wait_for = partial(wait_for_effect, timeout=18)
-
 
 with fixture_directory(prefix="rode-slurm-ui-") as base:
     root = base / "project"
@@ -56,6 +51,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
                 [str(BINARY), "--session-service", "request"],
                 input=json.dumps(dict(action=action, **values)).encode(),
                 env=environment,
+                timeout=15,
             )
         )
         assert result["kind"] != "error", result
@@ -81,7 +77,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
         try:
             launch()
             command("Terminal: New terminal")
-            wait_for(lambda: rpc("list"), "No initial terminal")
+            ui.wait(lambda: rpc("list"), "No initial terminal", timeout=18)
             original = rpc("list")[0]
             ui.navigate("t")
             ui.terminal_input()
@@ -103,25 +99,27 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             text("2")
             key("Return")
             ui.click("slurm-create")
-            wait_for(
+            ui.wait(
                 lambda: any(info.get("allocation") for info in rpc("list")),
                 "Allocation form did not create an owner",
+                timeout=18,
             )
             info = next(info for info in rpc("list") if info.get("allocation"))
             assert not info["persistent"]
             assert info["mode"] == "NORMAL MODE", info
             assert any(i["id"] == original["id"] and i["alive"] for i in rpc("list"))
             state = root / "slurm-state"
-            wait_for(lambda: (state / "job.json").exists(), "No pending allocation")
+            ui.wait(lambda: (state / "job.json").exists(), "No pending allocation", timeout=18)
             assert json.loads((state / "job.json").read_text())["state"] == "PENDING"
             args = json.loads((state / "job.json").read_text())["args"]
             assert "--gpus=2" in args and "--time=2:00:00" in args and "--mem=80G" in args, args
             ui.control("slurm-job:4242:PENDING")
             screenshot(window, "pending.png")
             (state / "grant").touch()
-            wait_for(
+            ui.wait(
                 lambda: json.loads((state / "job.json").read_text())["state"] == "RUNNING",
                 "Allocation did not start",
+                timeout=18,
             )
             ui.control("slurm-job:4242:RUNNING")
             screenshot(window, "active.png")
@@ -159,24 +157,29 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             text(
                 'printf \'%s:%s:%s:%s\' "$SLURM_JOB_ID" "$SLURM_STEP_ID" "$SLURM_STEP_GPUS" "$CUDA_VISIBLE_DEVICES" > allocation.env\n'
             )
-            wait_for(lambda: (root / "allocation.env").exists(), "No interactive allocation shell")
-            assert (root / "allocation.env").read_text() == "4242:0:0,1:0,1"
+            ui.wait(
+                lambda: (root / "allocation.env").read_text() == "4242:0:0,1:0,1",
+                "Shell step did not publish the complete scheduler environment",
+                timeout=18,
+            )
             step = next(
                 i
                 for i in rpc("list")
                 if i.get("allocation") == info["allocation"] and i["id"] != info["id"]
             )
             text("exit\n")
-            wait_for(
+            ui.wait(
                 lambda: not any(i["id"] == step["id"] and i["alive"] for i in rpc("list")),
                 "Shell step did not finish",
+                timeout=18,
             )
             assert (state / "job.json").exists(), "Closing a shell released its shared allocation"
             command("Slurm: Manage allocations")
             ui.click("slurm-keep:" + info["id"])
-            wait_for(
+            ui.wait(
                 lambda: any(i["id"] == info["id"] and i["persistent"] for i in rpc("list")),
                 "Could not persist the allocation",
+                timeout=18,
             )
             ui.resize(850, 560)
             screenshot(window, "compact-active.png")
@@ -214,10 +217,11 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             ui.navigate("t")
             ui.terminal_input()
             text("printf '%s' \"$SLURM_JOB_ID\" > reattached.env\n")
-            wait_for(
-                lambda: (root / "reattached.env").exists(), "Could not reattach the allocation"
+            ui.wait(
+                lambda: (root / "reattached.env").read_text() == "4242",
+                "Reattached shell did not publish its allocation identity",
+                timeout=18,
             )
-            assert (root / "reattached.env").read_text() == "4242"
             command("Slurm: Manage allocations")
             screenshot(window, "release.png")
             assert not (state / "cancelled").exists()
@@ -227,8 +231,10 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             screenshot(window, "release-confirmation.png")
             assert not (state / "cancelled").exists(), "Clicking Release skipped confirmation"
             key("Return", ("Alt_L",))
-            wait_for(
-                lambda: (state / "cancelled").exists(), "Confirmed allocation release did not run"
+            ui.wait(
+                lambda: (state / "cancelled").exists(),
+                "Confirmed allocation release did not run",
+                timeout=18,
             )
             ui.layout(
                 lambda layout: (
