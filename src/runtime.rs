@@ -338,6 +338,14 @@ impl Client {
                         match self.incoming.message::<Update>(value) {
                             Ok(None) => {}
                             Ok(Some(Update::State(state))) => {
+                                if let Err(error) = self
+                                    .incoming
+                                    .output_limit(state.output_budget, state.output_retained_bytes)
+                                {
+                                    failed = true;
+                                    self.error = Some(error.to_string());
+                                    continue;
+                                }
                                 connected = true;
                                 self.info = Some(state.info.clone());
                                 self.inflight

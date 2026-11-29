@@ -679,6 +679,100 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
 }
 
 #[test]
+fn persistent_allocation_owners_exit_after_scheduler_timeout_or_cancellation() {
+    use rode::slurm;
+    use std::os::unix::fs::PermissionsExt;
+
+    for cancelled in [false, true] {
+        let mut fixture = Fixture::new();
+        let plan = fixture.plan();
+        let keeper = fixture.create(&plan);
+        let tools = fixture.root.path().join("tools");
+        fs::create_dir(&tools).unwrap();
+        for name in ["salloc", "squeue", "scancel"] {
+            let path = tools.join(name);
+            fs::write(&path, include_str!("fixtures/slurm.py")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let id = rode_session::new_id().unwrap();
+        let policy = sessions::fingerprint(&plan);
+        let launch = slurm::Allocation {
+            allocator: tools.join("salloc").to_string_lossy().into(),
+            ..Default::default()
+        }
+        .reserve(&id)
+        .unwrap();
+        let Response::Session(owner) = fixture
+            .rpc(&Request::Create {
+                allocation: Some(launch.job_name),
+                execution_target: None,
+                id: id.clone(),
+                name: "Persistent allocation".into(),
+                root: plan.root.clone(),
+                policy: policy.clone(),
+                mode: plan.label().into(),
+                argv: launch.argv,
+                initial_input: String::new(),
+                persistent: true,
+                env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            })
+            .unwrap()
+        else {
+            panic!()
+        };
+        fixture.ids.push((id.clone(), policy));
+        let state = fixture.root.path().join("slurm-state");
+        wait(|| state.join("job.json").exists());
+        fs::write(state.join("grant"), "").unwrap();
+        let view = fixture.attach(&owner);
+        wait(|| view.contents().contains("Granted job allocation 4242"));
+        wait(|| state.join("command.pid").exists());
+        let command_pid: i32 = fs::read_to_string(state.join("command.pid"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            fs::read(format!("/proc/{command_pid}/cmdline")).unwrap(),
+            b"sleep\0infinity\0",
+            "The allocation keeper must not expose a shell script in the process list"
+        );
+        drop(view);
+        // Persistence must retain a valid allocation after its last view exits.
+        wait(|| {
+            fixture.direct_list().iter().any(|session| {
+                session.id == id && session.alive && session.persistent && session.clients == 0
+            })
+        });
+        if cancelled {
+            slurm::cancel(
+                fixture.root.path(),
+                &tools.join("squeue").to_string_lossy(),
+                &tools.join("scancel").to_string_lossy(),
+                "4242",
+            )
+            .unwrap();
+        } else {
+            fs::write(state.join("expire"), "").unwrap();
+        }
+        wait(|| !state.join("job.json").exists());
+        // A vanished queue entry alone is insufficient: salloc must finish and
+        // the native service must release its persistent owner record as well.
+        wait(|| state.join("ended").exists());
+        wait(|| fixture.direct_list().iter().all(|session| session.id != id));
+        assert_eq!(unsafe { libc::kill(command_pid, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+        let view = fixture.attach(&keeper);
+        view.send(b"printf 'INDEPENDENT_%s\\n' ALIVE\n".to_vec())
+            .unwrap();
+        wait(|| view.contents().contains("INDEPENDENT_ALIVE"));
+    }
+}
+
+#[test]
 fn allocation_session_metadata_rejects_ambiguous_owners_and_invalid_targets() {
     let fixture = Fixture::new();
     let plan = fixture.plan();
@@ -801,8 +895,8 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
         let state = fixture.root.path().join("slurm-state");
         wait(|| state.join("job.json").exists());
         fs::write(state.join("grant"), "").unwrap();
-        wait(|| view.contents().contains("is ready"));
-        wait(|| other.contents().contains("is ready"));
+        wait(|| view.contents().contains("Granted job allocation 4242"));
+        wait(|| other.contents().contains("Granted job allocation 4242"));
         fixture
             .rpc(&Request::SetPersistence {
                 id,
@@ -887,7 +981,7 @@ fn notebook_reservations_survive_view_and_kernel_closure_until_explicit_release(
     let state = fixture.root.path().join("slurm-state");
     wait(|| state.join("job.json").exists());
     fs::write(state.join("grant"), "").unwrap();
-    wait(|| view.contents().contains("is ready"));
+    wait(|| view.contents().contains("Granted job allocation 4242"));
     drop(view);
     let Response::Sessions(infos) = fixture.rpc(&Request::List).unwrap() else {
         panic!()

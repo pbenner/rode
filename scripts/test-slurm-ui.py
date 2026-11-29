@@ -130,11 +130,32 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             screenshot(window, "active-phosphor.png")
             theme("carbon", ui=ui)
             # Creating a shell step must not replace the allocation owner.
-            command("Terminal: New terminal")
-            ui.click("terminal-target")
+            ui.click("workspace-tab:Terminal")
+            ui.terminal_input()
+            before = {item["id"] for item in rpc("list")}
+            ui.click("terminal-new-menu")
             ui.click("terminal-target:4242")
             ui.value("terminal-target-value", "4242")
+            screenshot(window, "new-terminal-menu.png")
+            assert {item["id"] for item in rpc("list")} == before, (
+                "Selecting a target must not create a terminal"
+            )
+            key("Escape")
+            ui.layout(
+                lambda layout: (
+                    not any(
+                        button["name"] == "terminal-target:host" for button in layout["buttons"]
+                    )
+                ),
+                "Cancelling New terminal did not close its target draft",
+            )
+            assert {item["id"] for item in rpc("list")} == before
+            ui.click("terminal-new-menu")
+            ui.value("terminal-target-value", "host")
+            ui.click("terminal-target:4242")
+            ui.click("terminal-new-host")
             ui.terminal_input()
+            assert len({item["id"] for item in rpc("list")} - before) == 1
             text(
                 'printf \'%s:%s:%s:%s\' "$SLURM_JOB_ID" "$SLURM_STEP_ID" "$SLURM_STEP_GPUS" "$CUDA_VISIBLE_DEVICES" > allocation.env\n'
             )
@@ -164,9 +185,9 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             preferences = read_preferences(base / "data/rode/app.ron")
             projects = json.loads(preferences["project_preferences"])
             saved = projects[json.dumps([None, str(root)], separators=(",", ":"))]
-            # Shared storage omits unchanged defaults when merging preferences.
+            # Allocation mode and the explicitly chosen terminal mode are independent.
             assert saved.get("slurm_sandbox", False) is False, saved
-            assert saved.get("terminal_sandbox", True) is True, saved
+            assert saved.get("terminal_sandbox", True) is False, saved
             launch()
             command("Slurm: Manage allocations")
             ui.control("slurm-job:4242:RUNNING")
@@ -180,10 +201,16 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
                 "Allocation owner appeared as an interactive terminal",
             )
             key("Escape")
-            command("Terminal: New terminal")
-            ui.click("terminal-target")
+            ui.click("workspace-tab:Terminal")
+            ui.terminal_input()
+            before = {item["id"] for item in rpc("list")}
+            ui.click("terminal-new-menu")
             ui.click("terminal-target:4242")
             ui.value("terminal-target-value", "4242")
+            assert {item["id"] for item in rpc("list")} == before, (
+                "Selecting a target must not create a terminal"
+            )
+            ui.click("terminal-new-host")
             ui.navigate("t")
             ui.terminal_input()
             text("printf '%s' \"$SLURM_JOB_ID\" > reattached.env\n")

@@ -1,6 +1,8 @@
 //! Bounded JSON packets for runtime attachments. Total output size is independent
 //! of frame/line size; the writer never builds a second complete serialized cell.
-use crate::notebook::outputs::{CHUNK_BYTES, MAX_MESSAGE_BYTES};
+use crate::notebook::outputs::{
+    CHUNK_BYTES, MAX_MESSAGE_BYTES, MAX_RETAINED_BYTES, MESSAGE_OVERHEAD, MemoryBudget,
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -62,14 +64,33 @@ pub fn send(value: &impl Serialize, mut emit: impl FnMut(&Value) -> Result<()>) 
     Ok(())
 }
 
-/// Reassemble one runtime value under the largest supported RAM allowance.
+/// Reassemble one runtime value under its allowance and retained-output snapshot.
 /// Partial messages never escape to a view or report a completed cell.
-#[derive(Default)]
 pub struct Incoming {
     data: Vec<u8>,
     active: bool,
+    limit: usize,
+}
+impl Default for Incoming {
+    fn default() -> Self {
+        Self {
+            data: Vec::new(),
+            active: false,
+            limit: MemoryBudget::default().message_bytes(),
+        }
+    }
 }
 impl Incoming {
+    /// Adopt the authenticated host snapshot's current allowance and retained output.
+    /// Older output remains replayable after a smaller allowance is selected.
+    pub fn output_limit(&mut self, budget: MemoryBudget, retained: usize) -> Result<()> {
+        ensure!(
+            retained <= MAX_RETAINED_BYTES,
+            "Invalid retained notebook output size"
+        );
+        self.limit = budget.bytes().max(retained) + MESSAGE_OVERHEAD;
+        Ok(())
+    }
     /// Accept one ordered packet, returning a value only at its final boundary.
     pub fn message<T: DeserializeOwned>(&mut self, value: Value) -> Result<Option<T>> {
         if value["kind"] != "runtime_chunk" {
@@ -81,8 +102,7 @@ impl Incoming {
             .as_bool()
             .context("Missing runtime fragment boundary")?;
         ensure!(
-            data.len() <= CHUNK_BYTES
-                && self.data.len().saturating_add(data.len()) <= MAX_MESSAGE_BYTES,
+            data.len() <= CHUNK_BYTES && self.data.len().saturating_add(data.len()) <= self.limit,
             "Runtime fragments exceed their RAM allowance"
         );
         ensure!(
@@ -94,8 +114,10 @@ impl Incoming {
         if needed > self.data.capacity() {
             let capacity = needed
                 .max(self.data.capacity().saturating_mul(2))
-                .min(MAX_MESSAGE_BYTES);
-            self.data.reserve_exact(capacity - self.data.len());
+                .min(self.limit);
+            self.data
+                .try_reserve_exact(capacity - self.data.len())
+                .context("Cannot allocate runtime output RAM")?;
         }
         self.data.extend_from_slice(data.as_bytes());
         if !last {
@@ -112,6 +134,33 @@ impl Incoming {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn admission_tracks_custom_budgets_and_retained_output_without_preallocation() {
+        let mut incoming = Incoming::default();
+        if let Ok(large) = MemoryBudget::try_from(4 * 1024 * 1024) {
+            incoming.output_limit(large, 0).unwrap();
+            assert_eq!(incoming.limit, large.message_bytes());
+            assert_eq!(incoming.data.capacity(), 0);
+        }
+        incoming
+            .output_limit(64.try_into().unwrap(), 128 * 1024 * 1024)
+            .unwrap();
+        assert_eq!(
+            incoming.limit,
+            MemoryBudget::try_from(128).unwrap().message_bytes()
+        );
+        assert!(
+            incoming
+                .output_limit(Default::default(), usize::MAX)
+                .is_err()
+        );
+        incoming.limit = 2;
+        assert!(
+            incoming
+                .message::<Value>(json!({"kind":"runtime_chunk", "data":"123", "last":false}))
+                .is_err()
+        );
+    }
     #[test]
     fn large_unicode_cells_use_small_packets_and_small_states_stay_ordinary_json() {
         for value in [

@@ -214,6 +214,7 @@ impl Store {
             shared: Mutex::new(Shared {
                 view: View {
                     output_budget: Default::default(),
+                    output_retained_bytes: 0,
                     acknowledgement: String::new(),
                     acknowledgements: vec![],
                     info: info.clone(),
@@ -326,6 +327,7 @@ impl Store {
                     let first = revision == u64::MAX;
                     revision = shared.revision;
                     let mut state = shared.view.clone();
+                    state.output_retained_bytes = shared.output_bytes;
                     let updated: Vec<_> = shared
                         .cells
                         .iter()
@@ -900,6 +902,7 @@ mod tests {
                 shared: Mutex::new(Shared {
                     view: View {
                         output_budget: Default::default(),
+                        output_retained_bytes: 0,
                         acknowledgement: String::new(),
                         acknowledgements: vec![],
                         info: Info {

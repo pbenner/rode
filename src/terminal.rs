@@ -31,6 +31,7 @@ pub(crate) struct TerminalView {
     pub error: Option<String>,
     pub first_cell: Rect,
     pub copy_selection: Option<egui::Response>,
+    pub copy_output: Option<egui::Response>,
 }
 
 /// One native terminal view, backed by a directly owned PTY, a persistent-service attachment,

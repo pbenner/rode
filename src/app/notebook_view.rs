@@ -754,7 +754,7 @@ impl EditorApp {
                             .map_or(0, |cell| cell.outputs().len());
                         let result =
                             view.book
-                                .apply_edits(run.uid, run.version, reset, &edits, count);
+                                .apply_host_edits(run.uid, run.version, reset, &edits, count);
                         if matches!(&result, Ok(true)) {
                             if reset {
                                 view.drop_displays(run.uid);

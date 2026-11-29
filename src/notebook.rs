@@ -268,15 +268,31 @@ impl Notebook {
         self.cells.iter().map(|cell| cell.output_bytes).sum()
     }
 
-    /// Apply an ordered delta atomically. Validation measures only changed payloads;
-    /// successful edits move shared MIME references and append stream text in place.
-    pub fn apply_edits(
+    /// Replay outputs already admitted by the authenticated host controller.
+    /// A later, smaller execution budget must not discard retained results. Source
+    /// identity, edit structure and address-space bounds are still validated here.
+    pub fn apply_host_edits(
         &mut self,
         uid: u64,
         version: u64,
         reset: bool,
         edits: &[rode_runtime_core::service::OutputEdit],
         count: Option<u64>,
+    ) -> Result<bool> {
+        self.apply_edits(uid, version, reset, edits, count, None)
+    }
+
+    /// Apply an ordered delta atomically, measuring only changed payloads. Only
+    /// foreground output needs admission here; host controllers enforce it before
+    /// retaining and publishing outputs to their disposable desktop views.
+    fn apply_edits(
+        &mut self,
+        uid: u64,
+        version: u64,
+        reset: bool,
+        edits: &[rode_runtime_core::service::OutputEdit],
+        count: Option<u64>,
+        budget: Option<MemoryBudget>,
     ) -> Result<bool> {
         use rode_runtime_core::service::OutputEdit;
         let Some(at) = self
@@ -329,8 +345,14 @@ impl Notebook {
         let total = old_total
             .saturating_sub(cell.output_bytes)
             .saturating_add(bytes);
-        if total > old_total {
-            self.output_budget.check(total)?;
+        ensure!(
+            total <= outputs::MAX_RETAINED_BYTES,
+            "Notebook output exceeds the platform's address space"
+        );
+        if total > old_total
+            && let Some(budget) = budget
+        {
+            budget.check(total)?;
         }
         let cell = &mut self.cells[at];
         if reset {
@@ -439,7 +461,7 @@ impl Notebook {
                 });
             }
         }
-        self.apply_edits(uid, version, clear, &edits, count)
+        self.apply_edits(uid, version, clear, &edits, count, Some(self.output_budget))
     }
 }
 

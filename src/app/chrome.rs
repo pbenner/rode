@@ -131,8 +131,7 @@ impl EditorApp {
     /// compact widths move secondary actions into the overflow menu.
     pub(super) fn terminal_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
-        let wide = ui.available_width() >= 700.;
-        let targets_inline = ui.available_width() >= 520.;
+        let wide = ui.available_width() >= 600.;
         let height = layout::compact_control_height(ui);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -158,26 +157,11 @@ impl EditorApp {
                 if response.clicked() {
                     self.toggle_terminal_persistence(ctx);
                 }
-                if targets_inline {
-                    self.terminal_target_picker(ui, ctx);
-                    if ui.add(crate::keyboard::Button::new("Slurm…").small().min_size(egui::vec2(0., height))).clicked() {
-                        self.reveal_panel(Panel::Slurm, ctx);
-                    }
-                }
                 self.terminal_new_menu(ui, ctx);
                 if ui.add(icons::IconButton::icon(Icon::Close, "Hide terminal; keep session running")
                     .icon_size(14.).min_size(egui::vec2(26., height))).clicked() {
                     self.show_terminal = false;
                     self.focus_editor(ctx);
-                }
-                if wide {
-                    let copy = ui
-                        .add(crate::keyboard::Button::new("Copy").small().min_size(egui::vec2(0., height)))
-                        .on_hover_text("Copy selected text, or visible terminal contents when nothing is selected");
-                    super::ui_probe::button(ui, "terminal-copy-output", &copy);
-                    if copy.clicked() {
-                        self.copy_terminal_output(ctx);
-                    }
                 }
                 if wide && ui
                     .add(crate::keyboard::Button::new("Sessions").small().min_size(egui::vec2(0., height)))
@@ -188,16 +172,8 @@ impl EditorApp {
                 }
                 if !wide {
                     crate::keyboard::MenuButton::from_button(egui::Button::new("More").small().min_size(egui::vec2(0., height)), "Terminal actions").ui(ui, |ui| {
-                        if !targets_inline { self.terminal_target_picker(ui, ctx); }
-                        if crate::keyboard::button(ui, "Slurm allocations…").clicked() {
-                            self.reveal_panel(Panel::Slurm, ctx); ui.close();
-                        }
                         if crate::keyboard::button(ui, "Manage sessions").clicked() {
                             self.open_sessions(ctx); ui.close();
-                        }
-                        if crate::keyboard::button(ui, "Copy terminal output").clicked() {
-                            self.copy_terminal_output(ctx);
-                            ui.close();
                         }
                         if ui.add_enabled(self.terminal.as_ref().is_some_and(Terminal::persistent), crate::keyboard::Button::new("Detach session"))
                             .on_hover_text("Enable Persist before detaching a terminal.").clicked() {

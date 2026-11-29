@@ -159,34 +159,7 @@ pub(super) fn target_picker(
                 .unwrap_or_else(|| "Project host".into()),
         )
         .show_ui(ui, |ui| {
-            let host = crate::keyboard::selectable_value(ui, selected, None, "Project host");
-            ui_probe::button(ui, &format!("{probe}:host"), &host);
-            if let Some(snapshot) = snapshot {
-                for job in &snapshot.jobs {
-                    let runnable =
-                        job.state == "RUNNING" && job.id.bytes().all(|b| b.is_ascii_digit());
-                    let target = slurm::Target {
-                        id: job.id.clone(),
-                        name: job.name.clone(),
-                        queue: programs.0.into(),
-                        runner: programs.1.into(),
-                    };
-                    let row = ui
-                        .add_enabled_ui(runnable, |ui| {
-                            crate::keyboard::selectable_value(
-                                ui,
-                                selected,
-                                Some(target),
-                                format!(
-                                    "{} · {} · {} · {} left",
-                                    job.id, job.state, job.nodes, job.remaining
-                                ),
-                            )
-                        })
-                        .inner;
-                    ui_probe::button(ui, &format!("{probe}:{}", job.id), &row);
-                }
-            }
+            target_choices(ui, selected, snapshot, programs, probe);
         })
         .response;
     ui_probe::button(ui, probe, &response);
@@ -197,6 +170,44 @@ pub(super) fn target_picker(
         selected.as_ref().map(|t| t.id.as_str()).unwrap_or("host"),
     );
     *selected != before
+}
+
+/// Shared target rows for inline creation menus and notebook/debugger selectors.
+/// They edit a selection only; launching remains the caller's explicit action.
+pub(super) fn target_choices(
+    ui: &mut egui::Ui,
+    selected: &mut Option<slurm::Target>,
+    snapshot: Option<&slurm::Snapshot>,
+    programs: (&str, &str),
+    probe: &str,
+) {
+    let host = crate::keyboard::selectable_value(ui, selected, None, "Project host");
+    ui_probe::button(ui, &format!("{probe}:host"), &host);
+    if let Some(snapshot) = snapshot {
+        for job in &snapshot.jobs {
+            let runnable = job.state == "RUNNING" && job.id.bytes().all(|b| b.is_ascii_digit());
+            let target = slurm::Target {
+                id: job.id.clone(),
+                name: job.name.clone(),
+                queue: programs.0.into(),
+                runner: programs.1.into(),
+            };
+            let row = ui
+                .add_enabled_ui(runnable, |ui| {
+                    crate::keyboard::selectable_value(
+                        ui,
+                        selected,
+                        Some(target),
+                        format!(
+                            "{} · {} · {} · {} left",
+                            job.id, job.state, job.nodes, job.remaining
+                        ),
+                    )
+                })
+                .inner;
+            ui_probe::button(ui, &format!("{probe}:{}", job.id), &row);
+        }
+    }
 }
 
 impl EditorApp {
@@ -271,41 +282,6 @@ impl EditorApp {
             .as_ref()?
             .execution_target
             .clone()
-    }
-
-    pub(super) fn terminal_target_picker(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let mut selected = self.current_terminal_target();
-        let (queue, _) = self.slurm_programs();
-        let runner = self.workbench.slurm_allocation().runner.clone();
-        let height = layout::compact_control_height(ui);
-        let ready = self.terminal_creation_ready();
-        let changed = ui
-            .allocate_ui_with_layout(
-                egui::vec2(140., height),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    if !ready {
-                        ui.disable();
-                    }
-                    ui.spacing_mut().interact_size.y = height;
-                    ui.spacing_mut().button_padding.y = 0.;
-                    ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
-                    target_picker(
-                        ui,
-                        "terminal-target",
-                        &mut selected,
-                        self.slurm.snapshot.as_ref(),
-                        (&queue, &runner),
-                        "terminal-target",
-                    )
-                },
-            )
-            .inner;
-        if changed {
-            self.terminal_intent();
-            let plan = self.terminal_plan(self.workbench.terminal_sandbox());
-            self.request_session(false, sessions::Start::Shell(selected), plan, ctx);
-        }
     }
 
     pub(super) fn attach_allocation_owner(

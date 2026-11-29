@@ -30,7 +30,9 @@ pub struct Run {
 /// Normalized Jupyter events tagged with their originating execution snapshot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
-    /// Incremental host replay, already source-bound by the desktop attachment.
+    /// Host-admitted output replay, already source-bound by the desktop attachment.
+    /// Both full snapshots and incremental deltas share this path, preserving the
+    /// host's retained output after the execution allowance is reduced.
     Edits {
         /// Current view's source identity.
         run: Run,
@@ -182,6 +184,7 @@ impl Kernel {
             "Code cells are limited to 128 KiB per execution."
         );
         self.output_budget = output_budget;
+        self.incoming.set_budget(output_budget);
         self.queue = runs.into();
         self.next_run()
     }

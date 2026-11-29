@@ -224,7 +224,14 @@ fn allocation_fields_are_literal_and_resource_defaults_are_normalized() {
     let root = tempfile::tempdir().unwrap();
     let allocator = root.path().join("allocator");
     let options = root.path().join("options.json");
-    fs::write(&allocator, format!("#!/usr/bin/python3\nimport json,sys\nargs=sys.argv[1:]\ni=next(i for i,v in enumerate(args) if not v.startswith('--'))\nopen({:?},'w').write(json.dumps(args[:i]))\n", options.to_str().unwrap())).unwrap();
+    fs::write(
+        &allocator,
+        format!(
+            "#!/usr/bin/python3\nimport json,sys\nopen({:?},'w').write(json.dumps(sys.argv[1:]))\n",
+            options.to_str().unwrap()
+        ),
+    )
+    .unwrap();
     fs::set_permissions(&allocator, fs::Permissions::from_mode(0o755)).unwrap();
     let settings = slurm::Allocation {
         allocator: allocator.to_string_lossy().into(),
@@ -249,6 +256,9 @@ fn allocation_fields_are_literal_and_resource_defaults_are_normalized() {
     assert!(args.contains(&"--time=2:30:00".into()));
     assert!(args.contains(&"--mem=80G".into()));
     assert!(args.contains(&"--gpus=1".into()));
+    assert!(args.contains(&"--kill-command=TERM".into()));
+    let command = args.iter().position(|arg| !arg.starts_with("--")).unwrap();
+    assert_eq!(&args[command..], ["sleep", "infinity"]);
     for invalid in [
         slurm::Allocation {
             nodes: 0,

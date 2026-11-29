@@ -8,8 +8,8 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Required service protocol, including shared Slurm allocation owners and terminal steps.
-pub const PROTOCOL: u32 = 31;
+/// Required service protocol, including custom notebook allowances and retained-output replay sizes.
+pub const PROTOCOL: u32 = 32;
 
 /// Host-service metadata for one terminal; no live PTY handle is transferred to clients.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -562,7 +562,7 @@ pub(super) fn interactive_allocation_roundtrip(remote: &Remote, plan: &rode::san
         assert_eq!(info.allocation, Some(rode::slurm::owner_name(&id)));
         let view = native_attach(remote, &reply, info);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !view.contents().contains("is ready") {
+        while !view.contents().contains("Granted job allocation 4242") {
             assert!(
                 view.is_alive() && Instant::now() < deadline,
                 "Reservation did not start: {}",

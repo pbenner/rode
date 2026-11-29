@@ -859,8 +859,8 @@ impl EditorApp {
         }
     }
 
-    /// One creation menu always requires an explicit execution mode. The current
-    /// shell's policy stays read-only in its title and in the menu's details.
+    /// Keep placement and execution mode in one creation menu. Target edits are
+    /// a popup-local draft; only an explicit mode action starts another shell.
     pub(in crate::app) fn terminal_new_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mode = self.sessions.active.as_ref().map(|meta| meta.mode.as_str());
         let detail = mode.unwrap_or("No project terminal attached").to_owned();
@@ -868,6 +868,10 @@ impl EditorApp {
         let ready = self.terminal_creation_ready();
         let height = layout::compact_control_height(ui);
         let palette = self.themes.active().palette;
+        let draft_id = ui.id().with("terminal-new-target");
+        let mut selected = ui
+            .data_mut(|data| data.get_temp::<Option<slurm::Target>>(draft_id))
+            .unwrap_or_else(|| self.current_terminal_target());
         ui.add_enabled_ui(ready, |ui| {
             let arrow_size = 12.;
             let arrow = egui::Atom::custom(
@@ -875,12 +879,36 @@ impl EditorApp {
                 egui::Vec2::splat(arrow_size),
             );
             let menu = crate::keyboard::MenuButton::from_button(
-                egui::Button::new(("New terminal", arrow)).small().min_size(egui::vec2(0., height)), "New terminal").ui(ui, |ui| {
+                egui::Button::new(("New terminal", arrow)).small().min_size(egui::vec2(0., height)), "New terminal")
+                .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                .ui(ui, |ui| {
                 ui.set_width(240.);
                 ui.label(RichText::new("Current terminal").small().color(palette.muted));
                 ui.add(egui::Label::new(RichText::new(&detail).strong()).wrap());
                 ui.separator();
-                ui.label(RichText::new("Open new terminal").small().color(palette.muted));
+                ui.label(RichText::new("Execution target").small().color(palette.muted));
+                let (queue, _) = self.slurm_programs();
+                let runner = self.workbench.slurm_allocation().runner.clone();
+                let choices = ui.scope(|ui| {
+                    ui.spacing_mut().interact_size.x = ui.available_width();
+                    egui::ScrollArea::vertical().max_height(160.).show(ui, |ui| {
+                        super::slurm_view::target_choices(
+                            ui, &mut selected, self.slurm.snapshot.as_ref(),
+                            (&queue, &runner), "terminal-target",
+                        );
+                    });
+                });
+                super::ui_probe::value(ui, "terminal-target-value", &choices.response,
+                    selected.as_ref().map(|target| target.id.as_str()).unwrap_or("host"));
+                let target_ready = selected.as_ref().is_none_or(|target| {
+                    self.slurm.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot.jobs.iter().any(|job| {
+                            job.id == target.id && job.name == target.name && job.state == "RUNNING"
+                        })
+                    })
+                });
+                ui.separator();
+                ui.label(RichText::new("Create terminal").small().color(palette.muted));
                 let unavailable = if project.requested {
                     project.reason.as_str()
                 } else {
@@ -888,14 +916,18 @@ impl EditorApp {
                 };
                 for (sandboxed, title) in [(true, "Sandboxed"), (false, "Outside sandbox")] {
                     let response = ui.add_enabled(
-                        !sandboxed || project.active,
+                        target_ready && (!sandboxed || project.active),
                         icons::IconButton::new(Icon::Terminal, title)
                             .min_size(egui::vec2(ui.available_width(), 28.)),
-                    ).on_disabled_hover_text(unavailable);
+                    ).on_disabled_hover_text(if target_ready { unavailable } else {
+                        "Choose a running allocation or Project host."
+                    });
                     super::ui_probe::button(ui, if sandboxed { "terminal-new-sandbox" } else { "terminal-new-host" }, &response);
                     if response.clicked() {
                         self.workbench.save_terminal_sandbox(sandboxed);
-                        self.create_native_terminal(false, ctx);
+                        self.terminal_intent();
+                        let plan = self.terminal_plan(sandboxed);
+                        self.request_session(false, Start::Shell(selected.clone()), plan, ctx);
                         ui.close();
                     }
                 }
@@ -911,6 +943,17 @@ impl EditorApp {
                         .on_hover_text(unavailable);
                 }
             });
+            if menu.1.is_some() {
+                ui.data_mut(|data| data.insert_temp(draft_id, selected));
+                if self.workspace.as_ref().is_some_and(|workspace| workspace.ready && workspace.connected)
+                    && self.slurm.last.is_none_or(|last| last.elapsed() >= Duration::from_secs(5))
+                {
+                    self.refresh_slurm(None, ctx);
+                }
+                ctx.request_repaint_after(Duration::from_secs(5));
+            } else {
+                ui.data_mut(|data| data.remove::<Option<slurm::Target>>(draft_id));
+            }
             Icon::ChevronDown.paint(
                 ui.painter(),
                 egui::Rect::from_center_size(
@@ -923,7 +966,7 @@ impl EditorApp {
                 ui.style().interact(&menu.0).text_color(),
             );
             super::ui_probe::button(ui, "terminal-new-menu", &menu.0);
-            menu.0.on_hover_text("Create a terminal on this host. Choose sandboxed or outside the sandbox; existing terminals keep running.");
+            menu.0.on_hover_text("Choose an execution target and sandbox mode for a new terminal. Existing terminals keep running.");
         });
     }
 }

@@ -300,6 +300,7 @@ fn one_terminal_creation_menu_requires_a_mode_without_changing_the_current_shell
                     },
                 );
                 app.sessions.starting = busy;
+                app.slurm.last = Some(Instant::now());
                 let preferred_mode = app.workbench.terminal_sandbox();
                 ui_probe::install_at(&ctx, state.clone());
                 let frame = |app: &mut EditorApp, events: Vec<egui::Event>| {
@@ -323,9 +324,16 @@ fn one_terminal_creation_menu_requires_a_mode_without_changing_the_current_shell
                 let buttons = layout::tests::button_frames(&output, "New terminal");
                 assert_eq!(buttons.len(), 1);
                 assert!(layout::tests::button_frames(&output, "New").is_empty());
+                assert!(layout::tests::button_frames(&output, "Copy").is_empty());
+                assert!(layout::tests::button_frames(&output, "Slurm…").is_empty());
                 let snapshot: serde_json::Value =
                     serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
                 let controls = snapshot["buttons"].as_array().unwrap();
+                assert!(
+                    !controls
+                        .iter()
+                        .any(|button| button["name"] == "terminal-target:host")
+                );
                 let create = controls
                     .iter()
                     .find(|b| b["name"] == "terminal-new-menu")
@@ -359,6 +367,11 @@ fn one_terminal_creation_menu_requires_a_mode_without_changing_the_current_shell
                 let snapshot: serde_json::Value =
                     serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
                 let controls = snapshot["buttons"].as_array().unwrap();
+                assert!(
+                    controls
+                        .iter()
+                        .any(|button| button["name"] == "terminal-target:host")
+                );
                 for (name, enabled) in [
                     ("terminal-new-host", true),
                     ("terminal-new-sandbox", sandboxed == Some(true)),

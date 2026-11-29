@@ -176,7 +176,9 @@ for _ in range(3):
                     count,
                     ..
                 } => {
-                    retained.apply_edits(uid, 0, reset, &edits, count).unwrap();
+                    retained
+                        .apply_host_edits(uid, 0, reset, &edits, count)
+                        .unwrap();
                 }
                 Event::Output { output, .. } => {
                     retained
@@ -218,7 +220,7 @@ for _ in range(3):
                     count,
                     ..
                 } => {
-                    many.apply_edits(uid, 0, reset, &edits, count).unwrap();
+                    many.apply_host_edits(uid, 0, reset, &edits, count).unwrap();
                 }
                 Event::Output { output, .. } => {
                     many.apply_output(uid, 0, Some(output), None, false)
@@ -398,7 +400,7 @@ fn apply_events(book: &mut Notebook, events: Vec<Event>) {
                 edits,
                 count,
             } => {
-                book.apply_edits(run.uid, run.version, reset, &edits, count)
+                book.apply_host_edits(run.uid, run.version, reset, &edits, count)
                     .unwrap();
             }
             Event::Count(run, count) => {
@@ -439,7 +441,7 @@ fn stream_fragments_coalesce_without_reordering_outputs_or_bypassing_output_budg
     assert_eq!(book.cells[0].outputs().len(), 4);
     let before = book.serialize().unwrap();
     assert!(
-        book.apply_edits(
+        book.apply_host_edits(
             uid,
             0,
             false,
@@ -452,6 +454,49 @@ fn stream_fragments_coalesce_without_reordering_outputs_or_bypassing_output_budg
         .is_err()
     );
     assert_eq!(book.serialize().unwrap(), before);
+}
+
+#[test]
+fn host_replay_preserves_outputs_above_a_lowered_budget_without_relaxing_new_admission() {
+    use rode_runtime_core::service::{Output, OutputEdit};
+    use serde_json::json;
+    let mut book = Notebook::default();
+    book.cells = (0..17).map(|_| notebook::Cell::new("code")).collect();
+    book.set_output_budget(64.try_into().unwrap());
+    // Shared references model output retained by a host under an earlier, larger
+    // allowance without allocating a separate large payload for every cell.
+    let output = Output::new(
+        json!({"output_type":"display_data", "data":{"text/html":"x".repeat(4 * 1024 * 1024)}}),
+        None,
+    )
+    .unwrap();
+    let identities: Vec<_> = book.cells.iter().map(|cell| cell.uid).collect();
+    for &uid in &identities {
+        assert!(
+            book.apply_host_edits(
+                uid,
+                0,
+                true,
+                &[OutputEdit::Append {
+                    output: output.clone()
+                }],
+                Some(1)
+            )
+            .unwrap()
+        );
+    }
+    assert!(book.cells.iter().all(|cell| cell.outputs().len() == 1));
+    assert!(
+        book.apply_output(
+            identities[0],
+            0,
+            Some(json!({"output_type":"stream", "name":"stdout", "text":"new"})),
+            None,
+            false
+        )
+        .is_err()
+    );
+    assert_eq!(book.cells[0].outputs().len(), 1);
 }
 
 #[test]
@@ -603,7 +648,7 @@ fn execution_results_are_version_checked_and_output_limits_roll_back_atomically(
     assert_eq!(book.cells[0].outputs()[0]["text"], "42\n");
     let before = book.serialize().unwrap();
     assert!(
-        book.apply_edits(
+        book.apply_host_edits(
             uid,
             1,
             false,

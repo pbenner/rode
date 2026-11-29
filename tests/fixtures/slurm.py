@@ -2,7 +2,9 @@
 """Deterministic Slurm peer: explicit grant/cancel files, no scheduler or GPU access.
 
 Copy this executable as salloc/srun/squeue/scancel into a fixture's tools directory.
-The parent project contains slurm-state; creating grant releases the pending request.
+The parent project contains slurm-state; grant releases the pending request and
+expire revokes it. Revocation signals the command only with --kill-command=TERM,
+matching salloc rather than hiding a missing launcher lifetime option.
 """
 
 import json
@@ -43,18 +45,26 @@ def run():
             args=options,
             pid=os.getpid(),
         )
-        write_job(job)
+        cancelled = False
 
         def stop(_signal, _frame):
             raise SystemExit(1)
 
+        def cancel(_signal, _frame):
+            nonlocal cancelled
+            cancelled = True
+
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGHUP, stop)
         signal.signal(signal.SIGINT, stop)
+        signal.signal(signal.SIGUSR1, cancel)
+        write_job(job)
         child = None
         try:
             deadline = time.monotonic() + 120
             while not (state / "grant").exists():
+                if cancelled or (state / "expire").exists():
+                    return 1
                 assert time.monotonic() < deadline, "Fixture allocation was never granted"
                 time.sleep(0.05)
             job["state"] = "RUNNING"
@@ -68,7 +78,19 @@ def run():
                 SLURM_CPUS_PER_TASK="4",
             )
             child = subprocess.Popen(command, env=env)
-            return child.wait()
+            pending_pid = state / "command.pid.tmp"
+            pending_pid.write_text(str(child.pid))
+            pending_pid.replace(state / "command.pid")
+            print(f"salloc: Granted job allocation {job['id']}", flush=True)
+            revoked = False
+            while child.poll() is None:
+                if not revoked and (cancelled or (state / "expire").exists()):
+                    record.unlink(missing_ok=True)
+                    revoked = True
+                    if "--kill-command=TERM" in options:
+                        child.send_signal(signal.SIGTERM)
+                time.sleep(0.05)
+            return child.returncode
         finally:
             if child and child.poll() is None:
                 child.send_signal(signal.SIGHUP)
@@ -142,7 +164,7 @@ def run():
     if program == "scancel":
         assert sys.argv[1:] == ["--user", str(os.geteuid()), "--", "4242"]
         job = json.loads(record.read_text())
-        os.kill(job["pid"], signal.SIGTERM)
+        os.kill(job["pid"], signal.SIGUSR1)
         (state / "cancelled").write_text(job["id"])
         return 0
     raise AssertionError(program)

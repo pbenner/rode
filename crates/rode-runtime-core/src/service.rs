@@ -336,6 +336,9 @@ pub struct State {
     /// RAM allowance captured by the current notebook queue.
     #[serde(default)]
     pub output_budget: notebook::outputs::MemoryBudget,
+    /// Accounted retained output, allowing replay after a later budget reduction.
+    #[serde(default)]
+    pub output_retained_bytes: usize,
     /// Last applied mutation token, including a rejected operation.
     pub acknowledgement: String,
     /// Recent applied tokens so interleaved terminal writes cannot hide an acknowledgement.

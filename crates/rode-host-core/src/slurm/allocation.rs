@@ -104,7 +104,8 @@ impl Allocation {
         Ok(())
     }
     /// Hold resources independently of shell/kernel/debugger steps. Ending the
-    /// native owner relinquishes salloc and releases its reservation.
+    /// native owner relinquishes salloc and releases its reservation. Scheduler
+    /// revocation also ends the owner, independently of view persistence.
     pub fn reserve(&self, id: &str) -> Result<Launch> {
         self.validate()?;
         ensure!(
@@ -116,6 +117,9 @@ impl Allocation {
         let job_name = super::owner_name(id);
         let mut options = vec![
             format!("--job-name={job_name}"),
+            // Without this, salloc can wait for its command indefinitely after
+            // expiry/cancellation. An explicit signal also overrides site defaults.
+            "--kill-command=TERM".into(),
             format!("--nodes={}", self.nodes),
             "--ntasks-per-node=1".into(),
             format!("--cpus-per-task={}", self.cpus),
@@ -144,18 +148,16 @@ impl Allocation {
             Some(tail) => format!("\"$HOME\"/{}", quote(tail)),
             None => quote(value.trim()),
         };
-        // The owner deliberately occupies no compute step while idle.
-        let command = ["/bin/sh", "-c", "printf 'Allocation %s is ready. Select it as the execution target in terminals, notebooks or the debugger.\\nRelease it from the Slurm panel when finished.\\n' \"$SLURM_JOB_ID\"; trap 'exit 0' HUP INT TERM; while :; do sleep 3600 & wait $!; done"]
-            .iter().map(|value| quote(value)).collect::<Vec<_>>().join(" ");
+        // Occupy no compute step while idle. Give salloc a single signal-responsive
+        // command, keeping scripts and UI instructions out of the process list.
         let script = format!(
-            "unset SLURM_JOB_ID SLURM_JOBID SLURM_STEP_ID SLURM_STEPID SLURM_CLUSTERS SLURM_STEP_GPUS SLURM_JOB_GPUS SLURM_GPUS_ON_NODE CUDA_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES GPU_DEVICE_ORDINAL; exec {} {} {}",
+            "unset SLURM_JOB_ID SLURM_JOBID SLURM_STEP_ID SLURM_STEPID SLURM_CLUSTERS SLURM_STEP_GPUS SLURM_JOB_GPUS SLURM_GPUS_ON_NODE CUDA_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES GPU_DEVICE_ORDINAL; exec {} {} sleep infinity",
             program(&self.allocator),
             options
                 .iter()
                 .map(|v| quote(v))
                 .collect::<Vec<_>>()
                 .join(" "),
-            command,
         );
         Ok(Launch {
             job_name,

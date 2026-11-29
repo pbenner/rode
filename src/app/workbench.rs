@@ -95,6 +95,11 @@ mod execution_preferences_tests {
         let restored: Preferences =
             serde_json::from_str(&serde_json::to_string(&workbench.prefs).unwrap()).unwrap();
         assert_eq!(restored.notebook_output_budget.mib(), 64);
+        workbench.save_notebook_output_budget(777.try_into().unwrap());
+        let restored: Preferences =
+            serde_json::from_str(&serde_json::to_string(&workbench.prefs).unwrap()).unwrap();
+        assert_eq!(restored.notebook_output_budget.mib(), 777);
+        assert_eq!(workbench.draft.python, "keep-unapplied-interpreter");
     }
 }
 impl Default for Preferences {

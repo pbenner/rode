@@ -26,8 +26,10 @@ pub const CAPABILITIES: &[&str] = &[
     "sandbox_system_lookups",
     // Device binds must remain device-enabled, optional and evaluated on each execution host.
     "sandbox_devices",
-    // Notebook plots use bounded fragments and a separate raster/text retention policy.
+    // Notebook outputs use bounded fragments and a shared RAM retention allowance.
     "notebook_rich_output",
+    // Custom notebook allowances and budget-scoped large-output replay.
+    "notebook_custom_output_budget",
     "native_mise",
     "shared_compute_helper",
     "process",
@@ -195,6 +197,17 @@ impl Installed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn helpers_without_custom_notebook_allowances_require_an_upgrade() {
+        let mut info = Info::current("test", 32);
+        info.capabilities
+            .retain(|cap| cap != "notebook_custom_output_budget");
+        assert!(
+            info.validate(std::env::consts::OS, std::env::consts::ARCH, 32)
+                .unwrap_err()
+                .contains("notebook_custom_output_budget")
+        );
+    }
 
     #[test]
     fn helpers_with_small_notebook_output_limits_require_an_upgrade() {

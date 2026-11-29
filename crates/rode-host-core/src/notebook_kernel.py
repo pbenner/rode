@@ -159,7 +159,7 @@ def terminate(*_args):
 def execute(manager, client, message, limits):
     """Run one bounded code snapshot and translate only matching Jupyter messages into safe outputs."""
     budget = message.get("output_budget", limits["bytes"])
-    if type(budget) is not int or not 0 < budget <= limits["message"]:
+    if type(budget) is not int or not 0 < budget <= limits["max_bytes"]:
         raise ValueError("Invalid notebook output RAM budget")
     limits = dict(limits, bytes=budget)
     code = message.get("code", "")

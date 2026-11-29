@@ -40,7 +40,7 @@ def wait_for(check, message):
     raise AssertionError(message)
 
 
-def check_selection(window, root, click_control, command, focus_terminal, ui):
+def check_selection(window, root, command, focus_terminal, ui):
     """Exercise actual mouse selection and the native system clipboard."""
     text("python3 selection-input.py\n")
     wait_for(lambda: (root / "selection-ready").exists(), "Selection fixture not ready")
@@ -90,7 +90,6 @@ def check_selection(window, root, click_control, command, focus_terminal, ui):
 
     assert_copy("Ctrl+C", lambda: key("c", ("Control_L",)))
     assert_copy("Ctrl+Shift+C", lambda: key("c", ("Control_L", "Shift_L")))
-    assert_copy("Header Copy", lambda: click_control("terminal-copy-output"))
     assert_copy("Palette Copy", lambda: command("Terminal: Copy output"))
 
     def context_copy():
@@ -104,7 +103,7 @@ def check_selection(window, root, click_control, command, focus_terminal, ui):
         ui.click("terminal-copy-selection")
 
     assert_copy("Context Copy", context_copy)
-    focus_terminal()  # Clear selection and return focus after using the header/palette.
+    focus_terminal()  # Clear selection and return focus after using the palette/context menu.
     key("c", ("Control_L",))
     wait_for(lambda: (root / "selection-result").exists(), "Interrupt did not reach the PTY")
     assert (root / "selection-result").read_text() == "03"
@@ -268,7 +267,6 @@ def run():
                 check_selection(
                     window,
                     root,
-                    click_control,
                     command,
                     focus_terminal,
                     NativeUI(window, process, log_path, state_path, root),
@@ -293,7 +291,7 @@ def run():
                 assert source.read_text() == "editor source must stay unchanged\n"
                 close_window(window, process)
                 print(
-                    "Native readline completion, word movement, focus, history, Control+X/Control+C, drag selection, keyboard/header/palette/context clipboard actions, and editor preservation passed."
+                    "Native readline completion, word movement, focus, history, Control+X/Control+C, drag selection, keyboard/palette/context clipboard actions, and editor preservation passed."
                 )
             except Exception:
                 if window and process.poll() is None:

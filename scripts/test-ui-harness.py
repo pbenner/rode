@@ -793,10 +793,10 @@ class ButtonReadinessTests(unittest.TestCase):
             click_button(0x123, self.process, "log", "state", "Install Codex")
             click.assert_called_once_with(190, 245, button=1)
 
-    def test_copy_click_wakes_idle_terminal_before_activating(self):
+    def test_session_click_wakes_idle_terminal_before_activating(self):
         # Rejected terminal input need not schedule another frame. Only the
-        # pointer motion advances this snapshot and acknowledges Copy's hover.
-        self.state["buttons"][0].update(name="terminal-copy-output", hovered=False)
+        # pointer motion advances this snapshot and acknowledges the control's hover.
+        self.state["buttons"][0].update(name="terminal-new-menu", hovered=False)
         idle = json.dumps(self.state)
         self.read.return_value = idle
 
@@ -812,7 +812,7 @@ class ButtonReadinessTests(unittest.TestCase):
 
         self.move.side_effect = native_motion
         with patch("ui_harness.focus_window"), patch("ui_harness.click") as click:
-            click_button(0x123, self.process, "log", "state", "terminal-copy-output")
+            click_button(0x123, self.process, "log", "state", "terminal-new-menu")
             self.move.assert_called_once_with(190, 245)
             self.assertEqual(self.read.call_count, 2)
             click.assert_called_once_with(190, 245, button=1)

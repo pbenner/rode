@@ -618,9 +618,9 @@ def failed_connection(backend):
                     ui.click("terminal-output-ended")
                     ui.control("terminal-output-ended", focused=True)
                     text("echo should-not-run\n")
-                    # Copy's mouse-hover acknowledgement processes pending
-                    # terminal input without depending on an idle repaint or
-                    # opening a palette that could consume the rejected Enter.
+                    # Opening the context menu acknowledges a frame before
+                    # copying, so pending rejected input cannot be skipped.
+                    ui.click("terminal-output-ended", mouse_button=3)
                     ui.click("terminal-copy-output")
 
                     def copied_error():

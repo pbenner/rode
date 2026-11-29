@@ -98,6 +98,7 @@ impl Terminal {
         let mut bytes_to_send = Vec::new();
         let origin = rect.min + egui::vec2(6.0, 4.0);
         let mut copy_selection = None;
+        let mut copy_output = None;
         if let Ok(mut parser) = self.parser.lock() {
             if response.hovered() {
                 let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -381,10 +382,12 @@ impl Terminal {
                     ui.close();
                 }
                 copy_selection = Some(copy);
-                if ui.button("Copy visible output").clicked() {
+                let copy = ui.button("Copy visible output");
+                if copy.clicked() {
                     ui.ctx().copy_text(screen.contents());
                     ui.close();
                 }
+                copy_output = Some(copy);
             });
         }
         let error = if !bytes_to_send.is_empty() {
@@ -400,6 +403,7 @@ impl Terminal {
             error,
             first_cell: Rect::from_min_size(origin, char_size),
             copy_selection,
+            copy_output,
         }
     }
 }

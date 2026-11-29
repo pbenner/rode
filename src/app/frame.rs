@@ -435,6 +435,9 @@ impl EditorApp {
             if let Some(copy) = view.copy_selection {
                 super::ui_probe::button(ui, "terminal-copy-selection", &copy);
             }
+            if let Some(copy) = view.copy_output {
+                super::ui_probe::button(ui, "terminal-copy-output", &copy);
+            }
             if response.context_menu_opened() {
                 super::ui_probe::button(ui, "terminal-context-menu", &response);
             }

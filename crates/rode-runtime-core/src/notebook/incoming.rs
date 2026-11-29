@@ -1,15 +1,27 @@
 //! Reassemble one bounded rich-output event without widening the process transport.
-use super::outputs::{CHUNK_CHARS, MAX_MESSAGE_BYTES};
+use super::outputs::{CHUNK_CHARS, MemoryBudget};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-#[derive(Default)]
 pub(super) struct Incoming {
     id: Option<u64>,
     data: String,
+    limit: usize,
+}
+impl Default for Incoming {
+    fn default() -> Self {
+        Self {
+            id: None,
+            data: String::new(),
+            limit: MemoryBudget::default().message_bytes(),
+        }
+    }
 }
 
 impl Incoming {
+    pub(super) fn set_budget(&mut self, budget: MemoryBudget) {
+        self.limit = budget.message_bytes();
+    }
     pub(super) fn message(&mut self, message: Value) -> Result<Option<Value>> {
         if message["kind"] != "output_chunk" {
             ensure!(self.id.is_none(), "Incomplete notebook output message");
@@ -29,7 +41,8 @@ impl Incoming {
             "Notebook chunk execution changed"
         );
         ensure!(
-            chunk.len() <= CHUNK_CHARS * 4 && self.data.len() + chunk.len() <= MAX_MESSAGE_BYTES,
+            chunk.len() <= CHUNK_CHARS * 4
+                && self.data.len().saturating_add(chunk.len()) <= self.limit,
             "Notebook output fragments exceed their size limit"
         );
         self.id = Some(id);
@@ -37,8 +50,10 @@ impl Incoming {
         if needed > self.data.capacity() {
             let capacity = needed
                 .max(self.data.capacity().saturating_mul(2))
-                .min(MAX_MESSAGE_BYTES);
-            self.data.reserve_exact(capacity - self.data.len());
+                .min(self.limit);
+            self.data
+                .try_reserve_exact(capacity - self.data.len())
+                .context("Cannot allocate notebook output RAM")?;
         }
         self.data.push_str(chunk);
         if !last {
@@ -86,10 +101,13 @@ mod tests {
                 .message(json!({"kind":"output_chunk", "id":8,"data":"}","last":true}))
                 .is_err()
         );
-        let mut incoming = Incoming::default();
+        let mut incoming = Incoming {
+            limit: CHUNK_CHARS * 2,
+            ..Default::default()
+        };
         let chunk =
             json!({"kind":"output_chunk", "id":7, "data":"x".repeat(CHUNK_CHARS), "last":false});
-        for _ in 0..MAX_MESSAGE_BYTES / CHUNK_CHARS {
+        for _ in 0..2 {
             incoming.message(chunk.clone()).unwrap();
         }
         assert!(incoming.message(chunk).is_err());

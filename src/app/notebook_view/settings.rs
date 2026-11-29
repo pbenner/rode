@@ -1,6 +1,14 @@
 //! Responsive kernel configuration. Execution setup precedes lifetime/output
 //! options, with stable label/value columns and bounded selectors for long paths.
 use super::*;
+use crate::notebook::MemoryBudget;
+
+#[derive(Clone)]
+struct BudgetDraft {
+    text: String,
+    error: Option<String>,
+    applied: MemoryBudget,
+}
 
 /// Measure columns once per frame, outside Grid's retained cell widths. Narrow
 /// panes stack labels while preserving widget IDs and the same action handlers.
@@ -340,22 +348,75 @@ impl EditorApp {
     fn notebook_output_memory(&mut self, ui: &mut egui::Ui, id: u64, width: f32) {
         let mut selected = self.workbench.notebook_output_budget();
         let previous = selected;
-        let response = crate::keyboard::ComboBox::new(("notebook-output-budget", id), "Notebook output RAM budget")
-            .width(width).selected_text(format!("{} MiB", selected.mib())).show_ui(ui, |ui| {
-                for preset in rode_runtime_core::notebook::outputs::MemoryBudget::PRESETS {
-                    let response = crate::keyboard::selectable_value(ui, &mut selected, preset, format!("{} MiB", preset.mib()));
-                    ui_probe::button(ui, &format!("notebook-output-budget-{}", preset.mib()), &response);
+        let draft_id = egui::Id::new(("notebook-output-budget-draft", ui.ctx().viewport_id(), id));
+        let mut draft = ui
+            .data_mut(|data| data.get_temp::<BudgetDraft>(draft_id))
+            .filter(|draft| draft.applied == selected)
+            .unwrap_or_else(|| BudgetDraft {
+                text: selected.to_string(),
+                error: None,
+                applied: selected,
+            });
+        ui.horizontal(|ui| {
+            let height = layout::control_height(ui);
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let apply_width = ui.fonts_mut(|fonts| fonts.layout_no_wrap("Apply".into(), font, ui.visuals().text_color()).size().x)
+                + 2. * ui.spacing().button_padding.x;
+            let input_width = (width - height - apply_width - 2. * ui.spacing().item_spacing.x).max(1.);
+            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+            let mut input = egui::TextEdit::singleline(&mut draft.text).id(draft_id.with("input")).hint_text("256 MiB / 4 TiB");
+            if draft.error.is_some() { input = input.text_color(self.themes.active().palette.error); }
+            let edit = ui.add_sized(egui::vec2(input_width, height), crate::keyboard::named("Notebook output RAM size", input));
+            ui_probe::button(ui, "notebook-output-budget-custom-input", &edit);
+            if edit.changed() { draft.error = None; }
+            let arrow = egui::Atom::custom(ui.next_auto_id().with("memory-presets-arrow"), egui::Vec2::splat(12.));
+            let menu = crate::keyboard::MenuButton::from_button(
+                egui::Button::new(arrow).min_size(egui::vec2(height, height)), "Notebook output RAM presets"
+            ).ui(ui, |ui| {
+                let custom = crate::keyboard::button(ui, "Custom…");
+                ui_probe::button(ui, "notebook-output-budget-custom", &custom);
+                if custom.clicked() { edit.request_focus(); }
+                ui.separator();
+                for preset in MemoryBudget::presets() {
+                    let choice = crate::keyboard::selectable_value(ui, &mut selected, preset, preset.to_string());
+                    ui_probe::button(ui, &format!("notebook-output-budget-{}", preset.mib()), &choice);
                 }
-            }).response.on_hover_text("All live outputs in this notebook share this RAM allowance. Saved for this project and applied to the next Run or Run All; existing output is kept. Output is never spooled to disk.");
-        ui_probe::button(ui, "notebook-output-budget", &response);
-        ui_probe::value(
-            ui,
-            "notebook-output-budget-value",
-            &response,
-            &selected.mib().to_string(),
-        );
+            });
+            Icon::ChevronDown.paint(ui.painter(), egui::Rect::from_center_size(menu.0.rect.center(), egui::Vec2::splat(12.)), ui.style().interact(&menu.0).text_color());
+            ui_probe::button(ui, "notebook-output-budget", &menu.0);
+            if selected != previous {
+                draft.text = selected.to_string();
+                draft.error = None;
+            }
+            let apply = ui.add_sized(egui::vec2(apply_width, height), crate::keyboard::Button::new("Apply"));
+            ui_probe::button(ui, "notebook-output-budget-apply", &apply);
+            let editing = edit.has_focus() || edit.lost_focus();
+            if editing && escape {
+                draft.text = selected.to_string();
+                draft.error = None;
+                ui.ctx().request_repaint();
+            } else if apply.clicked() || (editing && enter) {
+                match draft.text.parse::<MemoryBudget>() {
+                    Ok(value) => { selected = value; draft.text = value.to_string(); draft.error = None; }
+                    Err(error) => draft.error = Some(error.into()),
+                }
+                ui.ctx().request_repaint();
+            }
+            let hint = if let Some(error) = &draft.error {
+                ui_probe::button(ui, "notebook-output-budget-error", &edit);
+                format!("Not applied: {error}. Current allowance: {selected}.")
+            } else {
+                "Shared notebook output allowance. Enter MiB, GiB or TiB, then Apply or Enter; Escape discards edits. Applied to the next Run or Run All without reserving RAM. Attached outputs also occupy desktop RAM. Output is never spooled to disk.".into()
+            };
+            edit.on_hover_text(hint);
+            ui_probe::value(ui, "notebook-output-budget-value", &menu.0, &selected.mib().to_string());
+        });
+        draft.applied = selected;
+        ui.data_mut(|data| data.insert_temp(draft_id, draft));
         if selected != previous {
             self.workbench.save_notebook_output_budget(selected);
+            ui.ctx().request_repaint();
         }
     }
 }

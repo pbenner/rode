@@ -421,18 +421,16 @@ impl Kernel {
                     };
                     self.missed.remove(&cell.run.cell);
                     self.revisions.insert(cell.run.cell.clone(), cell.revision);
-                    events.push(Event::Clear(run.clone()));
-                    for output in cell.outputs {
-                        events.push(Event::Output {
-                            run: run.clone(),
-                            output: Arc::unwrap_or_clone(output.value),
-                            update: false,
-                            display_id: output.display,
-                        });
-                    }
-                    if let Some(count) = cell.count {
-                        events.push(Event::Count(run.clone(), count));
-                    }
+                    events.push(Event::Edits {
+                        run: run.clone(),
+                        reset: true,
+                        edits: cell
+                            .outputs
+                            .into_iter()
+                            .map(|output| service::OutputEdit::Append { output })
+                            .collect(),
+                        count: cell.count,
+                    });
                     if let Some(status) = cell.done {
                         events.push(Event::Done(run, status));
                     }

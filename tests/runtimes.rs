@@ -165,6 +165,12 @@ impl Attachment {
     fn update(&self, value: serde_json::Value) -> Option<Update> {
         use rode_runtime_core::service::OutputEdit;
         let update: Update = self.incoming.borrow_mut().message(value).unwrap()?;
+        if let Update::State(state) = &update {
+            self.incoming
+                .borrow_mut()
+                .output_limit(state.output_budget, state.output_retained_bytes)
+                .unwrap();
+        }
         match update {
             Update::Cell(cell) => {
                 self.cells
@@ -357,7 +363,7 @@ fn real_kernel_queue_variables_and_outputs_survive_detach_and_exclusive_reattach
     let token = action(
         &session,
         Action::Run {
-            output_budget: Default::default(),
+            output_budget: (4 * 1024 * 1024).try_into().unwrap(),
             runs: runs.clone(),
         },
     );

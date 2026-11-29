@@ -8,7 +8,7 @@ import unittest
 
 bridge = {"__name__": "rode_notebook_bridge_test"}
 exec(compile(sys.argv[1], "notebook_kernel.py", "exec"), bridge)
-limits = {"bytes": 2048, "overhead": 128, "chunk_chars": 32, "message": 4096}
+limits = {"bytes": 2048, "overhead": 128, "chunk_chars": 32, "message": 4096, "max_bytes": 4096}
 
 
 class Manager:
@@ -40,8 +40,18 @@ class Client:
 
 class OutputPolicy(unittest.TestCase):
     def test_ram_allowance_is_captured_per_execution_and_rejects_invalid_requests(self):
-        policy = dict(limits, bytes=2 * 1024 * 1024, message=2 * 1024 * 1024, chunk_chars=65536)
-        for allowance, warning in [(1024 * 1024, True), (2 * 1024 * 1024, False)]:
+        policy = dict(
+            limits,
+            bytes=2 * 1024 * 1024,
+            message=2 * 1024 * 1024,
+            max_bytes=4 * 1024**4,
+            chunk_chars=65536,
+        )
+        for allowance, warning in [
+            (1024 * 1024, True),
+            (2 * 1024 * 1024, False),
+            (4 * 1024**4, False),
+        ]:
             manager = Manager()
             client = Client(
                 [("stream", {"text": "x" * (1536 * 1024)}), ("status", {"execution_state": "idle"})]
@@ -58,7 +68,7 @@ class OutputPolicy(unittest.TestCase):
             self.assertEqual(any(event["kind"] == "warning" for event in events), warning)
             self.assertEqual(events[-1]["status"], "ok")
             self.assertEqual(manager.interrupts, 0)
-        for invalid in [False, 0, -1, 4 * 1024 * 1024]:
+        for invalid in [False, 0, -1, 4 * 1024**4 + 1]:
             with self.assertRaises(ValueError):
                 bridge["execute"](
                     Manager(), Client([]), {"id": 17, "code": "", "output_budget": invalid}, policy
