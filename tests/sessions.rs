@@ -18,6 +18,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+#[track_caller]
 fn wait(check: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(10);
     while !check() {
@@ -553,7 +554,15 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
     use rode::slurm;
     use std::os::unix::fs::PermissionsExt;
     let mut fixture = Fixture::new();
-    let plan = fixture.plan();
+    // Exercise Cargo's matching helper without relying on a stale installed
+    // override or passing an unstripped build through deployment validation.
+    // Other native Slurm fixtures use this same private snapshot path.
+    let helper = fixture.root.path().join("compute-helper");
+    native_peer::copy_deployable(std::path::Path::new(native_peer::binary()), &helper).unwrap();
+    let plan = sandbox::Plan {
+        native_helper: Some(helper.to_string_lossy().into()),
+        ..fixture.plan()
+    };
     let tools = fixture.root.path().join("tools");
     fs::create_dir(&tools).unwrap();
     for name in ["salloc", "srun", "squeue", "scancel"] {
@@ -562,7 +571,11 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let shell = tools.join("shell");
-    fs::write(&shell, "#!/bin/sh\nexec /bin/bash --noprofile --norc\n").unwrap();
+    fs::write(
+        &shell,
+        "#!/bin/sh\nPS1='RODE_TEST_SHELL_READY> ' exec /bin/bash --noprofile --norc\n",
+    )
+    .unwrap();
     fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
     let settings = slurm::Allocation {
         allocator: tools.join("salloc").to_string_lossy().into(),
@@ -644,6 +657,7 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
     fixture.ids.push((id.clone(), policy.clone()));
     assert_eq!(info.execution_target, Some(target));
     let view = fixture.attach(&info);
+    terminal_ui::wait_for_prompt(&view);
     view.send(b"printf 'ENV_%s_%s_%s_%s\\n' \"$SLURM_JOB_ID\" \"$SLURM_JOB_GPUS\" \"$SLURM_STEP_ID\" \"$CUDA_VISIBLE_DEVICES\"\n".to_vec()).unwrap();
     wait(|| view.contents().contains("ENV_4242_0,1_0_0,1"));
     fixture

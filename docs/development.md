@@ -1093,7 +1093,10 @@ Notebook reservation tests detach the persistent progress view without ending it
 
 The notebook-step fixture checks both the matching Cargo helper and an explicit
 helper override in isolated children, so a configured release helper cannot hide
-a broken fallback. Both this fixture and the real notebook reservation fixture
+a broken fallback. The shared-allocation terminal fixture always uses Cargo's
+matching helper and waits for the compute shell's ready prompt before sending
+input. Startup failures include terminal output; other terminal waits report
+their call site. These fixtures and the real notebook reservation fixture
 publish private copies within the production deployment size bound, using
 binutils `strip` only for oversized images. Cargo's original and caller-supplied
 helpers remain unchanged; these fixtures' fallback never selects an optional
