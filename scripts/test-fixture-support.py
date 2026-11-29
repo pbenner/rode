@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Fixture portability and acknowledgement data checks without an X server."""
 
+import contextlib
 import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from fixture_support import (
+    cleanup_fixture_agents,
     cleanup_fixture_mounts,
     decode_ron_string,
     fixture_artifacts,
@@ -25,6 +29,171 @@ from fixture_support import (
 
 
 class FixtureSupportTests(unittest.TestCase):
+    def test_desktop_setup_failure_cleans_registered_services_and_keeps_original_error(self):
+        scripts = Path(__file__).resolve().parent
+        for cleanup_error in (None, RuntimeError("service cleanup failed")):
+            with (
+                self.subTest(cleanup_error=cleanup_error),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                run = runpy.run_path(str(scripts / "test-desktop-lifetime-ui.py"))["run"]
+                process = Mock(pid=42)
+                process.poll.return_value = None
+                cleanup = Mock(side_effect=cleanup_error)
+                run.__globals__.update(
+                    owned_display=lambda _: contextlib.nullcontext((Mock(), {})),
+                    cleanup_fixture_agents=cleanup,
+                )
+                harness = SimpleNamespace(
+                    ROOT=scripts.parent, BINARY=Path("/fixture/rode"), ARTIFACTS=root / "artifacts"
+                )
+                fixture = SimpleNamespace(
+                    project_ui=Mock(side_effect=AssertionError("setup failed"))
+                )
+                with (
+                    patch.dict(os.environ, RODE_TEST_TMPDIR=directory),
+                    patch.dict(sys.modules, ui_harness=harness, ui_fixture=fixture),
+                    patch("fixture_support.fixture_artifacts", return_value=root / "artifacts"),
+                    patch("subprocess.Popen", return_value=process),
+                    contextlib.redirect_stderr(io.StringIO()) as output,
+                    self.assertRaisesRegex(AssertionError, "^setup failed$"),
+                ):
+                    run()
+                process.kill.assert_called_once()
+                process.wait.assert_called_once_with(timeout=5)
+                cleanup.assert_called_once()
+                base, environments, rpc = cleanup.call_args.args
+                self.assertEqual(len(environments), 1)
+                self.assertEqual(Path(environments[0]["RODE_SESSION_DIR"]), base / "off/runtime")
+                self.assertTrue(callable(rpc))
+                self.assertEqual(
+                    "service cleanup failed" in output.getvalue(), cleanup_error is not None
+                )
+
+    def test_agent_cleanup_discovers_unrecorded_agents_and_acknowledges_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            runtime = root / "incomplete" / "runtime"
+            runtime.mkdir(parents=True)
+            socket = runtime / "socket"
+            socket.touch()
+            environment = {"RODE_SESSION_DIR": str(runtime)}
+            agents = [
+                {"id": name, "policy": "private-policy", "alive": True}
+                for name in ("not-yet-recorded", "another-agent")
+            ]
+            requests, ended = [], []
+            shutdown = False
+            polls = 0
+
+            def rpc(env, request):
+                nonlocal polls, shutdown
+                self.assertIs(env, environment)
+                requests.append(request)
+                if request["action"] == "agents":
+                    polls += 1
+                    return agents if polls <= 2 else []
+                if request["action"] == "end_agent":
+                    ended.append(request["id"])
+                    self.assertEqual(request["policy"], "private-policy")
+                if request["action"] == "shutdown":
+                    self.assertEqual(len(ended), 2)
+                    shutdown = True
+
+            def acknowledge(_):
+                if shutdown:
+                    socket.unlink()
+
+            with patch("fixture_support.time.sleep", side_effect=acknowledge) as sleep:
+                # No completed case/agent record is needed; duplicate environments are safe.
+                cleanup_fixture_agents(root, [environment, environment.copy()], rpc)
+            self.assertEqual(ended, ["not-yet-recorded", "another-agent"])
+            self.assertEqual(requests[-1], {"action": "shutdown"})
+            self.assertEqual(sleep.call_count, 2)
+            self.assertFalse(socket.exists())
+
+    def test_agent_cleanup_never_contacts_a_default_or_external_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            alias = root / "alias"
+            alias.symlink_to(root.parent, target_is_directory=True)
+            rpc = Mock()
+            for environment in (
+                {},
+                {"RODE_SESSION_DIR": ""},
+                {"RODE_SESSION_DIR": "relative/runtime"},
+                {"RODE_SESSION_DIR": str(root)},
+                {"RODE_SESSION_DIR": str(root / ".." / "unrelated")},
+                {"RODE_SESSION_DIR": str(alias / "runtime")},
+            ):
+                with self.subTest(environment=environment), self.assertRaises(ValueError):
+                    cleanup_fixture_agents(root, [environment], rpc)
+            rpc.assert_not_called()
+
+    def test_agent_cleanup_reports_failures_and_still_cleans_other_agents_and_services(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            environments = [
+                {"RODE_SESSION_DIR": str(root / name)} for name in ("unreachable", "partial", "ok")
+            ]
+            requests = []
+            inventory = 0
+
+            def rpc(environment, request):
+                nonlocal inventory
+                name = Path(environment["RODE_SESSION_DIR"]).name
+                action = request["action"]
+                requests.append((name, request))
+                if name == "unreachable":
+                    raise OSError("authentication failed")
+                if name == "partial" and action == "agents":
+                    inventory += 1
+                    return (
+                        [{"id": name, "policy": "policy"} for name in ("failed", "good")]
+                        if inventory == 1
+                        else []
+                    )
+                if action == "end_agent" and request["id"] == "failed":
+                    raise OSError("end failed")
+                return []
+
+            with self.assertRaises(RuntimeError) as failure:
+                cleanup_fixture_agents(root, environments, rpc)
+            self.assertIn("authentication failed", str(failure.exception))
+            self.assertIn("end failed", str(failure.exception))
+            self.assertIn(
+                ("partial", {"action": "end_agent", "id": "good", "policy": "policy"}), requests
+            )
+            self.assertEqual(requests[-1], ("ok", {"action": "shutdown"}))
+
+    def test_agent_cleanup_requires_agent_and_service_shutdown_acknowledgements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            busy, stuck, ok = (root / name for name in ("busy", "stuck", "ok"))
+            stuck.mkdir()
+            (stuck / "socket").touch()
+            requests = []
+
+            def rpc(environment, request):
+                path = Path(environment["RODE_SESSION_DIR"])
+                requests.append((path, request))
+                if path == busy and request["action"] == "agents":
+                    return [{"id": "busy", "policy": "private", "alive": True}]
+                return []
+
+            with self.assertRaises(RuntimeError) as failure:
+                cleanup_fixture_agents(
+                    root,
+                    [{"RODE_SESSION_DIR": str(path)} for path in (busy, stuck, ok)],
+                    rpc,
+                    timeout=0,
+                )
+            self.assertIn("agents did not exit", str(failure.exception))
+            self.assertIn("service did not shut down", str(failure.exception))
+            self.assertNotIn((busy, {"action": "shutdown"}), requests)
+            self.assertEqual(requests[-1], (ok, {"action": "shutdown"}))
+
     def test_failed_directory_cleanup_preserves_the_scenario_error(self):
         with tempfile.TemporaryDirectory() as directory:
             with (

@@ -8,11 +8,12 @@ import secrets
 import select
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
-from fixture_support import fixture_directory, fixture_environment
+from fixture_support import cleanup_fixture_agents, fixture_directory, fixture_environment
 
 
 def wait(check, message, timeout=20):
@@ -106,7 +107,7 @@ def run():
         fixture_directory(prefix="rode-desktop-loss-") as base,
         (artifacts / "display.log").open("w") as log,
     ):
-        processes, cases, windows = [], [], []
+        processes, cases, windows, services = [], [], [], []
         try:
             with owned_display(log) as (server, display_environment):
                 os.environ.update(display_environment)
@@ -148,9 +149,10 @@ def run():
                     environment.update(
                         RODE_SESSION_DIR=str(case / "runtime"),
                         RODE_UI_TEST_STATE=str(case / "layout.json"),
-                        XDG_DATA_HOME=str(case / "data"),
-                        XDG_CONFIG_HOME=str(case / "config"),
                     )
+                    # Setup assertions may fail before this case reaches the policy checks.
+                    # Its persistent agents must already belong to the cleanup inventory.
+                    services.append(environment.copy())
                     log_path = harness.ARTIFACTS / f"{label}.log"
                     with log_path.open("w") as output:
                         process = subprocess.Popen(
@@ -331,16 +333,26 @@ def run():
                     "Display loss: Off/Auto/On, healthy unmapped windows, stalled UI threads, draft recovery and confirmed takeover passed."
                 )
         finally:
+            original_error = sys.exception()
+            errors = []
             for process in processes:
-                if process.poll() is None:
-                    process.kill()
-                process.wait(timeout=5)
-            for _, _, environment, info in cases:
-                with contextlib.suppress(Exception):
-                    rpc(
-                        environment,
-                        {"action": "end_agent", "id": info["id"], "policy": info["policy"]},
-                    )
+                try:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=5)
+                except Exception as error:
+                    errors.append(f"Window {process.pid}: {error}")
+            if services:
+                try:
+                    cleanup_fixture_agents(base, services, rpc)
+                except Exception as error:
+                    errors.append(str(error))
+            if errors:
+                message = "Desktop fixture cleanup failed:\n" + "\n".join(errors)
+                if original_error is not None:
+                    print(message, file=sys.stderr)
+                else:
+                    raise RuntimeError(message)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -180,6 +181,54 @@ def cleanup_fixture_mounts(directory, destinations):
                 raise OSError(result.stderr.strip() or f"Unmount exited with {result.returncode}")
         except (OSError, subprocess.TimeoutExpired) as error:
             print(f"Cannot detach fixture mount {path}: {error}", file=sys.stderr)
+
+
+def cleanup_fixture_agents(directory, environments, rpc, *, timeout=10):
+    """End every agent in registered private services, including incomplete scenarios.
+
+    Register environments before launching their windows, and stop those windows before
+    cleanup. Discover agents instead of relying on scenario assertions having recorded
+    their IDs. Acknowledge agent exit and service shutdown before deleting fixture paths.
+    Never use the user's default service or silently discard cleanup failures.
+    """
+    root = Path(directory).resolve()
+    services = {}
+    for environment in environments:
+        configured = environment.get("RODE_SESSION_DIR", "")
+        runtime = Path(configured)
+        if not configured or not runtime.is_absolute():
+            raise ValueError("Agent cleanup requires an explicit absolute private service path")
+        runtime = runtime.resolve()
+        if runtime == root or not runtime.is_relative_to(root):
+            raise ValueError("Agent cleanup requires services inside its private fixture")
+        services.setdefault(runtime, environment)
+
+    errors = []
+    for runtime, environment in services.items():
+        try:
+            for info in rpc(environment, {"action": "agents"}):
+                try:
+                    rpc(
+                        environment,
+                        {"action": "end_agent", "id": info["id"], "policy": info["policy"]},
+                    )
+                except Exception as error:
+                    errors.append(f"{runtime}: could not end agent {info['id']}: {error}")
+            deadline = time.monotonic() + timeout
+            while any(info["alive"] for info in rpc(environment, {"action": "agents"})):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Fixture agents did not exit")
+                time.sleep(0.05)
+            rpc(environment, {"action": "shutdown"})
+            deadline = time.monotonic() + timeout
+            while (runtime / "socket").exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Fixture service did not shut down")
+                time.sleep(0.05)
+        except Exception as error:
+            errors.append(f"{runtime}: {error}")
+    if errors:
+        raise RuntimeError("Agent fixture cleanup failed:\n" + "\n".join(errors))
 
 
 def private_directory(path):
