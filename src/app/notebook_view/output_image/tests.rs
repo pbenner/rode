@@ -109,6 +109,12 @@ fn zoom_uses_original_dimensions_and_keeps_controls_inside_narrow_cells() {
                     clip.right() <= bounds.right() + 1.,
                     "Image escaped the notebook width"
                 );
+                for (control, _) in layout::tests::button_frames(&actual, "100%") {
+                    assert!(
+                        rect.top() - control.bottom() >= 8.,
+                        "Image crowds the zoom controls at {theme}/{width}/{scale}: {control:?}, image {rect:?}"
+                    );
+                }
                 for shape in actual.shapes {
                     if let egui::Shape::Text(text) = shape.shape
                         && ["Fit", "Fit width", "100%", "Save image as…", "−", "+"]

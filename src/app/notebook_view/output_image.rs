@@ -98,80 +98,94 @@ impl Presentation {
         let width = ui.available_width().max(1.);
         let previous = self.scale;
         let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            for (label, mode, hint, probe) in [
-                (
-                    "Fit",
-                    Scale::Fit,
-                    "Fit within the cell and a compact preview height",
-                    "notebook-image-fit",
-                ),
-                (
-                    "Fit width",
-                    Scale::Width,
-                    "Fill the cell width, preserving the image's proportions",
-                    "notebook-image-fit-width",
-                ),
-                (
-                    "100%",
-                    Scale::Zoom(1.),
-                    "Show the original image dimensions; scroll horizontally for wide images",
-                    "notebook-image-actual",
-                ),
-            ] {
-                let button = ui
-                    .add(
-                        crate::keyboard::Button::new(label)
-                            .small()
-                            .selected(self.scale == mode),
-                    )
-                    .on_hover_text(hint);
-                ui_probe::button(ui, probe, &button);
-                if button.clicked() {
-                    self.scale = mode;
+        let control_height = layout::compact_control_height(ui).max(
+            ui.text_style_height(&ui.style().drag_value_text_style)
+                .ceil(),
+        );
+        let compact_button = |label: &'static str| {
+            crate::keyboard::Button::new(label)
+                .small()
+                .min_size(egui::vec2(0., control_height))
+        };
+        // Set compact metrics before allocating the wrapping row. The numeric
+        // field and its text editor must fit the same row as the other controls.
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = control_height;
+            ui.spacing_mut().button_padding.y = 0.;
+            ui.horizontal_wrapped(|ui| {
+                for (label, mode, hint, probe) in [
+                    (
+                        "Fit",
+                        Scale::Fit,
+                        "Fit within the cell and a compact preview height",
+                        "notebook-image-fit",
+                    ),
+                    (
+                        "Fit width",
+                        Scale::Width,
+                        "Fill the cell width, preserving the image's proportions",
+                        "notebook-image-fit-width",
+                    ),
+                    (
+                        "100%",
+                        Scale::Zoom(1.),
+                        "Show the original image dimensions; scroll horizontally for wide images",
+                        "notebook-image-actual",
+                    ),
+                ] {
+                    let button = ui
+                        .add(compact_button(label).selected(self.scale == mode))
+                        .on_hover_text(hint);
+                    ui_probe::button(ui, probe, &button);
+                    if button.clicked() {
+                        self.scale = mode;
+                    }
                 }
-            }
-            let out = crate::keyboard::small_button(ui, "−").on_hover_text("Zoom out");
-            ui_probe::button(ui, "notebook-image-zoom-out", &out);
-            if out.clicked() {
-                self.zoom(self.scale.factor(image.original, width) / 1.25);
-            }
-            let mut percent = self.scale.factor(image.original, width) * 100.;
-            let zoom = ui
-                .add(crate::keyboard::named(
-                    "Notebook image zoom",
-                    egui::DragValue::new(&mut percent)
-                        .range(1.0..=1600.)
-                        .clamp_existing_to_range(false)
-                        .update_while_editing(false)
-                        .speed(1.)
-                        .suffix("%")
-                        .max_decimals(0),
-                ))
-                .on_hover_text("Drag to resize, or click to enter a zoom percentage");
-            ui_probe::button(ui, "notebook-image-zoom", &zoom);
-            if zoom.changed() {
-                self.zoom(percent / 100.);
-            }
-            let zoom_in = crate::keyboard::small_button(ui, "+").on_hover_text("Zoom in");
-            ui_probe::button(ui, "notebook-image-zoom-in", &zoom_in);
-            if zoom_in.clicked() {
-                self.zoom(self.scale.factor(image.original, width) * 1.25);
-            }
-            ui_probe::value(
-                ui,
-                "notebook-image-zoom-value",
-                &zoom,
-                &format!("{:.0}", self.scale.factor(image.original, width) * 100.),
-            );
-            let save = crate::keyboard::small_button(ui, "Save image as…").on_hover_text(
-                "Save the original image on the project host, at its full resolution.",
-            );
-            ui_probe::button(ui, &format!("notebook-save-image:{uid}:{index}"), &save);
-            if save.clicked() {
-                action = Some(Action::Save);
-            }
+                let out = ui.add(compact_button("−")).on_hover_text("Zoom out");
+                ui_probe::button(ui, "notebook-image-zoom-out", &out);
+                if out.clicked() {
+                    self.zoom(self.scale.factor(image.original, width) / 1.25);
+                }
+                let mut percent = self.scale.factor(image.original, width) * 100.;
+                let zoom = ui
+                    .add(crate::keyboard::named(
+                        "Notebook image zoom",
+                        egui::DragValue::new(&mut percent)
+                            .range(1.0..=1600.)
+                            .clamp_existing_to_range(false)
+                            .update_while_editing(false)
+                            .speed(1.)
+                            .suffix("%")
+                            .max_decimals(0),
+                    ))
+                    .on_hover_text("Drag to resize, or click to enter a zoom percentage");
+                ui_probe::button(ui, "notebook-image-zoom", &zoom);
+                if zoom.changed() {
+                    self.zoom(percent / 100.);
+                }
+                let zoom_in = ui.add(compact_button("+")).on_hover_text("Zoom in");
+                ui_probe::button(ui, "notebook-image-zoom-in", &zoom_in);
+                if zoom_in.clicked() {
+                    self.zoom(self.scale.factor(image.original, width) * 1.25);
+                }
+                ui_probe::value(
+                    ui,
+                    "notebook-image-zoom-value",
+                    &zoom,
+                    &format!("{:.0}", self.scale.factor(image.original, width) * 100.),
+                );
+                let save = ui.add(compact_button("Save image as…")).on_hover_text(
+                    "Save the original image on the project host, at its full resolution.",
+                );
+                ui_probe::button(ui, &format!("notebook-save-image:{uid}:{index}"), &save);
+                if save.clicked() {
+                    action = Some(Action::Save);
+                }
+            });
         });
+        // Keep the entire wrapped toolbar clear of the plot, including the zoom
+        // field's focus stroke. Image size and scroll position do not affect it.
+        ui.add_space(ui.spacing().item_spacing.y.max(8.));
         let size = image.original * self.scale.factor(image.original, width);
         let mut scroll = egui::ScrollArea::horizontal()
             .id_salt("notebook-image-pan")

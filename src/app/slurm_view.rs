@@ -242,7 +242,7 @@ impl EditorApp {
                     change = Some((info.id.clone(), info.policy.clone(), keep));
                 }
                 if owner.is_none() {
-                    let open = crate::keyboard::button(ui, "Open scheduler log");
+                    let open = ui.add(crate::keyboard::Button::outlined("Open scheduler log"));
                     ui_probe::button(ui, &format!("slurm-owner-attach:{}", info.id), &open);
                     if open.clicked() { attach = Some(info.clone()); }
                 }

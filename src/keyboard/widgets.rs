@@ -145,7 +145,8 @@ pub(crate) fn editor_named<'a>(label: &'a str, widget: impl Widget + 'a) -> impl
 pub(crate) struct Button<'a> {
     inner: egui::Button<'a>,
     label: String,
-    stroke_override: bool,
+    // Tonal buttons need an inset focus ring; outlined buttons use their native border.
+    focus_outline: bool,
     fill: Option<egui::Color32>,
 }
 impl<'a> Button<'a> {
@@ -154,7 +155,7 @@ impl<'a> Button<'a> {
         Self {
             label: text.text().into(),
             inner: egui::Button::selectable(selected, text).stroke(egui::Stroke::NONE),
-            stroke_override: false,
+            focus_outline: true,
             fill: None,
         }
     }
@@ -163,7 +164,18 @@ impl<'a> Button<'a> {
         Self {
             label: text.text().into(),
             inner: egui::Button::new(text).stroke(egui::Stroke::NONE),
-            stroke_override: false,
+            focus_outline: true,
+            fill: None,
+        }
+    }
+    /// Keep the native theme's border and focus states visible on raised cards,
+    /// where the ordinary tonal button fill can match the surrounding surface.
+    pub(crate) fn outlined(text: impl Into<WidgetText>) -> Self {
+        let text = text.into();
+        Self {
+            label: text.text().into(),
+            inner: egui::Button::new(text).frame(true),
+            focus_outline: false,
             fill: None,
         }
     }
@@ -202,7 +214,7 @@ impl<'a> Button<'a> {
         self
     }
     pub(crate) fn stroke(mut self, stroke: impl Into<egui::Stroke>) -> Self {
-        self.stroke_override = true;
+        self.focus_outline = false;
         self.inner = self.inner.stroke(stroke);
         self
     }
@@ -213,7 +225,7 @@ impl Widget for Button<'_> {
             .inner
             .sense(button_sense(ui, &self.label, Sense::click()))
             .ui(ui);
-        if !self.stroke_override {
+        if self.focus_outline {
             crate::theme::button_focus(ui, &response, self.fill);
         }
         target(ui, &self.label, &response);

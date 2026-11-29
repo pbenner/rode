@@ -57,7 +57,7 @@ impl EditorApp {
                         "Release allocation"
                     };
                     let release =
-                        ui.add_enabled(!self.slurm.busy, crate::keyboard::Button::new(action));
+                        ui.add_enabled(!self.slurm.busy, crate::keyboard::Button::outlined(action));
                     super::ui_probe::button(ui, action, &release);
                     if release.clicked() {
                         self.sessions.confirm = Some(Confirm::Release(job.clone()));
@@ -108,7 +108,10 @@ impl EditorApp {
             layout::card(ui, palette, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("{} · scheduler log closed", owner.info.name));
-                    if crate::keyboard::button(ui, "Dismiss log").clicked() {
+                    if ui
+                        .add(crate::keyboard::Button::outlined("Dismiss log"))
+                        .clicked()
+                    {
                         dismiss = Some(owner.info.id.clone());
                     }
                 });
