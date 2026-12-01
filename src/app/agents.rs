@@ -12,6 +12,7 @@ use crate::agent::{
     self, Config, Launch, Preferences, Provider,
     protocol::{Chat, Role},
 };
+use crate::keyboard::text_submit;
 #[cfg(test)]
 use serde_json::json;
 pub(super) mod attachments;
@@ -511,34 +512,6 @@ impl EditorApp {
             has_project: self.workspace.is_some(),
         }
     }
-}
-
-/// Shared by the composer, queued edits and question fields: consume only a fresh, unmodified Enter. egui's
-/// consume_key ignores extra Shift/Alt, which would also consume newlines.
-/// IME confirmation belongs to the text editor, including a commit+Enter frame.
-fn text_submit(ui: &mut egui::Ui, id: egui::Id, modal: bool, composing: &mut bool) -> bool {
-    if !crate::keyboard::text_shortcuts_allowed(ui, id, modal, composing) {
-        return false;
-    }
-    ui.input_mut(|input| {
-        let mut send = false;
-        input.events.retain(|event| {
-            if let egui::Event::Key {
-                key: Key::Enter,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-                repeat,
-                ..
-            } = event
-            {
-                send |= !repeat;
-                false
-            } else {
-                true
-            }
-        });
-        send
-    })
 }
 
 /// Use one immutable text buffer so selection can span prose and fenced code.

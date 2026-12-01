@@ -106,6 +106,10 @@ impl EditorApp {
                 if let Some((root, options)) = self.workspace.connected() {
                     self.status = "SSH connected".into();
                     let restore = self.startup_restore.take();
+                    if self.encrypted_bookmark_connected() {
+                        // The saved encrypted location opens only after unlock.
+                        return;
+                    }
                     if self.vaults.recovery_required() {
                         self.encrypted_dialog();
                         self.vaults.reconnected();

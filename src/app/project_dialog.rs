@@ -492,11 +492,7 @@ impl State {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if self.encrypted {
-                    if opening.create() {
-                        "Create & unlock"
-                    } else {
-                        "Unlock & open"
-                    }
+                    "Continue"
                 } else {
                     "Open project"
                 };
@@ -504,9 +500,6 @@ impl State {
                     .add_enabled_ui(!busy, |ui| palette.primary(ui, label))
                     .inner;
                 ui_probe::button(ui, "project-dialog-open", &open);
-                if self.encrypted {
-                    ui_probe::button(ui, "vault-unlock", &open);
-                }
                 if open.clicked() || open_by_key {
                     let options = self.sandbox.clone();
                     if let Err(error) = options.validate() {

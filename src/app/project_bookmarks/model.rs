@@ -28,9 +28,27 @@ pub(in crate::app) enum Project {
 pub(in crate::app) struct Bookmark {
     pub name: String,
     pub project: Project,
+    /// Encrypted backing location and mount/tool settings; never credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<Box<crate::vault::Settings>>,
     /// Recipes mounted only when this bookmark is explicitly reopened. Loading preferences is inert.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_folders: Option<Vec<crate::shared_folders::Config>>,
+}
+
+impl Bookmark {
+    /// Keep existing ordinary bookmark identities stable. Encrypted storage is
+    /// distinct from an ordinary project opened at its backing directory.
+    pub fn id(&self) -> String {
+        let project = self.project.id();
+        if self.encryption.is_none() {
+            return project;
+        }
+        format!(
+            "{:x}",
+            Sha256::digest(format!("encrypted:{project}").as_bytes())
+        )
+    }
 }
 
 /// Authentication configuration is metadata: no key contents, tokens or live sockets.
@@ -128,6 +146,13 @@ pub(super) fn decode(raw: Option<&serde_json::Value>) -> Result<BTreeMap<String,
     for (id, bookmark) in &projects {
         validate_name(&bookmark.name)?;
         bookmark.project.validate()?;
+        if let Some(settings) = &bookmark.encryption {
+            settings.validate()?;
+            ensure!(
+                settings.cipherdir == bookmark.project.root(),
+                "Encrypted bookmark must identify its backing directory"
+            );
+        }
         if let Some(shares) = &bookmark.shared_folders {
             ensure!(
                 matches!(bookmark.project, Project::Ssh { .. }),
@@ -149,7 +174,7 @@ pub(super) fn decode(raw: Option<&serde_json::Value>) -> Result<BTreeMap<String,
             }
         }
         ensure!(
-            *id == bookmark.project.id(),
+            *id == bookmark.id(),
             "Bookmark identity does not match its project location"
         );
     }
@@ -167,6 +192,8 @@ pub(in crate::app) struct State {
     pub(super) rename_focus: bool,
     /// Configuration restoration follows the accepted project, never an old socket.
     pub(in crate::app) restore_shares: Option<Restoration>,
+    /// Explicit encrypted-bookmark continuation; preference loading never creates it.
+    pub(in crate::app) encrypted_open: Option<EncryptedOpen>,
     /// New bookmarks include recipes by default; the context menu can opt out.
     pub(super) include_shares: bool,
 }
@@ -180,9 +207,15 @@ pub(super) enum RestoreStage {
 
 /// A bookmark's mount intent follows one connection/preparation and accepted workspace generation.
 pub(in crate::app) struct Restoration {
+    pub(super) id: String,
     pub(super) project: Project,
     pub(super) configs: Vec<crate::shared_folders::Config>,
     pub(super) stage: RestoreStage,
+}
+
+pub(in crate::app) enum EncryptedOpen {
+    Connecting { bookmark: Bookmark, generation: u64 },
+    Unlocking(Bookmark),
 }
 
 impl Default for State {
@@ -195,6 +228,7 @@ impl Default for State {
             rename: None,
             rename_focus: false,
             restore_shares: None,
+            encrypted_open: None,
             include_shares: true,
         }
     }

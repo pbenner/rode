@@ -69,7 +69,10 @@ impl EditorApp {
                 input.events = events;
             });
         }
-        let encrypted_dialog = matches!(self.dialog, Dialog::Encrypted | Dialog::Folder);
+        let encrypted_dialog = matches!(
+            self.dialog,
+            Dialog::Encrypted | Dialog::UnlockEncrypted | Dialog::Folder
+        );
         let file_dialog = file_browser::is_file_dialog(&self.dialog);
         let response = egui::Modal::new(egui::Id::new("dialog"))
             .frame(layout::dialog_frame(&ctx.style(), palette))
@@ -111,6 +114,8 @@ impl EditorApp {
                     720.
                 } else if self.dialog == Dialog::Encrypted {
                     620.
+                } else if self.dialog == Dialog::UnlockEncrypted {
+                    480.
                 } else if self.dialog == Dialog::Connect {
                     500.
                 } else {
@@ -123,6 +128,7 @@ impl EditorApp {
                         Dialog::Folder
                             | Dialog::SharedFolder
                             | Dialog::Encrypted
+                            | Dialog::UnlockEncrypted
                             | Dialog::Tunnels
                             | Dialog::NewTunnel
                             | Dialog::Connect
@@ -182,6 +188,7 @@ impl EditorApp {
             Dialog::Explorer => self.explorer_dialog(ui, ctx),
             Dialog::TransferFiles => self.transfer_file_dialog(ui, ctx),
             Dialog::Encrypted => self.encrypted_ui(ui, ctx),
+            Dialog::UnlockEncrypted => self.encrypted_password_ui(ui, ctx),
             Dialog::MarpExport(..) => self.marp_export_dialog(ui, ctx),
             Dialog::Shortcuts => self.help_dialog(ui),
             Dialog::Commands => self.command_dialog(ui, ctx),

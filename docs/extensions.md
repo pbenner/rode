@@ -69,9 +69,11 @@ using the project's access policy. Loading the catalogue alone starts no mounts.
 RODE automatically unshares folders before changing projects, hosts or policies;
 a busy mount stops the change and keeps the current workspace open.
 
-Encrypted projects continue to use **Open encrypted project**; temporary decrypted
-mounts cannot be bookmarked. Bookmarking is available once ordinary local or SSH
-project preparation has finished.
+[Encrypted projects](encrypted-projects.md) can also be bookmarked once unlocked.
+These records identify the encrypted backing folder and save mount/tool settings
+and access choices, without passwords or a default temporary mount path. Opening
+one connects to its saved host if needed and asks for the password in a separate
+dialog. Existing ordinary local/SSH bookmarks retain their identities and format.
 
 ## Stocks
 

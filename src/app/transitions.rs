@@ -132,6 +132,7 @@ impl EditorApp {
     pub(in crate::app) fn guarded(&mut self, action: Action, ctx: &egui::Context) {
         if !matches!(action, Action::CloseTab(_) | Action::PreparedProject { .. }) {
             self.project_bookmarks.restore_shares = None;
+            self.project_bookmarks.encrypted_open = None;
         }
         if let Action::PreparedProject { .. } = &action {
             let busy = self.pending.as_ref().is_some_and(|pending| match pending {

@@ -103,12 +103,44 @@ pub(super) struct State {
     settings: vault::Settings,
     password: String,
     confirmation: String,
+    password_composing: bool,
+    confirmation_composing: bool,
+    unlock: Option<UnlockContext>,
     create: bool,
     remote: bool,
     options: sandbox::Options,
     message: String,
 }
+
+/// A password authorizes one captured host generation, never a later connection.
+struct UnlockContext {
+    generation: u64,
+    remote: Option<Remote>,
+    from_picker: bool,
+}
 impl State {
+    /// Clear transient field state without changing the saved mount recipe.
+    fn clear_credentials(&mut self) {
+        self.password.clear();
+        self.confirmation.clear();
+        self.password_composing = false;
+        self.confirmation_composing = false;
+    }
+    /// All opening surfaces share admission; a denied new request must not
+    /// replace the backing identity still needed for mount recovery.
+    fn opening_error(&self, lock_only: bool) -> Option<&'static str> {
+        if self.pending.is_some() || self.staged.is_some() {
+            Some("Finish the other encrypted-project operation before opening another one.")
+        } else if !self.closing.is_empty() || (self.needs_lock && !lock_only) {
+            Some(
+                "Finish locking the previous encrypted mount before opening another project. Use Lock existing mount.",
+            )
+        } else if self.active.is_some() && !self.lost {
+            Some("Lock the current encrypted project before opening another one.")
+        } else {
+            None
+        }
+    }
     /// Keep lock controls reachable without exposing lease lifecycle mutations
     /// to the chrome. A disconnected lease must never imply a verified unlock.
     pub(super) fn status(&self) -> Option<Status> {
@@ -195,6 +227,38 @@ impl State {
     /// Whether an active encrypted lease is retained, including a disconnected recovery lease.
     pub(super) fn has_active(&self) -> bool {
         self.active.is_some()
+    }
+    /// Bookmark only a verified mount, using its captured recipe rather than
+    /// mutable form drafts or its temporary decrypted path.
+    pub(in crate::app) fn bookmark_settings(
+        &self,
+        root: &str,
+        remote: Option<&Remote>,
+    ) -> Option<vault::Settings> {
+        if self.lost || self.locking {
+            return None;
+        }
+        let client = self
+            .active
+            .as_ref()
+            .filter(|client| client.matches(root, remote))?;
+        let mut settings = client.settings.clone();
+        settings
+            .cipherdir
+            .clone_from(&client.info.as_ref()?.cipherdir);
+        Some(settings)
+    }
+    /// Adopt a validated saved recipe without opening storage or retaining a secret.
+    pub(in crate::app) fn configure_opening(
+        &mut self,
+        settings: vault::Settings,
+        remote: bool,
+        options: sandbox::Options,
+    ) {
+        self.settings = settings;
+        self.create = false;
+        self.remote = remote;
+        self.options = options;
     }
     /// Whether an active lease was lost with its connection and requires explicit unlock recovery.
     pub(super) fn recovery_required(&self) -> bool {
@@ -373,8 +437,9 @@ impl EditorApp {
     }
     /// Cancel the current unlock/create presentation and release any unfinished staged client.
     pub(super) fn cancel_encrypted_dialog(&mut self) {
-        self.vaults.password.clear();
-        self.vaults.confirmation.clear();
+        self.vaults.clear_credentials();
+        self.vaults.unlock = None;
+        self.project_bookmarks.encrypted_open = None;
         if let Some(client) = self.vaults.pending.take() {
             self.vaults.release(client);
         }
@@ -418,8 +483,7 @@ impl EditorApp {
                 self.project_picker.sandbox = options;
             }
         }
-        self.vaults.password.clear();
-        self.vaults.confirmation.clear();
+        self.vaults.clear_credentials();
     }
     /// Explorer preselection remains inert until the shared form is submitted.
     pub(super) fn encrypted_dialog_at(&mut self, path: String) {
@@ -444,29 +508,92 @@ impl EditorApp {
         lock_only: bool,
         ctx: &egui::Context,
     ) {
+        if !lock_only && let Some(error) = self.vaults.opening_error(false) {
+            self.encrypted_open_failed(error.into());
+            return;
+        }
         if !lock_only || !self.vaults.needs_lock {
             self.vaults.settings.cipherdir = path;
             self.vaults.remote = remote;
             self.vaults.options = options;
         }
-        self.open_encrypted(lock_only, ctx);
+        if lock_only {
+            self.open_encrypted(true, ctx);
+        } else {
+            self.prompt_encrypted_password(true);
+        }
+    }
+    /// Configure first, then collect credentials in one dedicated transient modal.
+    pub(in crate::app) fn prompt_encrypted_password(&mut self, from_picker: bool) -> bool {
+        if let Some(error) = self.vaults.opening_error(false) {
+            self.encrypted_open_failed(error.into());
+            return false;
+        }
+        if let Err(error) = self
+            .vaults
+            .settings
+            .validate()
+            .and_then(|_| self.vaults.options.validate())
+        {
+            self.encrypted_open_failed(error.to_string());
+            return false;
+        }
+        let remote = if self.vaults.remote {
+            let Some(remote) = self
+                .workspace
+                .as_ref()
+                .filter(|w| w.connected)
+                .and_then(|w| w.remote.clone())
+            else {
+                self.encrypted_open_failed(
+                    "Connect SSH before unlocking a remote encrypted project.".into(),
+                );
+                return false;
+            };
+            Some(remote)
+        } else {
+            None
+        };
+        self.set_dialog(Dialog::UnlockEncrypted);
+        self.vaults.message.clear();
+        self.vaults.unlock = Some(UnlockContext {
+            generation: self.workers.generation(),
+            remote,
+            from_picker,
+        });
+        true
+    }
+    fn encrypted_unlock_context_current(&self) -> bool {
+        self.vaults.unlock.as_ref().is_some_and(|request| {
+            request.generation == self.workers.generation()
+                && request.remote.as_ref().is_none_or(|remote| {
+                    self.workspace.as_ref().is_some_and(|workspace| {
+                        workspace.connected
+                            && workspace
+                                .remote
+                                .as_ref()
+                                .is_some_and(|current| current.socket == remote.socket)
+                    })
+                })
+        })
+    }
+    fn submit_encrypted_password(&mut self, ctx: &egui::Context) {
+        if !self.encrypted_unlock_context_current() {
+            self.vaults.clear_credentials();
+            self.encrypted_open_failed(
+                "The project host changed. Cancel and reopen the encrypted project.".into(),
+            );
+            return;
+        }
+        self.open_encrypted(false, ctx);
     }
     fn open_encrypted(&mut self, lock_only: bool, ctx: &egui::Context) {
         if lock_only && self.vaults.active.is_some() {
             self.guarded(Action::LockEncrypted, ctx);
             return;
         }
-        if self.vaults.pending.is_some() || self.vaults.staged.is_some() {
-            return;
-        }
-        if !self.vaults.closing.is_empty() || (self.vaults.needs_lock && !lock_only) {
-            self.encrypted_open_failed("Finish locking the previous encrypted mount before opening another project. Use Lock existing mount.".into());
-            return;
-        }
-        if self.vaults.active.is_some() && !self.vaults.lost {
-            self.encrypted_open_failed(
-                "Lock the current encrypted project before opening another one.".into(),
-            );
+        if let Some(error) = self.vaults.opening_error(lock_only) {
+            self.encrypted_open_failed(error.into());
             return;
         }
         if let Err(error) = self
@@ -505,7 +632,7 @@ impl EditorApp {
             create: self.vaults.create && !lock_only,
             lock_only,
         };
-        self.vaults.confirmation.clear();
+        self.vaults.clear_credentials();
         match Client::start(request, remote, Arc::new(move || ctx.request_repaint())) {
             Ok(client) => {
                 self.vaults.pending = Some(client);
@@ -771,8 +898,15 @@ impl EditorApp {
             }
             true
         });
+        if open.is_some() && !self.encrypted_unlock_context_current() {
+            self.cancel_encrypted_dialog();
+            open = None;
+            errors.push("The project host changed while unlocking. The old mount is being released; reopen the encrypted project.".into());
+        }
         if let Some(info) = open {
             self.vaults.create = false;
+            self.vaults.unlock = None;
+            let bookmark = self.take_unlocked_bookmark(&info);
             self.vaults.staged = self.vaults.pending.take();
             self.dialog = Dialog::None;
             let keep_buffers = self.workspace.as_ref().is_some_and(|w| {
@@ -781,7 +915,7 @@ impl EditorApp {
             });
             if keep_buffers {
                 self.prepare_project(
-                    info.mountpoint,
+                    info.mountpoint.clone(),
                     self.vaults.options.clone(),
                     self.vaults.remote,
                     true,
@@ -791,12 +925,15 @@ impl EditorApp {
             } else {
                 self.guarded(
                     Action::Project {
-                        path: info.mountpoint,
+                        path: info.mountpoint.clone(),
                         options: self.vaults.options.clone(),
                         remote: self.vaults.remote,
                     },
                     ctx,
                 );
+            }
+            if let Some(bookmark) = bookmark {
+                self.restore_encrypted_bookmark_shares(bookmark, &info.mountpoint);
             }
         }
         if let Some((info, locked, message, active)) = closed {
@@ -893,17 +1030,26 @@ impl EditorApp {
     }
 }
 
-fn password_field(ui: &mut egui::Ui, value: &mut String, id: &str, label: &str) {
+fn password_field(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    name: &str,
+    label: &str,
+    composing: &mut bool,
+) -> (egui::Response, bool) {
+    let id = egui::Id::new(name);
+    let submit = crate::keyboard::text_submit(ui, id, false, composing);
     let mut output = egui::TextEdit::singleline(value)
-        .id_salt(id)
+        .id(id)
         .password(true)
         .char_limit(1000)
         .desired_width(f32::INFINITY)
         .show(ui);
     crate::keyboard::field_target(ui, label, &output.response);
-    ui_probe::button(ui, id, &output.response);
+    ui_probe::button(ui, name, &output.response);
     output.state.clear_undoer();
     output.state.store(ui.ctx(), output.response.id);
+    (output.response, submit)
 }
 
 #[cfg(test)]
@@ -968,6 +1114,7 @@ pub(in crate::app) mod tests {
         )
         .unwrap();
         Client {
+            settings: vault::Settings::default(),
             session,
             info: None,
             remote: None,

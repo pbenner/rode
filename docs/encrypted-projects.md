@@ -6,10 +6,12 @@ RODE uses an installed **gocryptfs** on the project host to present an encrypted
 
 1. Choose **File → Open project folder…** and enable **Encrypted storage (gocryptfs)**. **Open encrypted project…** in the menu or command palette opens the same dialog with encryption already selected.
 2. Choose **This computer** or **SSH host** for the storage location. Authenticate SSH first for remote storage; the existing connection carries passwords and file operations.
-3. Select the encrypted storage folder in the shared browser, or enter an absolute or `~/` path and use **Browse**. Optionally choose a **Mount folder** with its **Browse…** button and **Use this folder**. Leave it blank for RODE's private temporary folder. Choose the sandbox backend, presets and access rules in the same form, enter the password, then **Unlock & open**. The selected sandbox is prepared around the decrypted root only after the mount is verified. Executable overrides are under **Encryption tools and recovery**; the usual gocryptfs and automatic unmount defaults need no configuration.
-4. To create storage, enable **Create new encrypted storage** and confirm the new password. The selected folder must be empty, or have an existing parent if RODE needs to create it. Existing plaintext files are never converted, deleted or replaced.
+3. Select the encrypted storage folder in the shared browser, or enter an absolute or `~/` path and use **Browse**. Optionally choose a **Mount folder** with its **Browse…** button and **Use this folder**. Leave it blank for RODE's private temporary folder. Choose the sandbox backend, presets and access rules, then **Continue**. Enter the password in the separate unlock dialog and choose **Unlock & open** or press **Enter** in a password field. The selected sandbox is prepared around the decrypted root only after the mount is verified. Executable overrides are under **Encryption tools and recovery**; the usual gocryptfs and automatic unmount defaults need no configuration.
+4. To create storage, enable **Create new encrypted storage** before **Continue**, then enter and confirm the new password in the credential dialog. The selected folder must be empty, or have an existing parent if RODE needs to create it. Existing plaintext files are never converted, deleted or replaced.
 
-You can also right-click a folder in the Explorer and choose **Open as encrypted project…**. This selects the folder on the Explorer's host and opens the form; it does not create storage or unlock anything automatically. Browsing folders retains the credential and access drafts. Closing the project dialog, disabling encryption or changing hosts clears the password. The browser supports parent navigation, filtering, hidden folders and keyboard navigation.
+You can also right-click a folder in the Explorer and choose **Open as encrypted project…**. This selects the folder on the Explorer's host and opens the form; it does not create storage or unlock anything automatically. The browser supports parent navigation, filtering, hidden folders and keyboard navigation. **Back** from the password dialog retains the folder and access choices while clearing credentials. Cancelling, changing dialogs or replacing the host also clears credentials.
+
+Bookmark an unlocked encrypted project with the bookmark icon beside **Saved projects** in Connections. The bookmark stores the encrypted backing folder, mount/tool settings, host and sandbox choices; it never stores a password or uses the default temporary decrypted path as its identity. Opening the bookmark shows the unlock dialog directly. An SSH bookmark connects to its saved host first. Saved shared folders are restored only after the encrypted project has unlocked and its policy is ready. A bookmark opens the encrypted volume's root; changing the mount folder does not create a duplicate bookmark.
 
 Cancelling an unlock lets the host operation finish and performs normal cleanup; normal exit waits for cleanup to finish. A refused cleanup must be resolved with **Encryption tools and recovery → Lock existing mount**, or the existing-mount management controls.
 
@@ -56,8 +58,8 @@ mount folder. An already-unlocked mount is discovered by encrypted-storage
 identity, including when a new window leaves **Mount folder** blank or uses
 **Lock existing mount** for recovery. Selecting a different location while the
 storage is unlocked is refused; lock it first. Multiple windows continue to share
-the same lease and normal-unmount checks. Encrypted projects are reopened through
-the encrypted-project form, rather than ordinary project bookmarks.
+the same lease and normal-unmount checks. Encrypted bookmarks reopen through the
+same verified unlock flow as the encrypted-project form.
 
 An explicit host-side `RODE_VAULT_DIR` replaces the `vaults-HOST_HASH` coordination
 root. It must be absolute, owned by this user, owner-only and not a symlink.

@@ -42,12 +42,15 @@ fn encrypted_submission_captures_the_full_shared_sandbox_draft() {
     // A password mismatch stops before process launch, independently of whether
     // the development host has gocryptfs, FUSE or a native helper installed.
     app.vaults.create = true;
-    app.vaults.password = "first".into();
-    app.vaults.confirmation = "different".into();
     app.open_encrypted_from_picker("/cipher".into(), false, options.clone(), false, &ctx);
     assert_eq!(app.vaults.options, options);
     assert_eq!(app.vaults.settings.cipherdir, "/cipher");
     assert!(!app.vaults.remote);
+    assert!(app.dialog == Dialog::UnlockEncrypted);
+    assert!(app.vaults.pending.is_none());
+    app.vaults.password = "first".into();
+    app.vaults.confirmation = "different".into();
+    app.submit_encrypted_password(&ctx);
     assert!(app.vaults.message.contains("passwords do not match"));
     assert!(app.vaults.pending.is_none() && !app.workspace.preparing());
     assert!(
@@ -207,4 +210,302 @@ fn disconnected_ssh_selection_cannot_fall_back_to_local_browsing() {
             .unwrap()
             .contains("Connect SSH")
     );
+}
+
+#[test]
+fn encrypted_bookmarks_use_verified_recipes_and_never_serialize_credentials_or_default_mount_paths()
+{
+    for remote in [false, true] {
+        let (mut app, _) = super::tests::active_reply(true, "");
+        if remote {
+            let mut workspace = crate::app::tests::remote_workspace();
+            workspace.root = "/plain".into();
+            workspace.plan.root = "/plain".into();
+            app.vaults.active.as_mut().unwrap().remote = workspace.remote.clone();
+            app.workspace.set_fixture(Some(workspace));
+        }
+        app.vaults.active.as_mut().unwrap().settings = vault::Settings {
+            cipherdir: "/cipher".into(),
+            program: "/usr/bin/custom-gocryptfs".into(),
+            ..Default::default()
+        };
+        app.vaults.settings.mountpoint = "/unsubmitted/form/draft".into();
+        app.vaults.password = "never-save-this-password".into();
+        let bookmark = app.bookmark_candidate().unwrap();
+        assert_eq!(bookmark.project.root(), "/cipher");
+        let settings = bookmark.encryption.as_ref().unwrap();
+        assert_eq!(settings.program, "/usr/bin/custom-gocryptfs");
+        assert!(settings.mountpoint.is_empty());
+        let serialized = serde_json::to_string(&bookmark).unwrap();
+        assert!(!serialized.contains("never-save-this-password"));
+        assert!(!serialized.contains("/plain"));
+        assert!(!serialized.contains("/unsubmitted/form/draft"));
+        assert!(app.bookmark_is_current(&bookmark));
+        assert!(matches!(
+            app.bookmark_transition(&bookmark),
+            Transition::Stay
+        ));
+    }
+}
+
+#[test]
+fn password_dialog_clears_secrets_on_cancel_and_refuses_a_replaced_host() {
+    let (mut app, ctx) = app();
+    app.open_encrypted_from_picker(
+        "/cipher".into(),
+        false,
+        sandbox::Options::default(),
+        false,
+        &ctx,
+    );
+    app.vaults.password = "transient-password".into();
+    app.workers.invalidate_workspace();
+    app.submit_encrypted_password(&ctx);
+    assert!(app.vaults.pending.is_none());
+    assert!(app.vaults.password.is_empty());
+    assert!(app.vaults.message.contains("host changed"));
+    app.vaults.password = "clear-on-cancel".into();
+    app.set_dialog(Dialog::None);
+    assert!(app.vaults.password.is_empty() && app.vaults.confirmation.is_empty());
+    assert!(app.vaults.unlock.is_none());
+}
+
+#[test]
+fn password_dialog_keeps_actions_visible_and_secrets_out_of_layout_snapshots() {
+    for (size, scale) in [(egui::vec2(850., 560.), 1.), (egui::vec2(640., 360.), 1.5)] {
+        for create in [false, true] {
+            let (mut app, ctx) = app();
+            ctx.set_zoom_factor(scale);
+            let fixture = tempfile::tempdir().unwrap();
+            let path = fixture.path().join("password-layout.json");
+            ui_probe::install_at(&ctx, path.clone());
+            app.vaults.create = create;
+            app.open_encrypted_from_picker(
+                "/encrypted/long-folder-name".repeat(10),
+                false,
+                sandbox::Options::default(),
+                false,
+                &ctx,
+            );
+            app.vaults.password = "never-publish-this-password".into();
+            app.vaults.confirmation = "never-publish-this-password".into();
+            for _ in 0..5 {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ctx| app.dialogs(ctx),
+                );
+            }
+            let snapshot = std::fs::read_to_string(path).unwrap();
+            assert!(!snapshot.contains("never-publish-this-password"));
+            let snapshot: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+            let buttons = snapshot["buttons"].as_array().unwrap();
+            assert!(
+                !buttons
+                    .iter()
+                    .any(|button| button["name"] == "project-dialog-path")
+            );
+            for name in [
+                "vault-unlock",
+                "vault-password-cancel",
+                "vault-password-back",
+            ] {
+                let control = buttons
+                    .iter()
+                    .find(|button| button["name"] == name)
+                    .unwrap();
+                let [left, top, right, bottom]: [f32; 4] =
+                    serde_json::from_value(control["rect"].clone()).unwrap();
+                let rect =
+                    egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
+                assert!(
+                    ctx.content_rect().contains_rect(rect),
+                    "Clipped {name} at {size}/{scale}: {snapshot}"
+                );
+            }
+            assert_eq!(
+                buttons
+                    .iter()
+                    .any(|button| button["name"] == "vault-confirmation"),
+                create
+            );
+            assert!(app.vaults.pending.is_none());
+        }
+    }
+}
+
+#[test]
+fn a_late_unlock_reply_releases_its_lease_instead_of_preparing_a_replaced_host() {
+    let (mut app, ctx) = app();
+    app.open_encrypted_from_picker(
+        "/cipher".into(),
+        false,
+        sandbox::Options::default(),
+        false,
+        &ctx,
+    );
+    let reply = serde_json::json!({"kind":"opened", "info":{"cipherdir":"/cipher", "mountpoint":"/old-host/mount"}});
+    app.vaults.pending = Some(super::tests::fixture_client(format!(
+        "import sys\nprint({},flush=True)\nfor line in sys.stdin: pass\n",
+        serde_json::to_string(&reply.to_string()).unwrap(),
+    )));
+    app.workers.invalidate_workspace();
+    let until = Instant::now() + Duration::from_secs(5);
+    while app.vaults.pending.is_some() {
+        assert!(
+            Instant::now() < until,
+            "The late unlock reply was not handled"
+        );
+        app.poll_vaults(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!app.workspace.preparing());
+    assert!(app.vaults.staged.is_none() && !app.vaults.has_active());
+    assert_eq!(app.vaults.closing.len(), 1);
+    assert!(app.vaults.message.contains("host changed while unlocking"));
+}
+
+fn password_keyboard_frame(
+    app: &mut EditorApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(850., 560.),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ctx| app.dialogs(ctx),
+    )
+}
+
+fn password_key(key: Key) -> Vec<egui::Event> {
+    [true, false]
+        .into_iter()
+        .map(|pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        })
+        .collect()
+}
+
+#[test]
+fn password_dialog_keyboard_cancel_does_not_submit_the_credentials() {
+    let (mut app, ctx) = app();
+    app.vaults.create = true;
+    app.open_encrypted_from_picker(
+        "/cipher".into(),
+        false,
+        sandbox::Options::default(),
+        false,
+        &ctx,
+    );
+    app.vaults.password = "keep-private".into();
+    app.vaults.confirmation = "different".into();
+    for _ in 0..5 {
+        password_keyboard_frame(&mut app, &ctx, vec![]);
+    }
+    let mut cancel_focused = false;
+    for _ in 0..12 {
+        let output = password_keyboard_frame(&mut app, &ctx, password_key(Key::Tab));
+        let settled = password_keyboard_frame(&mut app, &ctx, vec![]);
+        if output.platform_output.events.iter().chain(&settled.platform_output.events)
+            .any(|event| matches!(event, egui::output::OutputEvent::FocusGained(info) if info.label.as_deref() == Some("Cancel"))) {
+            cancel_focused = true;
+            break;
+        }
+    }
+    assert!(
+        cancel_focused,
+        "Cancel never received native keyboard focus"
+    );
+    password_keyboard_frame(&mut app, &ctx, password_key(Key::Enter));
+    assert!(
+        app.dialog == Dialog::None,
+        "Enter on Cancel submitted the unlock form"
+    );
+    assert!(app.vaults.pending.is_none());
+    assert!(app.vaults.password.is_empty() && app.vaults.confirmation.is_empty());
+}
+
+#[test]
+fn password_dialog_keyboard_enter_does_not_submit_an_ime_confirmation() {
+    let (mut app, ctx) = app();
+    app.vaults.create = true;
+    app.open_encrypted_from_picker(
+        "/cipher".into(),
+        false,
+        sandbox::Options::default(),
+        false,
+        &ctx,
+    );
+    app.vaults.password = "keep-private".into();
+    app.vaults.confirmation = "different".into();
+    for _ in 0..5 {
+        password_keyboard_frame(&mut app, &ctx, vec![]);
+    }
+    let password = ctx.memory(|memory| memory.focused()).unwrap();
+    password_keyboard_frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::Ime(egui::ImeEvent::Enabled),
+            egui::Event::Ime(egui::ImeEvent::Preedit("仮".into())),
+        ],
+    );
+    let mut committed = vec![egui::Event::Ime(egui::ImeEvent::Commit("確定".into()))];
+    committed.extend(password_key(Key::Enter));
+    password_keyboard_frame(&mut app, &ctx, committed);
+    assert!(
+        app.vaults.message.is_empty(),
+        "IME confirmation submitted the unlock form"
+    );
+    assert!(app.vaults.pending.is_none());
+    ctx.memory_mut(|memory| memory.request_focus(password));
+    password_keyboard_frame(&mut app, &ctx, password_key(Key::Enter));
+    assert!(
+        app.vaults.message.contains("passwords do not match"),
+        "A fresh Enter no longer submits the form"
+    );
+}
+
+#[test]
+fn a_rejected_open_preserves_the_original_backing_identity_before_asking_for_passwords() {
+    for state in ["needs-lock", "pending", "active"] {
+        let (mut app, ctx) = if state == "active" {
+            super::tests::active_reply(true, "")
+        } else {
+            app()
+        };
+        app.vaults.settings.cipherdir = "/original-storage".into();
+        match state {
+            "needs-lock" => app.vaults.needs_lock = true,
+            "pending" => {
+                app.vaults.pending = Some(super::tests::fixture_client(
+                    "import sys\nfor line in sys.stdin: pass\n".into(),
+                ))
+            }
+            _ => {}
+        }
+        app.open_encrypted_from_picker(
+            "/different-storage".into(),
+            false,
+            sandbox::Options::default(),
+            false,
+            &ctx,
+        );
+        assert_eq!(app.vaults.settings.cipherdir, "/original-storage");
+        assert!(app.dialog != Dialog::UnlockEncrypted);
+        assert!(app.vaults.unlock.is_none());
+        assert!(!app.vaults.message.is_empty());
+    }
 }

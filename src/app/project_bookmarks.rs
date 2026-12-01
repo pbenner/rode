@@ -5,10 +5,11 @@
 //! Reopening delegates to the common project/connection guards and preparation.
 use super::*;
 use crate::extensions::Feature;
+mod encrypted;
 mod model;
 pub(super) use model::State;
 pub(in crate::app) use model::{Bookmark, Project};
-use model::{Restoration, RestoreStage};
+use model::{EncryptedOpen, Restoration, RestoreStage};
 
 const FEATURE: Feature = Feature::ProjectBookmarks;
 const SETTING: &str = "projects";
@@ -47,23 +48,36 @@ impl EditorApp {
 
     pub(in crate::app) fn bookmark_candidate(&self) -> Option<Bookmark> {
         let workspace = self.workspace.as_ref().filter(|w| w.ready)?;
-        if self.workspace.preparing() || self.vaults.has_active() {
+        if self.workspace.preparing() {
             return None;
         }
+        let encryption = if self.vaults.has_active() {
+            Some(Box::new(self.vaults.bookmark_settings(
+                &workspace.root,
+                workspace.remote.as_ref(),
+            )?))
+        } else {
+            None
+        };
+        let root = encryption
+            .as_ref()
+            .map_or(workspace.root.as_str(), |settings| {
+                settings.cipherdir.as_str()
+            });
         let project = if let Some(remote) = &workspace.remote {
             let mut profile = remote.profile.clone();
-            profile.root.clone_from(&workspace.root);
+            profile.root = root.to_owned();
             profile.sandbox = workspace.sandbox_options.clone();
             Project::Ssh {
                 profile: Box::new(profile),
             }
         } else {
             Project::Local {
-                root: workspace.root.clone(),
+                root: root.to_owned(),
                 sandbox: workspace.sandbox_options.clone(),
             }
         };
-        let mut name: String = ssh::display_name(&workspace.root)
+        let mut name: String = ssh::display_name(root)
             .chars()
             .filter(|c| !c.is_control())
             .collect();
@@ -81,6 +95,7 @@ impl EditorApp {
         Some(Bookmark {
             name,
             project,
+            encryption,
             shared_folders,
         })
     }
@@ -97,7 +112,7 @@ impl EditorApp {
             .ok_or_else(|| anyhow::anyhow!("Invalid project bookmarks"))?;
         match edit {
             Edit::Insert(bookmark) => {
-                map.insert(bookmark.project.id(), serde_json::to_value(bookmark)?);
+                map.insert(bookmark.id(), serde_json::to_value(bookmark)?);
             }
             Edit::Remove(id) => {
                 map.remove(&id);
@@ -145,10 +160,13 @@ impl EditorApp {
         }
         self.sync_bookmarks();
         let Some(bookmark) = self.bookmark_candidate() else {
-            self.notify("Open a local or SSH project before bookmarking. Encrypted projects use Open encrypted project.", false);
+            self.notify(
+                "Open a project and wait for it to be ready before bookmarking.",
+                false,
+            );
             return;
         };
-        let id = bookmark.project.id();
+        let id = bookmark.id();
         let saved = self.project_bookmarks.projects.contains_key(&id);
         let edit = if saved {
             Edit::Remove(id)
@@ -178,13 +196,14 @@ impl EditorApp {
             && self.project_ready()
             && self
                 .bookmark_candidate()
-                .is_some_and(|current| current.project.id() == bookmark.project.id())
+                .is_some_and(|current| current.id() == bookmark.id())
     }
 
     /// Match ordinary SSH recovery: reopening the same disconnected project retains its edits.
     pub(in crate::app) fn bookmark_preserves_buffers(&self, bookmark: &Bookmark) -> bool {
         self.bookmark_is_current(bookmark)
-            || matches!(&bookmark.project, Project::Ssh { profile } if self.can_resume_ssh(profile))
+            || bookmark.encryption.is_none()
+                && matches!(&bookmark.project, Project::Ssh { profile } if self.can_resume_ssh(profile))
     }
 
     /// A saved location obeys the same encrypted-project barriers as its ordinary open action.
@@ -192,6 +211,9 @@ impl EditorApp {
         &'a self,
         bookmark: &'a Bookmark,
     ) -> vaults::Transition<'a> {
+        if bookmark.encryption.is_some() && self.bookmark_is_current(bookmark) {
+            return vaults::Transition::Stay;
+        }
         match &bookmark.project {
             Project::Local { root, .. } => vaults::Transition::Project(root, None),
             Project::Ssh { profile } => {
@@ -212,6 +234,10 @@ impl EditorApp {
     /// Execute an admitted bookmark after dirty-buffer decisions and shared-folder cleanup.
     pub(in crate::app) fn open_bookmark(&mut self, bookmark: Bookmark, ctx: &egui::Context) {
         let current = self.bookmark_is_current(&bookmark);
+        if !current && bookmark.encryption.is_some() {
+            self.open_encrypted_bookmark(bookmark, ctx);
+            return;
+        }
         if current
             && bookmark
                 .shared_folders
@@ -223,6 +249,7 @@ impl EditorApp {
         }
         self.project_bookmarks.restore_shares =
             bookmark.shared_folders.clone().map(|configs| Restoration {
+                id: bookmark.id(),
                 project: bookmark.project.clone(),
                 configs,
                 stage: if current {
@@ -329,7 +356,7 @@ impl EditorApp {
         let accepted = previous != self.workers.generation()
             && self
                 .bookmark_candidate()
-                .is_some_and(|current| current.project.id() == restore.project.id());
+                .is_some_and(|current| current.id() == restore.id);
         if accepted {
             self.project_bookmarks
                 .restore_shares
@@ -373,7 +400,7 @@ impl EditorApp {
                     && self.project_ready()
                     && self
                         .bookmark_candidate()
-                        .is_some_and(|current| current.project.id() == restore.project.id())
+                        .is_some_and(|current| current.id() == restore.id)
             }
         };
         if !ready {
@@ -455,11 +482,9 @@ impl EditorApp {
         }
         self.sync_bookmarks();
         let candidate = self.bookmark_candidate();
-        let saved = candidate.as_ref().is_some_and(|b| {
-            self.project_bookmarks
-                .projects
-                .contains_key(&b.project.id())
-        });
+        let saved = candidate
+            .as_ref()
+            .is_some_and(|b| self.project_bookmarks.projects.contains_key(&b.id()));
         let enabled = candidate.is_some()
             && self.project_bookmarks.error.is_none()
             && self.dialog == Dialog::None
@@ -471,11 +496,7 @@ impl EditorApp {
         };
         let button = IconButton::toolbar(Icon::Bookmark, label);
         let button = ui.add_enabled(enabled, button.selected(saved));
-        let button = button.on_disabled_hover_text(if self.vaults.has_active() {
-            "Reopen encrypted projects through Open encrypted project."
-        } else {
-            "Open a project and wait for it to be ready."
-        });
+        let button = button.on_disabled_hover_text("Open a project and wait for it to be ready.");
         ui_probe::button(ui, "bookmark-project", &button);
         ui_probe::button(
             ui,
@@ -532,7 +553,7 @@ impl EditorApp {
         if self.project_bookmarks.projects.is_empty() {
             ui.label(palette.tag("No saved projects yet."));
         }
-        let current = self.bookmark_candidate().map(|b| b.project.id());
+        let current = self.bookmark_candidate().map(|b| b.id());
         let mut projects: Vec<_> = self.project_bookmarks.projects.iter().collect();
         projects.sort_by(|(a_id, a), (b_id, b)| {
             a.name
@@ -541,7 +562,16 @@ impl EditorApp {
                 .then_with(|| a_id.cmp(b_id))
         });
         for (id, bookmark) in projects {
-            let label = format!("{} · {}", bookmark.name, bookmark.project.host());
+            let label = format!(
+                "{} · {}{}",
+                bookmark.name,
+                bookmark.project.host(),
+                if bookmark.encryption.is_some() {
+                    " · Encrypted"
+                } else {
+                    ""
+                }
+            );
             let response = ui
                 .add_sized(
                     [ui.available_width(), 30.],

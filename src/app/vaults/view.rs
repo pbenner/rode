@@ -1,8 +1,8 @@
-//! Credentials in the shared project picker; existing-mount management stays
-//! separate from opening and cannot change project sandbox options.
+//! Nonsecret mount options in the project picker, transient credentials in a
+//! dedicated modal, and management of verified active mounts.
 use super::*;
 
-/// Narrow form access: the project picker can edit credentials and tool paths,
+/// Narrow form access: the project picker can edit nonsecret mount and tool settings,
 /// but cannot mutate mount leases or their lifecycle.
 pub(in crate::app) struct Opening<'a> {
     state: &'a mut State,
@@ -30,13 +30,8 @@ impl Opening<'_> {
         &self.state.message
     }
 
-    pub(in crate::app) fn create(&self) -> bool {
-        self.state.create
-    }
-
     pub(in crate::app) fn clear_credentials(&mut self) {
-        self.state.password.clear();
-        self.state.confirmation.clear();
+        self.state.clear_credentials();
     }
 
     pub(in crate::app) fn mountpoint(&self) -> &str {
@@ -95,19 +90,6 @@ impl Opening<'_> {
             "Create new encrypted storage in an empty folder",
         );
         ui_probe::button(ui, "vault-create", &create);
-        ui.label("Password");
-        password_field(ui, &mut state.password, "vault-password", "Password");
-        if state.create {
-            ui.label("Confirm new password");
-            password_field(
-                ui,
-                &mut state.confirmation,
-                "vault-confirmation",
-                "Confirm new password",
-            );
-        } else {
-            ui.small("Leave blank to reuse an already-unlocked RODE mount.");
-        }
         let advanced = crate::keyboard::CollapsingHeader::new("Encryption tools and recovery")
             .id_salt("vault-advanced")
             .show(ui, |ui| {
@@ -147,6 +129,130 @@ impl Opening<'_> {
 }
 
 impl EditorApp {
+    /// Credentials never enter the folder form, bookmarks or persisted preferences.
+    pub(in crate::app) fn encrypted_password_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let top = ui.cursor().min.y;
+        let busy = self.vaults.pending.is_some()
+            || self.vaults.staged.is_some()
+            || !self.vaults.closing.is_empty();
+        let mut submit_by_key = false;
+        let palette = self.themes.active().palette;
+        ui.heading(if self.vaults.create {
+            "Create encrypted project"
+        } else {
+            "Unlock encrypted project"
+        });
+        let host = self
+            .vaults
+            .unlock
+            .as_ref()
+            .and_then(|request| request.remote.as_ref())
+            .map_or_else(
+                || "This computer".into(),
+                |remote| format!("SSH · {}", remote.profile.endpoint()),
+            );
+        ui.weak(host);
+        ui.add(egui::Label::new(&self.vaults.settings.cipherdir).truncate())
+            .on_hover_text(&self.vaults.settings.cipherdir);
+        ui.add_space(12.);
+        let body_height = (ctx.content_rect().height()
+            - 64.
+            - (ui.cursor().min.y - top)
+            - layout::control_height(ui)
+            - 24.)
+            .max(1.);
+        egui::ScrollArea::vertical()
+            .id_salt("vault-password-body")
+            .auto_shrink([false, true])
+            .min_scrolled_height(0.)
+            .max_height(body_height)
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    ui.label("Password");
+                    let (password, enter) = password_field(
+                        ui,
+                        &mut self.vaults.password,
+                        "vault-password",
+                        "Password",
+                        &mut self.vaults.password_composing,
+                    );
+                    submit_by_key |= enter;
+                    if self.dialog_focus && !ui.is_sizing_pass() {
+                        self.dialog_focus = false;
+                        password.request_focus();
+                    }
+                    if self.vaults.create {
+                        ui.label("Confirm new password");
+                        let (_, enter) = password_field(
+                            ui,
+                            &mut self.vaults.confirmation,
+                            "vault-confirmation",
+                            "Confirm new password",
+                            &mut self.vaults.confirmation_composing,
+                        );
+                        submit_by_key |= enter;
+                    } else {
+                        ui.small("Leave blank to reuse an already-unlocked RODE mount.");
+                    }
+                });
+                ui.small("The password is used only to unlock this project and is never saved.");
+                if !self.vaults.message.is_empty() {
+                    ui.label(&self.vaults.message);
+                    if !busy {
+                        ui_probe::button(ui, "vault-operation-complete", &ui.response());
+                    }
+                }
+                if busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Contacting encrypted filesystem…");
+                    });
+                }
+            });
+        ui.add_space(8.);
+        ui.separator();
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            if self
+                .vaults
+                .unlock
+                .as_ref()
+                .is_some_and(|request| request.from_picker)
+            {
+                let back = ui.add_enabled(!busy, crate::keyboard::Button::new("Back"));
+                ui_probe::button(ui, "vault-password-back", &back);
+                if back.clicked() {
+                    self.cancel_encrypted_dialog();
+                    self.dialog = Dialog::Folder;
+                    self.dialog_focus = true;
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let submit = ui
+                    .add_enabled_ui(!busy, |ui| {
+                        palette.primary(
+                            ui,
+                            if self.vaults.create {
+                                "Create & unlock"
+                            } else {
+                                "Unlock & open"
+                            },
+                        )
+                    })
+                    .inner;
+                ui_probe::button(ui, "vault-unlock", &submit);
+                if submit.clicked() || submit_by_key {
+                    self.submit_encrypted_password(ctx);
+                }
+                let cancel = crate::keyboard::button(ui, "Cancel");
+                ui_probe::button(ui, "vault-password-cancel", &cancel);
+                if cancel.clicked() {
+                    self.cancel_encrypted_dialog();
+                    self.dialog = Dialog::None;
+                }
+            });
+        });
+    }
     /// Manage an active or interrupted mount. Opening always uses Dialog::Folder.
     pub(in crate::app) fn encrypted_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if self.vaults.locking {

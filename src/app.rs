@@ -174,6 +174,7 @@ enum Dialog {
     Shortcuts,
     Extensions,
     Encrypted,
+    UnlockEncrypted,
     HexOpen,
     Explorer,
     TransferFiles,
@@ -530,9 +531,13 @@ impl EditorApp {
     /// Switch exclusive dialog ownership, resetting the relevant picker/form state
     /// and recording which native viewport must receive modal input.
     fn set_dialog(&mut self, dialog: Dialog) {
+        // A new explicit modal supersedes any saved-project connection intent.
+        self.project_bookmarks.encrypted_open = None;
         // Reopening Folder replaces its draft even when the dialog kind is unchanged.
-        if matches!(self.dialog, Dialog::Encrypted | Dialog::Folder)
-            && (dialog != self.dialog || dialog == Dialog::Folder)
+        if matches!(
+            self.dialog,
+            Dialog::Encrypted | Dialog::UnlockEncrypted | Dialog::Folder
+        ) && (dialog != self.dialog || dialog == Dialog::Folder)
             && !self.vaults.locking()
         {
             self.cancel_encrypted_dialog();

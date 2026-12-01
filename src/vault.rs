@@ -5,6 +5,8 @@ use std::path::Path;
 /// A host-level lease uses the same bounded asynchronous transport as project
 /// tools, with an explicit unsandboxed launch limited to filesystem management.
 pub struct Client {
+    /// Captured nonsecret mount recipe, independent of later picker drafts.
+    pub settings: Settings,
     /// Owned asynchronous lease-coordinator transport, independent of project tools.
     pub session: crate::process::Session,
     /// Mount identity once verified by the coordinator.
@@ -46,8 +48,10 @@ impl Client {
             },
             wake,
         )?;
+        let settings = request.settings.clone();
         session.send(&serde_json::to_value(request)?)?;
         Ok(Self {
+            settings,
             session,
             info: None,
             remote,

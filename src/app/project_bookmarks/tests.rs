@@ -9,6 +9,7 @@ fn app() -> (EditorApp, egui::Context) {
 fn local(root: &str) -> Bookmark {
     Bookmark {
         shared_folders: None,
+        encryption: None,
         name: "Project".into(),
         project: Project::Local {
             root: root.into(),
@@ -151,6 +152,7 @@ fn reopening_local_and_ssh_bookmarks_waits_for_dirty_buffers_before_starting_wor
         let bookmark = if remote {
             Bookmark {
                 shared_folders: None,
+                encryption: None,
                 name: "Remote".into(),
                 project: Project::Ssh {
                     profile: Box::new(Profile {
@@ -348,6 +350,7 @@ fn disconnected_project_cannot_clear_saved_shared_folders_from_the_menu() {
 
 fn restoration(app: &EditorApp, stage: RestoreStage) -> Restoration {
     Restoration {
+        id: app.bookmark_candidate().unwrap().id(),
         project: app.bookmark_candidate().unwrap().project,
         configs: vec![crate::shared_folders::Config {
             source: "/chosen/source".into(),
@@ -441,4 +444,71 @@ fn failed_commits_and_replaced_connections_cannot_mount_bookmark_recipes() {
     app.restore_bookmark_shares(&ctx);
     assert!(app.project_bookmarks.restore_shares.is_none());
     assert!(!app.shared_folders.pending());
+}
+
+#[test]
+fn encrypted_bookmark_identity_is_stable_and_distinct_from_ordinary_backing_folders() {
+    let mut bookmark = local("/encrypted/storage");
+    let ordinary = bookmark.id();
+    bookmark.encryption = Some(Box::new(crate::vault::Settings {
+        cipherdir: "/encrypted/storage".into(),
+        mountpoint: "/chosen/plaintext".into(),
+        ..Default::default()
+    }));
+    let encrypted = bookmark.id();
+    assert_ne!(ordinary, encrypted);
+    bookmark.name = "Renamed encrypted project".into();
+    bookmark.encryption.as_mut().unwrap().mountpoint = "/another/mount".into();
+    assert_eq!(bookmark.id(), encrypted);
+    let data = serde_json::json!({ encrypted.clone(): bookmark });
+    assert!(model::decode(Some(&data)).is_ok());
+    let mut invalid = data;
+    invalid[&encrypted]["encryption"]["cipherdir"] = "/different/storage".into();
+    assert!(model::decode(Some(&invalid)).is_err());
+}
+
+#[test]
+fn encrypted_bookmarks_prompt_without_preparing_the_backing_folder_or_starting_helpers() {
+    let (mut app, ctx) = app();
+    let mut bookmark = local("/encrypted/storage");
+    bookmark.encryption = Some(Box::new(crate::vault::Settings {
+        cipherdir: "/encrypted/storage".into(),
+        mountpoint: "/chosen/mount".into(),
+        ..Default::default()
+    }));
+    app.reopen_bookmark(bookmark, &ctx);
+    assert!(app.dialog == Dialog::UnlockEncrypted);
+    assert_eq!(app.vaults.opening().mountpoint(), "/chosen/mount");
+    assert!(!app.workspace.preparing());
+    assert!(!app.vaults.has_active());
+    assert!(!app.agent_installation_pending());
+    assert!(matches!(
+        app.project_bookmarks.encrypted_open,
+        Some(EncryptedOpen::Unlocking(_))
+    ));
+    app.set_dialog(Dialog::None);
+    assert!(app.project_bookmarks.encrypted_open.is_none());
+}
+
+#[test]
+fn encrypted_ssh_bookmarks_continue_only_on_their_captured_connection_generation() {
+    for stale in [false, true] {
+        let (mut app, _) = app();
+        app.workspace
+            .set_fixture(Some(crate::app::tests::remote_workspace()));
+        let mut bookmark = app.bookmark_candidate().unwrap();
+        bookmark.encryption = Some(Box::new(crate::vault::Settings {
+            cipherdir: bookmark.project.root().into(),
+            ..Default::default()
+        }));
+        app.workspace.as_mut().unwrap().ready = false;
+        app.project_bookmarks.encrypted_open = Some(EncryptedOpen::Connecting {
+            bookmark,
+            generation: app.workers.generation().wrapping_add(u64::from(stale)),
+        });
+        assert_eq!(app.encrypted_bookmark_connected(), !stale);
+        assert_eq!(app.dialog == Dialog::UnlockEncrypted, !stale);
+        assert!(!app.workspace.preparing());
+        assert!(!app.vaults.has_active());
+    }
 }

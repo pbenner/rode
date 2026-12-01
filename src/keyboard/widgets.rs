@@ -25,6 +25,39 @@ pub(crate) fn text_shortcuts_allowed(
     })
 }
 
+/// Consume only a fresh, unmodified Enter in a focused editable field. egui's
+/// consume_key ignores extra Shift/Alt, which would also consume newlines.
+/// IME confirmation belongs to the text editor, including a commit+Enter frame.
+pub(crate) fn text_submit(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    blocked: bool,
+    composing: &mut bool,
+) -> bool {
+    if !text_shortcuts_allowed(ui, id, blocked, composing) {
+        return false;
+    }
+    ui.input_mut(|input| {
+        let mut send = false;
+        input.events.retain(|event| {
+            if let egui::Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+                repeat,
+                ..
+            } = event
+            {
+                send |= !repeat;
+                false
+            } else {
+                true
+            }
+        });
+        send
+    })
+}
+
 /// Discoverable native disclosure header, including collapsed sections whose
 /// child controls are not rendered yet.
 pub(crate) struct CollapsingHeader {
