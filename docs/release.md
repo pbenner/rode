@@ -14,9 +14,9 @@ Dependency scanners can flag build dependencies or public library entry points t
 
 ## Runtime coverage
 
-Run **Actions → Check → Run workflow** with **full** enabled for the release commit. Review all fast and extended jobs, the documentation workflow and package validation. The `linux` aggregate covers the fast tier; its success alone does not establish extended coverage. A `full-ci` pull-request label selects all extended checks, but does not run the release package job.
+Run **Actions → Check → Run workflow** with **full** enabled for the release commit. Review all fast and extended jobs, the documentation workflow and package validation. The `linux` aggregate covers fast and selected extended checks; inspect the plan to see which suites were selected. A `full-ci` pull-request label selects all extended checks, but does not run the release package job.
 
-The suite definitions and fixture variables are in [Development](development.md#ci-tiers-and-timings). Check the recorded logs for:
+The [validation reference](validation.md#ci-coverage) explains suite selection and fixture requirements. Check the recorded logs for:
 
 - Local projects and individual files; protected save/conflict behavior; large files; keyboard focus, themes, docking and multiple windows.
 - Direct and ProxyJump SSH, failed connections, helper discovery/deployment and a host fixture without Python. Verify static-helper behavior on the oldest remote environment being claimed as supported.

@@ -1,87 +1,118 @@
 # Project tools
 
+Open **Project tools** in the left rail for the current project's Chat, Terminal,
+Git, Problems, Tasks, Settings, Debugger, Slurm and Shared folders views. The tabs
+available depend on enabled extensions. Tools run on the project host.
+
 ## Git source control
 
-Use **Project tools → Git**, **View → Workspace panels → Source control**, or **Ctrl+Shift+G**. Git runs on the project host using its installed Git and configuration. **Git sandbox: off / on** selects execution outside the sandbox or under the project policy. Git defaults to outside the sandbox because these are user-operated actions. The choice is remembered per host/project and applies to status, commits, network operations, configuration, hooks and **Git terminal**. SSH Git still runs on the SSH host. Agent Git commands retain the agent’s project policy. Switching modes waits for pending operations and authentication prompts to finish; an operation never retries automatically in a less restricted mode. The native panel provides:
+Open **Git**, or press **Ctrl+Shift+G**. Git uses the installed Git and configuration
+on the project host, including over SSH. **Git sandbox: off / on** selects ordinary
+host permissions or the project policy. These user-operated actions default to
+outside the sandbox; agent Git commands keep the agent's policy.
 
-- Status, branch/upstream information, working/staged diffs, and file or individual text-hunk staging/unstaging.
-- Commits, amend, the latest 100 commits with patches, blame, cherry-pick, and revert.
-- Branch creation/switching/deletion, merge/rebase, stash push/apply/pop/drop, and conflict-resolution controls.
-- Fetch, fast-forward-only pull, push/upstream setup, remotes, tags, and submodule initialization/update.
-- Worktree listing, creation with new or existing branches, opening, removal, and metadata pruning.
-- Repository initialization and cloning into an empty selected project directory.
-- Commit name/email configuration in the **Settings** tab, for this repository or your account on the project host.
+### Changes and commits
 
-The commit message remains editable during background status refreshes, including over SSH. Refreshed file rows and error messages preserve its keyboard focus, caret and selection. While an explicit commit is pending, the submitted message and amend option are locked; a successful commit clears them, while a failure retains them for retry.
+Save edited buffers before staging. **Diff** shows working-tree changes; **Staged
+diff** shows the index. Stage/unstage files or ordinary tracked text hunks, enter
+a commit message and commit. Use whole-file staging for new, deleted, renamed or
+binary files. In narrow panes, secondary actions move into **More**.
 
-Background status checks skip Git's optional index-cache writes so panel refreshes
-can coexist with another Git client. Staging and commits still require Git's
-normal writer locks; Rode preserves a lock owned by another operation.
+For conflicts, edit/save the file, choose **Mark resolved**, then continue the
+merge/rebase. **Discard** affects tracked working-tree changes and asks for
+confirmation. Git's normal writer locks and protections remain in force.
 
-When an HTTPS fetch, pull, push, clone or submodule update needs a username and password, Rode opens **Git HTTPS authentication** and displays the server origin. Enter your username and password or access token, then choose **Retry operation**. These entries are held only for the current operation and its authentication prompts. They are not written to preferences, Git configuration, credential files, command arguments or diagnostic output. The retry bypasses configured Git credential stores; later operations ask again. Passwords are masked, failed credentials reopen empty input fields, and **Cancel** discards the pending entries. Multi-server operations keep earlier credentials in memory only until the operation finishes or is cancelled. Existing configured authentication still works on ordinary operations.
+Commit drafts survive refreshes and failed commits. A submitted commit temporarily
+locks its message/amend choice; success clears them. There is no automatic fetch.
 
-For SSH projects, Git runs on the project host and credentials travel through the existing encrypted SSH connection. The helper must support `git_memory_auth`; automatic deployment supplies an updated helper when available. TLS verification and the selected Git execution policy still apply. Use **Git terminal** for SSH passphrases or other interactive authentication flows.
+### History, branches and worktrees
 
-Open **Git → Settings** to set the name and email used for future commits. **This repository** is selected by default; **Global on this host** configures all repositories for your account on the computer hosting the project, including an SSH host. The form shows Git's configured defaults and fills repository fields from inherited values when needed. **Save identity** changes Git configuration without committing, changing the index or clearing your commit message. A missing-identity commit error offers **Configure Git identity** directly and remains visible across automatic status refreshes.
+**History** shows recent commits; filter the loaded list or open **Details** for
+message/files/patch. **More** provides hash copying, cherry-pick and confirmed revert.
+The panel also supports branches, merge/rebase, remotes, tags, submodules, stashes,
+repository initialization/cloning and linked worktrees.
 
-**Use inherited identity** removes the name/email entries from the selected scope. Other Git scopes, includes, worktree configuration and author/committer environment overrides still follow [Git's identity rules](https://git-scm.com/docs/git-config#Documentation/git-config.txt-username). These fields configure commit attribution; authentication credentials and existing commits are separate. Git writes the two keys separately, and a partial save reports which step failed while retaining your draft for retry.
+Refresh if another Git client changes the stash list. Stash removal can refuse a
+stale selection; a successful apply with refused removal leaves the stash intact.
+Use **Git terminal** for unsupported operations, including stash removal in
+reftable/namespaced repositories.
 
-Settings requests use the same project-host worker and execution mode as other Git actions. When **Use project sandbox** is selected, global configuration is normally shared read-only; saving there needs an explicit write grant to the Git configuration file. Repository scope is usually suitable when only the current project needs an identity. A failed save never retries outside the sandbox.
+For a sandboxed linked worktree, **Open + share main .git** explicitly grants the
+shared metadata directory. Ordinary **Open project** keeps its existing policy.
+Nonstandard metadata locations need manual grants. This does not grant unrelated
+files from the main project.
 
-Changed files use single rows with aligned actions beside the filename. The list fills the pane and keeps its width while scrolling. In narrow panes, **Diff** and **Stage / Mark resolved** remain beside each file; **More** contains **Staged diff**, **Unstage** and **Discard**. Unavailable actions are disabled, and hovering a shortened filename shows its full path.
+### Authentication and identity
 
-**History** shows the latest 100 commits in uniform rows, with the subject above the short hash, author and date. Long text is shortened with full metadata on hover. Filter the loaded commits by message, author, hash or date. Click a subject or **Details** for the commit message, file summary and patch. **More** contains hash copying, cherry-pick and confirmed revert; these actions keep the selected commit's immutable ID even when the list is filtered. The list renders only visible rows and keeps action columns aligned in compact panes.
+Network operations use existing host credentials. For an HTTPS prompt, enter the
+username/password or token in **Git HTTPS authentication**, then **Retry operation**.
+Those entries live only for that operation, bypass credential stores on the retry
+and are not saved. Cancel discards them. Use **Git terminal** for interactive SSH
+passphrases or other unsupported login flows.
 
-Actions follow the loaded index and working-tree status. **Stage** is available for unstaged/untracked changes; **Unstage** and **Staged diff** require resolved staged changes. A partially staged file offers both sides. **Diff** requires working-tree changes, and **Discard** is limited to tracked working-tree modifications, deletions or type changes. Conflicts offer **Mark resolved** after editing/saving; staged-only actions and Discard remain unavailable until resolution. **Stage all** and **Unstage all** follow the same rules. Actions wait for an in-flight Git operation and its status refresh to finish, and disabled controls explain their requirements on hover.
+**Git → Settings** edits future commit name/email for **This repository** or
+**Global on this host**. **Use inherited identity** removes the selected scope's
+entries. Attribution settings do not change authentication or existing commits.
+A missing-identity error offers this form directly.
 
-Open conflicted files, edit the conflict markers, save, and **Mark resolved**, then continue the merge/rebase. Changes shown by Git are on disk; save modified editor buffers before staging or changing branches. Discard, branch/tag deletion, stash removal, revert, rebase, and worktree removal expose a confirmation; normal Git protections remain in force. Hunk staging is available for ordinary tracked text patches; use whole-file staging for new/deleted/renamed/binary files.
-
-Git operations run in background workers, with bounded output/time and no automatic fetch. The Changes panel refreshes while visible. Network actions use existing host credentials and report failures; **Git terminal** provides interactive authentication and arbitrary Git commands. When Git uses the project sandbox, enable network access and explicitly grant any identity/agent paths your Git authentication requires. Global Git configuration is shared read-only by default and can be hidden in the access editor.
-
-Stash actions capture the full object ID shown in the loaded list. Apply uses that immutable object; removal checks the selector and object together while holding Git's writer locks. If another terminal changes the list, refresh before removing the entry. A successful apply followed by a changed list leaves the saved stash in place and reports that pop could not remove it. Guarded removal supports Git's files reference backend, loose/packed stash refs, SHA-1/SHA-256 and linked worktrees. Reftable and namespaced repositories require the Git terminal for removal. Final-reference deletion uses Git's `hook run` command and honors reference-transaction hook rejection.
-
-Git owns the removal transaction's locks. If the desktop or SSH helper exits, its control pipe closes and Git aborts the transaction, releasing those locks.
-
-Linked worktrees share repository metadata. **Open + share main .git** explicitly grants that metadata directory when opening a separate worktree sandbox; **Open project** keeps the current/saved policy. Standard repository layouts are supported by the shortcut; nonstandard Git directories can be granted through the path editor. Worktree creation needs a destination accessible under the selected Git mode. Agents and sandboxed terminals still need explicit access to shared repository metadata.
+When Git uses the project sandbox, network access, identity paths and writable
+configuration files need appropriate grants. An operation never retries outside
+its captured policy. Changing Git mode waits for pending operations/prompts.
 
 ## Formatting, issues, and Python environments
 
-The optional [mise extension](mise.md), enabled through **View → Extensions**, adds project toolchains, environments and task discovery on local or SSH hosts. It is disabled by default and requires an explicit project opt-in.
+Use **Settings → Environment** or **Environment: Runtimes and project variables**
+for runtime overrides and literal `NAME=value` project variables. **Apply environment**
+saves per-host/project settings. Blank executable entries use PATH/project defaults;
+**Refresh runtime versions** probes applied settings without installing tools.
 
-The **Settings → Environment** category, status-bar control, or **Environment: Runtimes and project variables** command opens project-wide environment settings. Runtime overrides select installed Node.js/npm, Rust/Cargo, Go, Java and .NET executables on the project host. Blank entries retain PATH and the tool's project configuration. **Refresh runtime versions** probes the applied settings inside the active sandbox; it does not install runtimes. Runtime paths must already be accessible under that sandbox.
+These overrides apply to new terminals and tasks. Existing/reattached shells keep
+their environment; task exports do not alter the parent shell. Runtime overrides
+and variables do not configure agent processes, formatter workers or debugger
+adapters. Python interpreter selection has its own integrations.
 
-**Project variables** accepts literal `NAME=value` lines, without shell expansion. **Apply environment** saves runtime overrides and variables per host/project in local preferences. They apply to new terminals and task commands; existing or reattached terminals keep their original environment. Task exports are scoped to a subshell, so they do not change an existing shell's environment. Runtime overrides and project variables configure terminal/task execution, not agent processes, formatter workers or debugger adapters. Python interpreter selection retains its existing integrations with those tools.
+### Python and Ruff
 
-The label beside **Apply environment** distinguishes **Unapplied environment changes** from **Environment applied**. Runtime version results describe the applied settings; typing a different executable does not change the running environment or those results until you apply it. Invalid draft values remain unapplied. Blank runtime placeholders, variable order and comments do not count as changed effective settings.
+Expand **Python interpreter and virtual environments**, or use **Python: Select
+environment**. Auto checks `.venv`, `venv`, `env` and `.env` directly in the project,
+then system Python. Choose an existing environment, enter a host path or explicitly
+create one with `python -m venv`. Existing destinations are never overwritten;
+turn off **Include pip** if the host lacks `ensurepip`.
 
-The collapsible **Python interpreter and virtual environments** section retains Python's interpreter selection and venv creation. It opens by default for an active Python file. The **Python: Select environment** command opens this section directly. Auto mode detects `.venv`, `venv`, `env`, or `.env` directly in the project, then uses system Python. Choose a discovered environment, enter a custom interpreter/environment path on the project host, or create a new environment with `python -m venv`. Existing destinations are never overwritten. Disable **Include pip** on hosts without `ensurepip`.
+New terminals activate the chosen environment. For an idle existing shell, use
+**Activate in current shell**; reattachment never injects activation into running
+work. Tasks includes language run/build/test actions and Python REPL/pytest tools.
+Save files first and use an idle terminal.
 
-Interpreter choices are saved per host/project. New terminals activate the selected environment; selecting another interpreter keeps an existing terminal running. Use **Activate in current shell** with an idle shell, or choose a mode from **New terminal** to start another terminal. Enable **Persist** in its header if it should continue after exit. Reattaching an existing terminal preserves its environment and never injects activation commands into running work. The separate **Tasks** panel contains run/build actions for the active language, Cargo/Go/npm test actions, and a **Python tasks** section for REPL, pytest and package listing. These controls use the selected executable and saved project variables. Run/build/test commands use the project terminal; save files first and use an idle shell. Ruff runs as `uvx ruff` by default on the project host. RODE searches PATH, then the standard `~/.local/bin/uvx` location so non-interactive SSH sessions work with a user-local uv installation. In Project settings, select `auto` to prefer Ruff beside the chosen interpreter, then its Python module, then PATH. An explicit `ruff` executable or absolute path is also supported; the setting is an executable path or one of these known modes, not a shell command.
+Ruff defaults to `uvx ruff` on the project host. Install uv there; its first run may
+download Ruff, so warm the cache before disabling networking. RODE also checks
+`~/.local/bin/uvx` for noninteractive SSH sessions. The default tool registry uses
+`~/.cache/uv/tools` (or `$UV_CACHE_DIR/tools`) and respects explicit `UV_TOOL_DIR`.
 
-See [Programming languages](languages.md) for Go, JS/TS/web, C-family, and shell tools and run/build commands. Python formatting/checking uses the project's [Ruff configuration](https://docs.astral.sh/ruff/configuration/); Rust formatting uses `rustfmt`. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) on the project host to use the default `uvx ruff` runner. uv may download Ruff into its isolated cache on first use; warm that cache before working without network access. RODE keeps the default uv tool registry under `~/.cache/uv/tools` (or `$UV_CACHE_DIR/tools`) so read-only `~/.local` mounts work, and respects an explicit `UV_TOOL_DIR`. Python environments and other packages are created or installed only through explicit actions. Install `rustfmt` with your Rust toolchain for Rust formatting. **Code → Format document** / **Shift+Alt+F**, **Check document**, and **Ruff: apply safe fixes** are available manually. Safe fixes explicitly disable unsafe fixes even if the project's Ruff configuration enables them.
+In Code tools settings, `auto` prefers Ruff beside the interpreter, its Python
+module, then PATH. An explicit Ruff executable path is also supported. **Ruff:
+apply safe fixes** never enables unsafe fixes. See [language tools](languages.md)
+for formatter selection, live-check limits and diagnostics. Bundled web/config
+formatters work without Node/npm when Prettier is unavailable.
 
-JS/TS, HTML, CSS/SCSS, JSON/JSONC, YAML and Markdown have bundled native formatting and parser checks when Prettier is unavailable. This works on the local or remote project host without Node.js, npm, runtime installation or network access. Installed Prettier still takes precedence for project configuration/plugins; the bundled engines use their own documented defaults. See [formatting and issues](languages.md#formatting-and-issues).
+### Project configuration
 
-Formatting/checking on save and supported-language checks after a 900 ms typing pause are enabled by default, with switches in Project settings. Checks use the current in-memory buffer. Issues appear as colored underlines, gutter marks/tooltips, and clickable entries in **Problems** / **Ctrl+Shift+M**. Live checks cover the active supported buffer up to 512 KiB; manual checks retain a separate 8 MiB tool-input limit. Larger buffers bypass automatic save hooks and use the ordinary revision-checked save directly. File opening/saving has no fixed byte-size ceiling, and failed/skipped tooling still allows saving the submitted source. Formatting results are applied only if the buffer and settings still match the submitted version. If new edits arrive, they remain intact. Missing/failed tools leave the buffer editable and allow the submitted save without formatting; Python syntax errors still produce diagnostics when Ruff can check them.
+**Settings → Code tools → Save changes** saves that category's preferences.
+Problems shows available diagnostics; a general LSP/type-analysis client is not
+implemented. Missing formatting tools do not prevent saving source.
 
-**Project settings → Code tools → Save changes** flushes that category to local app preferences immediately. Host monitoring preferences are separate, under **App settings → Host monitor**. Python issues use Ruff; Go, Prettier-supported formats, and shell files have parser syntax diagnostics. A general LSP client and Rust compiler diagnostics are not implemented.
+The optional [mise extension](mise.md) adds toolchain/environment and task discovery
+after explicit enablement and project trust. It is disabled by default.
 
 ## Host monitor
 
-Use the **System monitor** activity icon, **View → Workspace panels → System monitor**, or **System: Monitor** in the command palette. No project is required: the welcome screen can show your local computer's metrics. The **Host** selector chooses this computer or the connected SSH host, even before a project folder is ready. The first opening selects the current workspace host. Later project switches keep that explicit selection; offline SSH selections stay offline rather than falling back to local metrics.
+[System monitor](monitor.md) is an application-wide host view in the left rail,
+independent of project readiness. Start collection explicitly; hiding the panel
+does not stop it. Its preferences live under App settings.
 
-The dashboard arranges CPU, memory and GPU cards in one, two or three columns as the window allows. Plots keep a 16:9 aspect ratio and cards have a bounded width, including in detached windows. Filled history plots show labelled percentage/time axes and current readings. CPU charts compare overall usage with the busiest core; GPU charts compare utilization with VRAM occupancy. Hover over a chart for sample values. Colours follow the selected theme. Swap, load/uptime, disk capacity, network throughput, and expandable core/process details below the charts are also available. Disk capacity describes the selected host's root filesystem. The panel identifies the host. Collection starts off; press **Start monitoring** to begin. It continues when you switch panels, close a detached monitor window, or hide the monitor. **Stop monitoring** stops collection and freezes the charts while keeping the readings. Opening the panel never starts collection automatically. Changing the selected monitor host, disconnecting that host, disabling the extension or exiting stops monitoring; start it again explicitly. Switching projects on the same connected host leaves collection running. Monitoring **This computer** also continues while a project’s SSH connection reconnects.
+## Other project tools
 
-NVIDIA metrics come from [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/); AMD metrics use the kernel's [DRM/sysfs counters](https://docs.kernel.org/gpu/amdgpu/index.html) when exposed. Available readings include usage, VRAM, temperature, and power. Other DRM GPUs are listed with the readings the driver exposes. Missing/unsupported readings are shown as unavailable. No GPU telemetry was exposed by the development host, so GPU parsing is covered with representative samples rather than a claimed hardware validation.
-
-**Chart view → Scrolling** uses a fixed time window: new readings enter from the right and older readings move left, without stretching the time scale as the monitor starts. Choose **30 s**, **1 min**, **2 min** (default), **5 min**, or **10 min** using **Window**. The right edge is **Now**; startup history and time since the last successful sample remain blank. CPU, memory and GPU plots share the same time axis. **Fit history** keeps the previous behavior, fitting the collected samples between the left edge and **Latest**. These controls apply immediately and are saved on the desktop independently of projects; they are also available under **App settings → Host monitor**.
-
-Use **Reset history** at the top of the monitor to clear old readings. It works in both chart views and keeps the selected view, time window and Start/Stop state. When running, an outstanding pre-reset poll is discarded before a fresh poll starts. When stopped, the chart stays empty until you press Start. CPU/network rates become available after two new samples after starting or resetting.
-
-Use **Sample every** below the chart-view controls to adjust collection from **0.1 to 5 seconds**, in 0.1-second steps. The default is **1 s** (1 Hz). Previously saved choices within the range are preserved; older values outside it are clamped to the nearest limit. Changes apply while monitoring is running and keep existing history. The same slider is available under **App settings → Host monitor**, and the setting is saved on the desktop independently of projects. Collection runs without a recurring loading spinner; the Running/Stopped label and last-update time show its status.
-
-Monitoring samples in background workers while explicitly running, with at most one host request in flight. Slow requests finish before the next sampling interval starts. It retains up to ten minutes plus two boundary samples for stable curve tangents (at most 6003 samples). Visible scrolling plots target 60 frames per second independently of the sampling interval and perform no extra host requests. Smooth continuous curves pass through the measured values, preserve peaks and plateaus, and use a subtle gradient fill; the latest measured point is marked. Continuity accounts for collection/SSH latency and is retained with each reading, so changing the sampling interval does not fragment existing curves into dots. Numeric readings and hover values remain the actual samples. Hidden or stopped plots do not run the scrolling animation. CPU/network rates need two recent samples. Charts use actual sample times and leave gaps for missing readings or long pauses; no history is collected while stopped. Process CPU percentages are lifetime averages from `ps`. Telemetry intentionally reads the host outside the project sandbox to show host counters and devices; project tools remain inside the selected sandbox.
-
-## Slurm allocations
-
-**Project tools → Slurm** lists your scheduler jobs and allocated GPU counts, with confirmed whole-allocation release. Use [native persistent terminals](terminals.md) for interactive jobs that should survive closing RODE; see the [Slurm workflow and host requirements](slurm.md). The host monitor measures physical utilization separately.
+- [Agent chat](agents.md) and [persistent terminals](terminals.md)
+- [Slurm allocations](slurm.md), shared by terminals, notebooks and debugging
+- [Shared folders](shared-folders.md), with automatic guarded unsharing
+- [Debugger](debugger.md), [notebooks](notebooks.md), [LaTeX](latex.md) and [Marp](marp.md)

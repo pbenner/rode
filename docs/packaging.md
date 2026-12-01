@@ -115,7 +115,7 @@ The override replaces only automatic ELF dependency scanning; the declared displ
 ## Reverse SSH tunnel support
 
 The headless session helper includes the russh client for explicitly started
-[compute-node return tunnels](remote.md#compute-node-return-tunnels). The editor
+[compute-node return tunnels](tunnels.md). The editor
 requires Rust 1.93 and the headless helper requires Rust 1.89; no system SSH
 client or GSSAPI library is needed for
 that key/agent-authenticated outbound connection. The static musl helper retains

@@ -38,6 +38,6 @@ mise run build
 mise run test-ui     # workspace UI suite; system UI tools must already be installed
 ```
 
-`mise run lint`, `mise run test`, and individual `lint:*` tasks use the same commands as GitHub Actions. Existing scripts retain suite selection, deadlines, logs, SSH fixtures and artifact publication. Extended installed-tool tests still require the dependencies and explicit overrides documented in [Development](development.md).
+`mise run lint`, `mise run test`, and individual `lint:*` tasks use the same commands as GitHub Actions. Existing scripts retain suite selection, deadlines, logs, SSH fixtures and artifact publication. Extended installed-tool tests still require the dependencies and explicit overrides in the [validation reference](validation.md#installed-tools).
 
 To update a tool, edit its version in `mise.toml` (or Rust's toolchain file), regenerate with `mise lock --platform linux-x64,linux-arm64`, install with `mise install --locked`, and run the checks. The workflow also pins mise itself; update that version separately when changing the supported CLI baseline.

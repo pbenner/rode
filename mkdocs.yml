@@ -14,27 +14,40 @@ nav:
   - Overview: index.md
   - Get started: getting-started.md
   - Guides:
-      - Remote connections: remote.md
-      - Encrypted projects: encrypted-projects.md
-      - Editing and shortcuts: editing.md
-      - Image previews: images.md
-      - PDF previews: pdf.md
-      - PowerPoint previews: powerpoint.md
-      - Word previews: word.md
-      - Hex and binary analysis: binary.md
-      - Extensions: extensions.md
-      - mise environments and tasks: mise.md
-      - Jupyter notebooks: notebooks.md
-      - Markdown previews: markdown.md
-      - Marp presentations: marp.md
-      - LaTeX: latex.md
-      - Programming languages: languages.md
-      - Interactive debugger: debugger.md
-      - Persistent terminals: terminals.md
-      - Interactive Slurm: slurm.md
-      - Project tools: project-tools.md
-      - Agent chat: agents.md
+      - Projects and hosts:
+          - Remote connections: remote.md
+          - Project tools: project-tools.md
+          - File manager: file-manager.md
+          - Shared folders: shared-folders.md
+          - SSH return tunnels: tunnels.md
+          - Encrypted projects: encrypted-projects.md
+          - Project sandboxing: sandbox.md
+          - Persistent terminals: terminals.md
+          - Slurm allocations: slurm.md
+          - System monitor: monitor.md
+      - Editing and documents:
+          - Editing and shortcuts: editing.md
+          - Programming languages: languages.md
+          - Image previews: images.md
+          - PDF previews: pdf.md
+          - PowerPoint previews: powerpoint.md
+          - Word previews: word.md
+          - Hex and binary analysis: binary.md
+          - Jupyter notebooks: notebooks.md
+          - Markdown previews: markdown.md
+          - Marp presentations: marp.md
+          - LaTeX: latex.md
+          - Interactive debugger: debugger.md
+      - Agents:
+          - Agent chat: agents.md
+          - Provider setup: agent-setup.md
+      - Extensions and environments:
+          - Extensions: extensions.md
+          - mise environments and tasks: mise.md
   - Reference:
+      - Keyboard shortcuts: shortcuts.md
+      - Agent policies and limits: agent-reference.md
+      - SSH compatibility and setup: ssh-reference.md
       - Debian packages: packaging.md
       - Configuration and multiple windows: configuration.md
       - Security review: security.md
@@ -42,11 +55,12 @@ nav:
       - Syntax highlighting themes: syntax-themes.md
       - Theme format: theme-format.md
       - SynthWave ’84 source: synthwave84-source.md
-      - Sandbox access: sandbox.md
       - Artwork and licensing: licensing.md
   - Development:
-      - Validation and hooks: development.md
+      - Development guide: development.md
       - Source architecture: architecture.md
+      - Extension API: extension-api.md
+      - Validation reference: validation.md
       - Release checklist: release.md
 hooks:
   - scripts/docs_hook.py

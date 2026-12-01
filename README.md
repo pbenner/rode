@@ -4,7 +4,7 @@ A lightweight native Rust code editor for local and SSH projects, with persisten
 
 - **[Work that survives editor exit](docs/terminals.md).** Enable persistence separately for terminals, coding agents, notebook kernels and debuggers, locally or over SSH. Reattach after editor exit or SSH loss with running work, kernel variables and debugger pause state retained. Terminals also support multiple attached windows without tmux/screen.
 - **[Remote projects through your SSH setup](docs/remote.md).** The default Rust SSH client needs no local `ssh` executable and supports aliases, keys, jump hosts and optional Linux Kerberos authentication through the system GSSAPI library. OpenSSH remains an explicit compatibility option. Reuse a compatible preinstalled remote helper, or deploy a matching native binary automatically. Shared native Rust services handle local and remote files and tools without a general Python prerequisite. File access and project shells reuse the authenticated connection; Git, tools and debuggers run where the files live.
-- **[Compute-node return tunnels](docs/remote.md#compute-node-return-tunnels).** Start a native SSH reverse tunnel on this computer, even without a project, or on a connected SSH host. Its session service keeps the relay connection alive and reconnects after network loss; use the connection details or a saved return profile to reach the host's existing sshd through that relay.
+- **[Compute-node return tunnels](docs/tunnels.md).** Start a native SSH reverse tunnel on this computer, even without a project, or on a connected SSH host. Its session service keeps the relay connection alive and reconnects after network loss; use the connection details or a saved return profile to reach the host's existing sshd through that relay.
 - **[Project sandbox with explicit user controls](docs/sandbox.md).** Choose bubblewrap or rootless Landlock locally or over SSH. Editor I/O, agents and code tools use the project policy. User-operated Git defaults outside it; Git and interactive terminals have separate, visible sandbox controls. The backends have different isolation limits; unavailable enforcement is clearly labelled normal mode.
 - **[Coding agents on the project host](docs/agents.md).** Use Codex, Claude Code / Anthropic, local models through Ollama, or ACP agents. Read Markdown replies with native LaTeX maths, browse saved conversations and control model, reasoning and tool permissions. Approvals cannot widen the active project sandbox.
 - **[Slurm CPU/GPU allocations](docs/slurm.md).** Request resources for interactive shells, notebook kernels and debuggers. Run on compute nodes through the existing SSH connection, with persistent reservations for longer work.
@@ -13,7 +13,7 @@ A lightweight native Rust code editor for local and SSH projects, with persisten
 
 Also included:
 
-- [Standard, Emacs and Vim editing / pane shortcuts](docs/editing.md#keyboard-pane-navigation), plus [independent interface and syntax themes](docs/themes.md), including Atelier's light/dark pair, Sumi-e and Samurai artwork, and SynthWave ’84.
+- [Standard, Emacs and Vim editing / pane shortcuts](docs/shortcuts.md), plus [independent interface and syntax themes](docs/themes.md), including Atelier's light/dark pair, Sumi-e and Samurai artwork, and SynthWave ’84.
 - [Multi-language highlighting and tools](docs/languages.md), [Git branches/worktrees, project environments and tasks](docs/project-tools.md), [Python/native debugging](docs/debugger.md), and [extensions](docs/extensions.md).
 - On-demand [CPU/GPU host monitoring](docs/project-tools.md#host-monitor).
 
@@ -61,7 +61,7 @@ including on remote hosts with older glibc.
 
 Remote projects require a Linux SSH server and a POSIX shell on the host. The
 desktop uses embedded `russh` by default. Ordinary editing, terminals and sandbox
-enforcement need no Python or tmux/screen. See [remote prerequisites](docs/remote.md#host-service-backends)
+enforcement need no Python or tmux/screen. See [remote prerequisites](docs/ssh-reference.md#host-service-backends)
 and [helper setup](docs/terminals.md#remote-helper-and-packaging).
 
 Python/Jupyter features have their own dependencies; Python checks use `uvx ruff`
@@ -71,11 +71,11 @@ also work without Office, LibreOffice or npm.
 
 Debian/Ubuntu packages are built for release version tags or manually through **Actions → Package Debian → Run workflow**. Build locally with `scripts/build-deb.sh`; see [packaging and installation](docs/packaging.md).
 
-[Documentation](https://pbenner.github.io/rode/) · [Setup](docs/getting-started.md) · [Agent setup](docs/agents.md) · [Development and hooks](docs/development.md) · [Source architecture](docs/architecture.md)
+[Documentation](https://pbenner.github.io/rode/) · [Setup](docs/getting-started.md) · [Agent setup](docs/agent-setup.md) · [Development and hooks](docs/development.md) · [Source architecture](docs/architecture.md)
 
 Development validation: `python3 scripts/validate.py` builds and runs lint, Rust
 and CI integration/UI suites on private headless displays. Use `--preflight` to
 check prerequisites; dependencies are never installed automatically. See the
-[development guide](docs/development.md) for coverage reports and repeat/stress runs.
+[validation reference](docs/validation.md) for coverage reports and repeat/stress runs.
 
 MIT licensed; bundled dependencies retain their [own licenses](docs/licensing.md). In-memory text/hex editing without a fixed file-size ceiling, and [image previews](docs/images.md) with bounded decoded pixels; no LSP.
