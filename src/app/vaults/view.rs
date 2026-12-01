@@ -88,7 +88,7 @@ impl Opening<'_> {
                 state.settings.mountpoint.clear();
             }
         }
-        ui.small("Choose a separate, empty folder on the storage host. It becomes inaccessible while locked.");
+        ui.small("Choose a separate, empty folder on the storage host. It remains browsable but read-only while locked.");
         let create = crate::keyboard::checkbox(
             ui,
             &mut state.create,

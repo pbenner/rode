@@ -125,12 +125,15 @@ fn mount_folders_refuse_existing_data_and_unrelated_filesystems_without_chmod() 
 }
 
 #[test]
-fn custom_folder_is_used_by_the_tool_and_stays_covered_after_a_failed_mount() {
+fn custom_folder_stays_browsable_and_reusable_after_failed_mounts() {
     let root = tempfile::tempdir().unwrap();
     let cipher = root.path().join("cipher");
     fs::create_dir(&cipher).unwrap();
     fs::write(cipher.join("gocryptfs.conf"), "fixture").unwrap();
     let point = root.path().join("custom");
+    fs::create_dir(&point).unwrap();
+    // Older versions left the unmounted folder completely inaccessible.
+    fs::set_permissions(&point, fs::Permissions::from_mode(0o000)).unwrap();
     let tool = root.path().join("gocryptfs");
     let args = root.path().join("arguments");
     fs::write(&tool, format!("#!/usr/bin/python3\nimport json,sys\nfrom pathlib import Path\nPath({}).write_text(json.dumps(sys.argv[1:]))\n", serde_json::to_string(&args).unwrap())).unwrap();
@@ -146,22 +149,37 @@ fn custom_folder_is_used_by_the_tool_and_stays_covered_after_a_failed_mount() {
     )
     .unwrap();
     assert_eq!(mount.info.mountpoint, point.to_string_lossy());
-    assert!(
-        mount
-            .open("test-secret", false)
-            .unwrap_err()
-            .to_string()
-            .contains("without creating a verified")
-    );
-    let arguments: Vec<String> = serde_json::from_slice(&fs::read(args).unwrap()).unwrap();
-    assert_eq!(arguments.last().unwrap(), &point.to_string_lossy());
-    assert_eq!(fs::metadata(&point).unwrap().mode() & 0o777, 0);
-    // Reopening the locked mode-000 directory remains possible.
-    mount.prepare().unwrap();
-    fs::set_permissions(&point, fs::Permissions::from_mode(0o700)).unwrap();
+    for _ in 0..2 {
+        assert!(
+            mount
+                .open("test-secret", false)
+                .unwrap_err()
+                .to_string()
+                .contains("without creating a verified")
+        );
+        let arguments: Vec<String> = serde_json::from_slice(&fs::read(&args).unwrap()).unwrap();
+        assert_eq!(arguments.last().unwrap(), &point.to_string_lossy());
+        assert_browsable_mount_folder(&point);
+    }
     fs::remove_dir(&point).unwrap();
     fs::remove_file(mount.runtime.join("operation.lock")).unwrap();
     fs::remove_dir(&mount.runtime).unwrap();
+}
+
+fn assert_browsable_mount_folder(point: &Path) {
+    assert_eq!(fs::metadata(point).unwrap().mode() & 0o777, 0o500);
+    // Exercise the same canonicalization and directory listing as the picker.
+    let response = crate::files::dispatch(&crate::files::Request::List {
+        path: point.to_string_lossy().into(),
+    })
+    .unwrap();
+    assert!(response.entries.is_empty());
+    assert_eq!(
+        fs::write(point.join("never-plaintext"), "secret")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
 }
 
 struct Fixture {
@@ -267,10 +285,17 @@ if outcome == 'unmount-propagated':
 #[test]
 fn normal_unmount_releases_handles_and_verifies_the_mount_disappeared() {
     let mut fixture = Fixture::new();
+    // The guard protects the underlying inode before normal unmount exposes it.
+    let point = PathBuf::from(&fixture.mount.info.mountpoint);
+    drop(CoveredDirectory(
+        crate::locking::open_directory(&point).unwrap(),
+    ));
     assert!(fixture.mount.release(true, false).unwrap());
     assert!(fixture.root.path().join("called").is_file());
     assert!(fixture.mount.mounted().unwrap().is_none());
     assert!(fixture.mount.directory.is_none() && fixture.mount.lease.is_none());
+    assert_browsable_mount_folder(&point);
+    prepare_mountpoint(&point, &fixture.mount.name, "").unwrap();
 }
 
 #[test]

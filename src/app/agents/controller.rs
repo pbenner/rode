@@ -59,6 +59,39 @@ impl Agents {
         }
     }
 
+    /// Locking may end an idle Auto conversation, but must not discard its
+    /// accepted work or override an explicitly persistent On conversation.
+    /// Normal shutdown remains owned by the chat and its acknowledgement barrier.
+    pub(in crate::app) fn stop_for_lock(&mut self) -> Result<(), &'static str> {
+        if self.chat.connected() || self.chat.busy || self.chat.work_pending() {
+            match self.chat.persistence() {
+                agent::Persistence::On => {
+                    return Err(
+                        "Stop the persistent agent with Running → End before locking this encrypted project.",
+                    );
+                }
+                agent::Persistence::Auto
+                    if self.chat.busy
+                        || self.chat.work_pending()
+                        || !self.chat.prompts.is_empty()
+                        || !self.queue.is_empty()
+                        || self.queue.waiting_for_reply()
+                        || self
+                            .chat
+                            .queue_view()
+                            .is_some_and(|queue| !queue.items.is_empty()) =>
+                {
+                    return Err(
+                        "Wait for the Auto agent's work to finish, or use Running → End before locking this encrypted project.",
+                    );
+                }
+                _ => {}
+            }
+        }
+        self.stop_project();
+        Ok(())
+    }
+
     /// Release the current conversation on a context change while retaining pending cleanup work.
     pub(super) fn leave_project(&mut self) {
         self.catalog = None;

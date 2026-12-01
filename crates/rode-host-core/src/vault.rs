@@ -29,12 +29,13 @@ use std::{
     time::{Duration, Instant},
 };
 static CANCELLED: AtomicBool = AtomicBool::new(false);
-/// Keep the underlying mountpoint inode inaccessible after unlock/failure, even while the
-/// visible path is covered by FUSE.
+/// Keep the underlying empty mountpoint browsable by its owner but not writable,
+/// even while FUSE covers the visible path. Folder pickers can reuse it after
+/// unmounting without allowing late saves to leave plaintext in its place.
 struct CoveredDirectory(File);
 impl Drop for CoveredDirectory {
     fn drop(&mut self) {
-        let _ = self.0.set_permissions(fs::Permissions::from_mode(0o000));
+        let _ = self.0.set_permissions(fs::Permissions::from_mode(0o500));
     }
 }
 
@@ -294,8 +295,8 @@ fn prepare_mountpoint(point: &Path, name: &str, table: &str) -> Result<()> {
         meta.is_dir() && !meta.file_type().is_symlink() && meta.uid() == unsafe { libc::geteuid() },
         "The decrypted mount folder must be a directory owned by this user, without symlinks."
     );
-    // Refuse existing data before changing permissions. A previously locked
-    // RODE mount has mode 000; open() checks it again under the covered guard.
+    // Refuse existing data before changing permissions. Older RODE versions
+    // left mode-000 folders; open() checks those again under the covered guard.
     if meta.mode() & 0o777 != 0 {
         ensure!(
             fs::read_dir(point)?.next().is_none(),
@@ -512,8 +513,8 @@ impl Mount {
             return self.acquire();
         }
         fs::set_permissions(&self.info.mountpoint, fs::Permissions::from_mode(0o700))?;
-        // The underlying empty directory is inaccessible whenever the FUSE
-        // mount is absent. A late operation cannot save plaintext into it.
+        // Protect the underlying inode, rather than the mounted FUSE root.
+        // When unmounted it remains browsable, but refuses plaintext writes.
         let _covered = CoveredDirectory(crate::locking::open_directory(Path::new(
             &self.info.mountpoint,
         ))?);

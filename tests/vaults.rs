@@ -101,10 +101,9 @@ fn cleanup_runtime(path: &Path) {
 }
 fn cleanup_runtime_at(runtime: &Path) {
     let point = runtime.join("plain");
-    // The test's own empty mountpoint is inaccessible when locked. Never
-    // recursively delete a mounted tree or an encrypted backing directory.
+    // Only remove the test's own empty mountpoint. Never recursively delete a
+    // mounted tree or an encrypted backing directory.
     if point.exists() {
-        fs::set_permissions(&point, fs::Permissions::from_mode(0o700)).unwrap();
         fs::remove_dir(&point).unwrap();
     }
     for file in ["operation.lock", "views.lock"] {
@@ -166,7 +165,7 @@ fn desktop_and_headless_vaults_use_host_private_temp_and_honor_explicit_override
                     .permissions()
                     .mode()
                     & 0o777,
-                0
+                0o500
             );
             assert!(fs::read_dir(&public_tmp).unwrap().next().is_none());
             if overridden {
@@ -194,7 +193,15 @@ fn a_successful_tool_without_a_real_mount_never_opens_plaintext() {
         let point = runtime(&cipher).join("plain");
         assert_eq!(
             fs::metadata(&point).unwrap().permissions().mode() & 0o777,
-            0
+            0o500
+        );
+        assert!(
+            files::local(&files::Request::List {
+                path: point.to_string_lossy().into(),
+            })
+            .unwrap()
+            .entries
+            .is_empty()
         );
         assert!(fs::write(point.join("never-plaintext"), "secret").is_err());
         drop(peer);
@@ -394,6 +401,8 @@ fn installed_gocryptfs_initializes_and_mounts_when_fuse_is_available() {
             drop(second);
 
             assert!(fs::read_to_string(&file).is_err());
+            assert!(fs::read_dir(&info.mountpoint).unwrap().next().is_none());
+            assert!(fs::write(&file, "never-plaintext").is_err());
         }
         drop(first);
         // Password validation is independent of whether the kernel permits FUSE.
@@ -413,7 +422,6 @@ fn installed_gocryptfs_initializes_and_mounts_when_fuse_is_available() {
         );
         drop(peer);
         if headless {
-            fs::set_permissions(&custom, fs::Permissions::from_mode(0o700)).unwrap();
             fs::remove_dir(&custom).unwrap();
         }
         cleanup_runtime(&cipher);

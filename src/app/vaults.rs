@@ -543,12 +543,10 @@ impl EditorApp {
             self.notify(error.to_string(), true);
             return;
         }
-        if self.agents.chat.persistent() && (self.agents.chat.connected() || self.agents.chat.busy)
-        {
-            self.notify("Stop the persistent agent with Running → End before locking this encrypted project.", true);
+        if let Err(error) = self.agents.stop_for_lock() {
+            self.notify(error, true);
             return;
         }
-        self.stop_project_agent();
         self.transfers.reset();
         self.documents
             .leave_notebooks(workspace::LeaveReason::VaultLock);
@@ -911,6 +909,7 @@ fn password_field(ui: &mut egui::Ui, value: &mut String, id: &str, label: &str) 
 #[cfg(test)]
 pub(in crate::app) mod tests {
     use super::*;
+    use crate::agent;
     fn active(locked: bool) -> (EditorApp, egui::Context) {
         active_reply(locked, "Stop jobs first")
     }
@@ -1008,6 +1007,75 @@ pub(in crate::app) mod tests {
             assert!(app.documents.is_empty());
         }
     }
+
+    fn agent_view(
+        persistence: agent::Persistence,
+        busy: bool,
+        queued: bool,
+    ) -> agent::protocol::Chat {
+        let mut client = crate::agent::background::Client::test_style_view(
+            agent::Personality::Default,
+            agent::Personality::Default,
+        );
+        let state = client.state.as_mut().unwrap();
+        state.info.persistent = persistence;
+        state.info.busy = busy;
+        state.chat.connected = true;
+        state.chat.busy = busy;
+        if queued {
+            state.queue.items.push(rode_agent_core::queue::Item {
+                id: 1,
+                text: "Accepted work".into(),
+                files: vec![],
+            });
+        }
+        let mut chat = agent::protocol::Chat::default();
+        chat.restore(agent::history::Restored::Native(Box::new(client)));
+        chat
+    }
+
+    #[test]
+    fn encrypted_lock_ends_idle_auto_agents_and_waits_for_shutdown_acknowledgement() {
+        for persistence in [agent::Persistence::Auto, agent::Persistence::Off] {
+            let (mut app, ctx) = active(true);
+            app.agents.chat = agent_view(persistence, false, false);
+            app.guarded(Action::CloseProject, &ctx);
+            assert!(app.vaults.locking, "{persistence:?}");
+            assert!(app.agents.chat.stopping());
+            assert!(app.agents.chat.work_pending());
+            assert_eq!(app.agents.chat.persistence(), persistence);
+            app.poll_vaults(&ctx);
+            assert!(!app.vaults.lock_sent, "Agent shutdown is not acknowledged");
+            assert!(app.vaults.has_active());
+            assert!(!app.documents.is_empty());
+        }
+    }
+
+    #[test]
+    fn encrypted_lock_preserves_busy_auto_agents_queued_work_and_explicit_persistence() {
+        for (persistence, busy, queued) in [
+            (agent::Persistence::Auto, true, false),
+            (agent::Persistence::Auto, false, true),
+            (agent::Persistence::On, false, false),
+            (agent::Persistence::On, true, false),
+        ] {
+            let (mut app, ctx) = active(true);
+            app.agents.chat = agent_view(persistence, busy, queued);
+            app.guarded(Action::CloseProject, &ctx);
+            assert!(!app.vaults.locking && !app.vaults.lock_sent);
+            assert!(!app.agents.chat.stopping());
+            assert!(app.agents.chat.connected());
+            assert_eq!(app.agents.chat.busy, busy);
+            assert_eq!(app.agents.chat.persistence(), persistence);
+            assert_eq!(
+                app.agents.chat.queue_view().unwrap().items.len(),
+                usize::from(queued)
+            );
+            assert!(app.vaults.has_active());
+            assert!(!app.documents.is_empty());
+        }
+    }
+
     #[test]
     fn persistent_shells_still_require_explicit_end_without_dropping_the_view() {
         let (mut app, ctx) = active(true);

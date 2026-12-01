@@ -19,7 +19,7 @@ Existing gocryptfs forward-mode storage using its standard `gocryptfs.conf` is s
 
 ## Lock and exit
 
-Use **Close & lock** in the top header, **File → Close project**, **Project: Close project** in the command palette, or click the encrypted-project status in the footer and choose **Stop project tools & lock**. Save or explicitly discard edits first. Locking releases this window's temporary terminal attachments, stops its nonpersistent agent, notebook kernels, builds, adapters and document readers, and waits for their cleanup and file operations before requesting a normal unmount. End persistent terminal jobs with **Sessions → End** and persistent agents with **Agent chat → Running → End**. Shared or detached jobs must release the project too. RODE never force-unmounts or lazily detaches a filesystem.
+Use **Close & lock** in the top header, **File → Close project**, **Project: Close project** in the command palette, or click the encrypted-project status in the footer and choose **Stop project tools & lock**. Save or explicitly discard edits first. Locking releases this window's temporary terminal attachments, stops its **Off** agent or idle **Auto** agent, notebook kernels, builds, adapters and document readers, and waits for their cleanup and file operations before requesting a normal unmount. You do not need to switch an idle agent from **Auto** to **Off**. An **Auto** agent with running or pending work must finish or be explicitly ended; agents set to **On** require **Agent chat → Running → End**. End persistent terminal jobs with **Sessions → End**. Shared or detached jobs must release the project too. RODE never force-unmounts or lazily detaches a filesystem.
 
 Another RODE window, a running terminal/job, or an independent sandbox mount still referencing the decrypted filesystem prevents locking. A refused lock remains clearly **UNLOCKED**, keeps buffers available, and reports what must be stopped. RODE checks same-account processes' mount tables because unmounting one host path alone need not remove a sandbox's bind mount. Kernel mount IDs and parent/child propagation relationships distinguish independent references from desktop-service copies that receive the normal host unmount. Every remaining copy after unmount still prevents a verified lock. Access to the protected `/proc/PID/ns/mnt` symlinks is unnecessary. A host that also denies mount-table access can still prevent verification; the error identifies the process that could not be checked.
 
@@ -43,9 +43,12 @@ A custom **Mount folder** lives on the same host as the encrypted storage. Choos
 an empty directory owned by your account, separate from the encrypted backing
 folder; neither may contain the other. You may also enter a new folder path whose
 parent already exists. RODE refuses symlinks, existing files and nonempty folders.
-The mount folder becomes owner-only while opening and inaccessible while locked,
-so late writes cannot leave plaintext there. **Use default mount folder** clears
-the choice. Switching the form's host clears it too. The sandbox uses the selected
+The empty mount folder remains owner-only and read-only while locked, so you can
+browse and select it again without allowing late writes to leave plaintext there.
+RODE makes it writable when mounting again; no manual permission changes are
+needed. Folders left inaccessible by older versions become browsable when reopened
+through RODE. **Use default mount folder** clears the choice. Switching the form's
+host clears it too. The sandbox uses the selected
 decrypted folder as its project root without requiring an extra access grant.
 
 Coordination locks remain in RODE's private temporary root even with a custom
@@ -73,7 +76,7 @@ reopening it with the current version uses the private location.
 
 Stable lock files coordinate windows; do not remove runtime directories or locks
 while mounts are in use. Independent mounts or copies on other hosts are not
-tracked. The underlying empty mountpoint is inaccessible when unmounted,
+tracked. The underlying empty mountpoint is read-only when unmounted,
 preventing late saves from writing plaintext into it. Passwords are masked,
 sent only over stdin, cleared after submission/cancel, and never stored in
 preferences, environment variables, command arguments or password files.

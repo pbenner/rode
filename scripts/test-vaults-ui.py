@@ -183,6 +183,14 @@ def run(remote=False):
                 ui.click("vault-unlock")
                 ui.control("vault-operation-complete")
                 screenshot(window, label + "-refused-plaintext.png")
+                # The protected empty folder must still work in the host picker
+                # after a failed mount, without repairing permissions in the test.
+                ui.scroll_to_control("vault-mount-browse", over="project-dialog-encrypted")
+                ui.click("vault-mount-browse")
+                ui.control("vault-mount-ready")
+                ui.value("project-dialog-path-value", str(mountpoint))
+                ui.click("vault-mount-select")
+                ui.control("project-dialog-ready")
                 assert "unsaved-vault-marker" not in source.read_text()
                 assert "plain-project" in subprocess.check_output(
                     ["xwininfo", "-id", hex(window)], text=True
@@ -220,7 +228,7 @@ def run(remote=False):
                         assert b"RODEUiSecret4821" not in path.read_bytes(), path
                 print(
                     label
-                    + ": rejected an ordinary directory, preserved dirty buffers, saved no password, and compact dialog passed."
+                    + ": rejected an ordinary directory, reused the protected mount folder, preserved dirty buffers, saved no password, and compact dialog passed."
                 )
             except Exception:
                 if window is not None and process.poll() is None:
@@ -236,7 +244,6 @@ def run(remote=False):
                 )
                 point = runtime / "plain"
                 if point.exists():
-                    point.chmod(0o700)
                     point.rmdir()
                     for name in ("operation.lock", "views.lock"):
                         (runtime / name).unlink(missing_ok=True)
