@@ -149,9 +149,12 @@ buttons. External desktop drops always copy and leave their sources intact.
 Click rows to check several files/folders, or focus the list and use arrows,
 **Space** to check entries, and **Enter** to enter a directory. **Right** also opens
 directories in List view; in Icon view, all four arrows move between tiles and
-**Backspace** opens the parent folder. Checked files have a prominent filled
+**Backspace** opens the parent folder. Folders have a distinct themed background
+and accented folder icons in both views; ordinary files retain neutral surfaces.
+Checked items have a prominent filled
 checkmark, an accent border and a tinted background in both views;
-the keyboard cursor has a separate outline, so clearing selection removes the fill.
+the keyboard cursor has a separate outline. Clearing selection restores the
+ordinary file or folder background.
 The **Copy** and **Move** buttons send selected entries to the opposite pane.
 Right-click entries for **Copy** or **Cut**, then right-click the destination’s
 empty space (or use its **···** menu) and choose **Paste**. With the file list

@@ -327,49 +327,72 @@ impl EditorApp {
             } else {
                 self.transfer_host_label()
             };
-            let selector = crate::keyboard::ComboBox::new(("host-tool", panel), "Host selection")
-                .selected_text(label)
-                .show_ui(ui, |ui| {
-                    if panel == Panel::Monitor {
-                        let local = crate::keyboard::button(ui, "This computer");
-                        ui_probe::button(ui, "monitor-host-local", &local);
-                        if local.clicked() {
-                            self.select_monitor_host(None);
-                            ui.close();
-                        }
-                    }
-                    if let Some(remote) = &remote {
-                        let choose = ui.add_enabled(
-                            panel != Panel::Transfers || self.project_ready(),
-                            crate::keyboard::Button::new(format!(
-                                "SSH · {}",
-                                remote.profile.endpoint()
-                            )),
-                        );
-                        ui_probe::button(
-                            ui,
-                            if panel == Panel::Monitor {
-                                "monitor-host-ssh"
-                            } else {
-                                "transfer-host-ssh"
-                            },
-                            &choose,
-                        );
-                        if choose.clicked() {
-                            if panel == Panel::Monitor {
-                                self.select_monitor_host(Some(remote.clone()));
-                            } else {
-                                self.bind_project_transfers();
-                            }
-                            ui.close();
-                        }
-                    }
-                    if crate::keyboard::button(ui, "Manage connections…").clicked() {
-                        self.show_connections(ctx);
-                        ui.close();
-                    }
-                });
-            ui_probe::button(ui, &format!("host-selector:{panel:?}"), &selector.response);
+            // Bound the selected label before the pane layout is measured;
+            // ComboBox's intrinsic width must not stretch the entire tool page.
+            let preferred = layout::button_width(ui, "Choose an SSH connection")
+                + ui.spacing().icon_width
+                + ui.spacing().icon_spacing;
+            let width = preferred
+                .max(ui.spacing().combo_width)
+                .min(ui.available_width())
+                .max(1.);
+            let selector = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(width, layout::control_height(ui)),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        crate::keyboard::ComboBox::new(("host-tool", panel), "Host selection")
+                            .selected_text(&label)
+                            .width(width)
+                            .truncate()
+                            .show_ui(ui, |ui| {
+                                if panel == Panel::Monitor {
+                                    let local = crate::keyboard::button(ui, "This computer");
+                                    ui_probe::button(ui, "monitor-host-local", &local);
+                                    if local.clicked() {
+                                        self.select_monitor_host(None);
+                                        ui.close();
+                                    }
+                                }
+                                if let Some(remote) = &remote {
+                                    let choose = ui.add_enabled(
+                                        panel != Panel::Transfers || self.project_ready(),
+                                        crate::keyboard::Button::new(format!(
+                                            "SSH · {}",
+                                            remote.profile.endpoint()
+                                        )),
+                                    );
+                                    ui_probe::button(
+                                        ui,
+                                        if panel == Panel::Monitor {
+                                            "monitor-host-ssh"
+                                        } else {
+                                            "transfer-host-ssh"
+                                        },
+                                        &choose,
+                                    );
+                                    if choose.clicked() {
+                                        if panel == Panel::Monitor {
+                                            self.select_monitor_host(Some(remote.clone()));
+                                        } else {
+                                            self.bind_project_transfers();
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                                if crate::keyboard::button(ui, "Manage connections…").clicked() {
+                                    self.show_connections(ctx);
+                                    ui.close();
+                                }
+                            })
+                    },
+                )
+                .inner;
+            ui_probe::button(
+                ui,
+                &format!("host-selector:{panel:?}"),
+                &selector.response.on_hover_text(label),
+            );
             if panel == Panel::Transfers {
                 let selected = self.host_tools.transfer_remote.clone();
                 let same_project_host = selected

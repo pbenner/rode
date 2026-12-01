@@ -158,48 +158,20 @@ impl EditorApp {
                         }
                     }
                 });
-            // Allocate the action menu first. ComboBox::width is a minimum,
-            // so its label must be laid out inside the actual remaining space.
+            // All three rows share one field column and one action column.
+            // Measure once, so theme metrics and narrow panes cannot stagger
+            // the location, path and filter edges independently.
+            let control = egui::vec2(height.max(24.), height);
+            let actions_width = 2. * control.x + spacing.x;
+            let field_width = (ui.available_width() - actions_width - spacing.x).max(1.);
             ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let icon_id = ui.next_auto_id().with("folder-actions-icon");
-                    let button =
-                        egui::Button::new(egui::Atom::custom(icon_id, egui::Vec2::splat(16.)))
-                            .min_size(egui::vec2(28., 26.));
-                    let (response, _) = crate::keyboard::MenuButton::from_button(
-                        button,
-                        "Folder actions",
-                    )
-                    .ui(ui, |ui| {
-                        if crate::keyboard::button(ui, "Home").clicked() {
-                            browse = Some("~".into());
-                            ui.close();
-                        }
-                        if crate::keyboard::button(ui, "Refresh").clicked() {
-                            browse = Some(pane.browser.directory.clone());
-                            ui.close();
-                        }
-                        if let Some(action) = pane_actions(ui, pane, side, writable, paste) {
-                            operation = Some((action, selected_entries(pane)));
-                        }
-                    });
-                    ui_probe::button(ui, &format!("transfer-actions:{side}"), &response);
-                    Icon::More.paint(
-                        ui.painter(),
-                        egui::Rect::from_center_size(
-                            response.rect.center(),
-                            egui::Vec2::splat(16.),
-                        ),
-                        palette.muted,
-                    );
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::Vec2::splat(20.), Sense::hover());
-                        (if local { Icon::Files } else { Icon::Remote }).paint(
-                            ui.painter(),
-                            rect,
-                            palette.accent,
-                        );
+                // ComboBox::width is a minimum. Its containing UI must also
+                // constrain long host labels to the shared field column.
+                ui.allocate_ui_with_layout(
+                    egui::vec2(field_width, height),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.spacing_mut().interact_size.y = height;
                         let label = if local {
                             "This computer".to_owned()
                         } else {
@@ -209,8 +181,8 @@ impl EditorApp {
                             ("transfer-location", side.index()),
                             "Pane location",
                         )
-                        .selected_text(label)
-                        .width(ui.available_width().max(1.))
+                        .selected_text(&label)
+                        .width(field_width)
                         .truncate()
                         .show_ui(ui, |ui| {
                             for (value, label, name, enabled) in [
@@ -233,27 +205,41 @@ impl EditorApp {
                         ui_probe::button(
                             ui,
                             &format!("transfer-location:{side}"),
-                            &selector.response,
+                            &selector.response.on_hover_text(label),
                         );
-                    });
+                    },
+                );
+                let icon_id = ui.next_auto_id().with("folder-actions-icon");
+                let button = egui::Button::new(egui::Atom::custom(icon_id, egui::Vec2::splat(16.)))
+                    .min_size(egui::vec2(actions_width, height));
+                let (response, _) = crate::keyboard::MenuButton::from_button(
+                    button,
+                    "Folder actions",
+                )
+                .ui(ui, |ui| {
+                    if crate::keyboard::button(ui, "Home").clicked() {
+                        browse = Some("~".into());
+                        ui.close();
+                    }
+                    if crate::keyboard::button(ui, "Refresh").clicked() {
+                        browse = Some(pane.browser.directory.clone());
+                        ui.close();
+                    }
+                    if let Some(action) = pane_actions(ui, pane, side, writable, paste) {
+                        operation = Some((action, selected_entries(pane)));
+                    }
                 });
+                ui_probe::button(ui, &format!("transfer-actions:{side}"), &response);
+                Icon::More.paint(
+                    ui.painter(),
+                    egui::Rect::from_center_size(response.rect.center(), egui::Vec2::splat(16.)),
+                    palette.muted,
+                );
             });
             ui.add_space(3.);
             ui.horizontal(|ui| {
-                let up = ui.add_enabled(
-                    !pane.browser.loading,
-                    IconButton::toolbar(Icon::ChevronUp, "Parent folder"),
-                );
-                ui_probe::button(ui, &format!("transfer-Up:{side}"), &up);
-                if up.clicked() {
-                    browse = Some(file_browser::parent(&pane.browser.directory));
-                }
-                let go_width = 28.;
                 let path = ui.add_sized(
-                    [
-                        (ui.available_width() - go_width - ui.spacing().item_spacing.x).max(20.),
-                        layout::control_height(ui),
-                    ],
+                    [field_width, height],
                     crate::keyboard::named(
                         "Folder path",
                         egui::TextEdit::singleline(&mut pane.browser.location)
@@ -267,9 +253,17 @@ impl EditorApp {
                     &path,
                     &pane.browser.location,
                 );
+                let up = ui.add_enabled(
+                    !pane.browser.loading,
+                    IconButton::toolbar(Icon::ChevronUp, "Parent folder").min_size(control),
+                );
+                ui_probe::button(ui, &format!("transfer-Up:{side}"), &up);
+                if up.clicked() {
+                    browse = Some(file_browser::parent(&pane.browser.directory));
+                }
                 let go = ui.add_enabled(
                     !pane.browser.loading,
-                    IconButton::toolbar(Icon::ChevronRight, "Go to folder"),
+                    IconButton::toolbar(Icon::ChevronRight, "Go to folder").min_size(control),
                 );
                 ui_probe::button(ui, &format!("transfer-Go:{side}"), &go);
                 if go.clicked() || path.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -278,12 +272,8 @@ impl EditorApp {
             });
             let query = ui
                 .horizontal(|ui| {
-                    let controls = 2. * 24. + 2. * ui.spacing().item_spacing.x;
                     let query = ui.add_sized(
-                        [
-                            (ui.available_width() - controls).max(20.),
-                            layout::control_height(ui),
-                        ],
+                        [field_width, height],
                         crate::keyboard::named(
                             "Filter files",
                             egui::TextEdit::singleline(&mut pane.query)
@@ -295,8 +285,11 @@ impl EditorApp {
                         (file_browser::View::List, Icon::List, "List view", "list"),
                         (file_browser::View::Icons, Icon::Grid, "Icon view", "icons"),
                     ] {
-                        let button =
-                            ui.add(IconButton::toolbar(icon, label).selected(pane.view == view));
+                        let button = ui.add(
+                            IconButton::toolbar(icon, label)
+                                .min_size(control)
+                                .selected(pane.view == view),
+                        );
                         ui_probe::button(ui, &format!("transfer-view-{name}:{side}"), &button);
                         if button.clicked() {
                             pane.view = view;

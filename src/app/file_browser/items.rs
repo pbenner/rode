@@ -1,5 +1,5 @@
-//! Shared file-item visuals. Checked selection owns the fill; the keyboard
-//! cursor uses an outline so deselected files never retain selection colors.
+//! Shared file-item visuals. Folders retain a quiet themed background; checked
+//! selection owns the stronger fill and border. Keyboard focus uses an outline.
 use super::*;
 
 // File rows own their border gutter, independent of ordinary button styling.
@@ -53,11 +53,13 @@ pub(super) fn show(
         View::List => {
             let check_id = ui.next_auto_id().with("file-check");
             let icon_id = ui.next_auto_id().with("file-icon");
-            let label = if selected {
-                RichText::new(&entry.name).color(ui.visuals().text_color())
-            } else {
-                RichText::new(&entry.name)
-            };
+            let mut label = RichText::new(&entry.name);
+            if entry.dir {
+                label = label.strong();
+            }
+            if selected {
+                label = label.color(ui.visuals().text_color());
+            }
             // A frameless Button removes its padding, putting the check mark
             // on the outline. Lay out inset contents inside the same full-row
             // hit target, and include that padding in the virtual row height.
@@ -74,13 +76,7 @@ pub(super) fn show(
             .min_size(size)
             .allocate(ui);
             let visuals = ui.style().interact_selectable(&prepared.response, selected);
-            let fill = if selected {
-                selection_fill(ui.visuals())
-            } else if prepared.response.hovered() || prepared.response.is_pointer_button_down_on() {
-                visuals.weak_bg_fill
-            } else {
-                egui::Color32::TRANSPARENT
-            };
+            let fill = item_fill(ui, &prepared.response, entry.dir, selected, view);
             prepared.frame = prepared.frame.fill(fill).corner_radius(6);
             prepared.fallback_text_color = visuals.text_color();
             let output = prepared.paint(ui);
@@ -93,6 +89,8 @@ pub(super) fn show(
                     rect,
                     if selected {
                         visuals.text_color()
+                    } else if entry.dir {
+                        ui.visuals().selection.stroke.color
                     } else {
                         ui.visuals().weak_text_color()
                     },
@@ -126,6 +124,39 @@ pub(super) fn show(
         );
     }
     response
+}
+
+/// Folder identity remains visible at rest and on hover. Use the same theme
+/// accent as its icon, with less tint than the checked-selection surface.
+fn item_fill(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    directory: bool,
+    selected: bool,
+    view: View,
+) -> egui::Color32 {
+    let visuals = ui.visuals();
+    if selected {
+        return selection_fill(visuals);
+    }
+    let hovered = response.hovered() || response.is_pointer_button_down_on();
+    if directory {
+        let tint = match (visuals.dark_mode, hovered) {
+            (true, false) => 0.14,
+            (true, true) => 0.20,
+            (false, false) => 0.08,
+            (false, true) => 0.12,
+        };
+        visuals
+            .faint_bg_color
+            .lerp_to_gamma(visuals.selection.stroke.color.to_opaque(), tint)
+    } else if hovered {
+        ui.style().interact(response).weak_bg_fill
+    } else if view == View::Icons {
+        visuals.faint_bg_color
+    } else {
+        egui::Color32::TRANSPARENT
+    }
 }
 
 /// Use the theme accent at a stronger surface tint than text selection. The
@@ -181,14 +212,7 @@ fn tile(
         return response;
     }
     let visuals = ui.style().interact_selectable(&response, selected);
-    let hovered = response.hovered() || response.is_pointer_button_down_on();
-    let fill = if selected {
-        selection_fill(ui.visuals())
-    } else if hovered {
-        visuals.weak_bg_fill
-    } else {
-        ui.visuals().faint_bg_color
-    };
+    let fill = item_fill(ui, &response, entry.dir, selected, View::Icons);
     ui.painter().rect(
         rect.shrink(0.5),
         8,
@@ -213,7 +237,15 @@ fn tile(
         egui::pos2(rect.center().x, rect.top() + 34.),
         egui::Vec2::splat((rect.width() - 62.).clamp(24., 42.)),
     );
-    icon(entry).paint(ui.painter(), icon_rect, text_color);
+    icon(entry).paint(
+        ui.painter(),
+        icon_rect,
+        if entry.dir && !selected {
+            ui.visuals().selection.stroke.color
+        } else {
+            text_color
+        },
+    );
     let font = egui::TextStyle::Body.resolve(ui.style());
     let mut job = egui::text::LayoutJob::simple(
         entry.name.clone(),

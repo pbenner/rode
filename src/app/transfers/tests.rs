@@ -210,6 +210,21 @@ fn compact_and_scaled_browsers_keep_separate_nonoverlapping_controls() {
         (850., 560., 1.5, file_browser::View::Icons),
     ] {
         let (mut app, ctx) = app();
+        app.workspace
+            .as_mut()
+            .unwrap()
+            .remote
+            .as_mut()
+            .unwrap()
+            .profile
+            .host = "a-long-cluster-login-hostname-".repeat(16);
+        app.bind_project_transfers();
+        app.transfers.panes[Side::Right]
+            .browser
+            .loaded(files::Response {
+                path: "/remote".into(),
+                ..Default::default()
+            });
         for pane in app.transfers.panes.iter_mut() {
             pane.view = view;
         }
@@ -270,6 +285,12 @@ fn compact_and_scaled_browsers_keep_separate_nonoverlapping_controls() {
             );
             let path = rect(&format!("transfer-path:{side}"));
             let filter = rect(&format!("transfer-filter:{side}"));
+            for field in [&selector, &filter] {
+                assert!(
+                    (field[0] - path[0]).abs() <= 1. && (field[2] - path[2]).abs() <= 1.,
+                    "Location, path and filter columns are not aligned: {snapshot}"
+                );
+            }
             let drop = rect(&format!("transfer-drop:{side}"));
             let action = rect(copy);
             assert!(

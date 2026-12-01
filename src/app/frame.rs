@@ -13,8 +13,8 @@ pub(super) const ACTIVITY: [Command; 5] = [
     Command::Explorer,
     Command::Connections,
     Command::Sidebar,
-    Command::Panel(Panel::Monitor),
     Command::Panel(Panel::Transfers),
+    Command::Panel(Panel::Monitor),
 ];
 
 impl EditorApp {
