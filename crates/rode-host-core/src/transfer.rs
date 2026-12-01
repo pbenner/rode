@@ -185,6 +185,98 @@ impl Session {
             Request::Stat { path: value } => {
                 reply.entry = inspect(&path(value)?)?;
             }
+            Request::Move {
+                path: value,
+                destination,
+                version: expected,
+            } => {
+                let source = path(value)?;
+                let destination = path(destination)?;
+                let (parent, name) = anchored_parent(&source)?;
+                let file = open_at(&parent, &name, libc::O_RDONLY)?;
+                let metadata = file.metadata()?;
+                ensure!(
+                    (metadata.is_file() || metadata.is_dir()) && version(&metadata) == *expected,
+                    "Move source changed; refresh and retry"
+                );
+                ensure!(
+                    source != destination && !destination.starts_with(&source),
+                    "Cannot move an entry into itself"
+                );
+                let (target, leaf) = anchored_parent(&destination)?;
+                #[cfg(target_os = "linux")]
+                {
+                    let result = unsafe {
+                        libc::syscall(
+                            libc::SYS_renameat2,
+                            parent.as_raw_fd(),
+                            name.as_ptr(),
+                            target.as_raw_fd(),
+                            leaf.as_ptr(),
+                            libc::RENAME_NOREPLACE,
+                        )
+                    };
+                    if result == 0 {
+                        reply.path = destination.to_string_lossy().into();
+                    } else {
+                        let error = std::io::Error::last_os_error();
+                        if !matches!(
+                            error.raw_os_error(),
+                            Some(libc::EXDEV | libc::ENOSYS | libc::EINVAL)
+                        ) {
+                            return Err(error.into());
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = (target, leaf);
+            }
+            Request::RemoveSource {
+                path: value,
+                version: expected,
+                directory,
+            } => {
+                let source = path(value)?;
+                let (parent, name) = anchored_parent(&source)?;
+                let file = open_at(&parent, &name, libc::O_RDONLY)?;
+                let metadata = file.metadata()?;
+                let actual = version(&metadata);
+                let matches = if *directory {
+                    metadata.is_dir() && actual.split(':').take(2).eq(expected.split(':').take(2))
+                } else {
+                    metadata.is_file() && actual == *expected
+                };
+                ensure!(
+                    matches,
+                    "Source changed after copying; the copied destination and source were kept"
+                );
+                let mut current: libc::stat = unsafe { std::mem::zeroed() };
+                ensure!(
+                    unsafe {
+                        libc::fstatat(
+                            parent.as_raw_fd(),
+                            name.as_ptr(),
+                            &mut current,
+                            libc::AT_SYMLINK_NOFOLLOW,
+                        )
+                    } == 0
+                        && current.st_ino == metadata.ino()
+                        && current.st_dev == metadata.dev(),
+                    "Move source was replaced; source preserved"
+                );
+                ensure!(
+                    unsafe {
+                        libc::unlinkat(
+                            parent.as_raw_fd(),
+                            name.as_ptr(),
+                            if *directory { libc::AT_REMOVEDIR } else { 0 },
+                        )
+                    } == 0,
+                    "Could not remove copied source {}: {}",
+                    source.display(),
+                    std::io::Error::last_os_error()
+                );
+            }
             Request::List { path: value } => {
                 let directory = path(value)?.canonicalize()?;
                 ensure!(fs::metadata(&directory)?.is_dir(), "Not a directory");

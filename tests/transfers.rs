@@ -144,10 +144,27 @@ fn policy(backend: rode::sandbox::Backend, capability: &str, required: &str) {
         .unwrap();
     peer.request(Request::OpenRead {
         path: file.to_string_lossy().into(),
-        version: entry.version,
+        version: entry.version.clone(),
     })
     .unwrap();
     assert!(!peer.request(Request::Read).unwrap().data.is_empty());
+    assert!(
+        peer.request(Request::Move {
+            path: file.to_string_lossy().into(),
+            destination: project.join("moved.txt").to_string_lossy().into(),
+            version: entry.version.clone(),
+        })
+        .is_err()
+    );
+    assert!(
+        peer.request(Request::RemoveSource {
+            path: file.to_string_lossy().into(),
+            version: entry.version.clone(),
+            directory: false,
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"allowed");
     assert!(
         peer.request(Request::OpenWrite {
             path: project.join("blocked").to_string_lossy().into(),

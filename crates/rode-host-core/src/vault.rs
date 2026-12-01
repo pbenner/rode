@@ -44,6 +44,9 @@ impl Drop for CoveredDirectory {
 pub struct Settings {
     /// Encrypted backing directory on the selected host.
     pub cipherdir: String,
+    /// Optional decrypted mount folder on the same host. Blank uses private
+    /// temporary storage, or reuses this vault's already verified active mount.
+    pub mountpoint: String,
     /// Installed gocryptfs executable on that host.
     pub program: String,
     /// Optional installed normal-unmount executable override.
@@ -53,6 +56,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             cipherdir: String::new(),
+            mountpoint: String::new(),
             program: "gocryptfs".into(),
             unmount_program: String::new(),
         }
@@ -66,10 +70,19 @@ impl Settings {
             "Choose an encrypted folder and gocryptfs executable."
         );
         ensure!(
-            [&self.cipherdir, &self.program, &self.unmount_program]
-                .into_iter()
-                .all(|s| s.len() <= 4096 && !s.contains('\0')),
+            [
+                &self.cipherdir,
+                &self.mountpoint,
+                &self.program,
+                &self.unmount_program
+            ]
+            .into_iter()
+            .all(|s| s.len() <= 4096 && !s.contains('\0')),
             "Invalid encrypted-project path or executable."
+        );
+        ensure!(
+            self.mountpoint.is_empty() || crate::files::expand_home(&self.mountpoint).is_absolute(),
+            "The decrypted mount folder must be an absolute or ~/ path."
         );
         Ok(())
     }
@@ -276,11 +289,94 @@ fn prepare_mountpoint(point: &Path, name: &str, table: &str) -> Result<()> {
     if !point.exists() {
         private_directory(point)?;
     }
+    let meta = fs::symlink_metadata(point)?;
     ensure!(
-        !fs::symlink_metadata(point)?.file_type().is_symlink(),
-        "The decrypted mountpoint cannot be a symlink."
+        meta.is_dir() && !meta.file_type().is_symlink() && meta.uid() == unsafe { libc::geteuid() },
+        "The decrypted mount folder must be a directory owned by this user, without symlinks."
     );
+    // Refuse existing data before changing permissions. A previously locked
+    // RODE mount has mode 000; open() checks it again under the covered guard.
+    if meta.mode() & 0o777 != 0 {
+        ensure!(
+            fs::read_dir(point)?.next().is_none(),
+            "The decrypted mount folder must be empty."
+        );
+    }
     Ok(())
+}
+
+/// Discover by the storage identity rather than its old default path. All
+/// windows still share one coordination lock, including callers using defaults
+/// to recover a custom mount after a crash. Never move a live filesystem.
+fn mountpoint(
+    settings: &Settings,
+    runtime: &Path,
+    cipher: &Path,
+    name: &str,
+    table: &str,
+) -> Result<PathBuf> {
+    let requested = if settings.mountpoint.is_empty() {
+        None
+    } else {
+        let path = crate::files::expand_home(&settings.mountpoint);
+        ensure!(
+            !path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir)),
+            "The decrypted mount folder cannot contain '..'."
+        );
+        let leaf = path
+            .file_name()
+            .context("Choose a separate, empty mount folder")?;
+        let parent = path
+            .parent()
+            .context("Choose a mount folder with an existing parent")?
+            .canonicalize()
+            .context("Cannot open the mount folder's parent")?;
+        Some(parent.join(leaf))
+    };
+    let mut existing = None;
+    let storage_name = format!(
+        "rode-gocryptfs-{}",
+        crate::files::digest(cipher.to_string_lossy().as_bytes())
+    );
+    for entry in mount_entries(table).filter(|entry| entry.kind == "fuse.gocryptfs") {
+        let source = decode_mount(entry.source);
+        // A matching backing store is not enough to share leases: another
+        // runtime root (or an older coordinator) has different lock files.
+        if source == storage_name || source.starts_with(&format!("{storage_name}-")) {
+            ensure!(
+                source == name,
+                "This encrypted storage is unlocked by another RODE coordinator. Lock it using the original window before reopening."
+            );
+        }
+        if source != name {
+            continue;
+        }
+        let point = PathBuf::from(decode_mount(entry.point));
+        ensure!(
+            existing.as_ref().is_none_or(|old| *old == point),
+            "This encrypted storage has multiple mount locations; lock them before reopening."
+        );
+        existing = Some(point);
+    }
+    let point = if let Some(existing) = existing {
+        ensure!(
+            requested
+                .as_ref()
+                .is_none_or(|requested| *requested == existing),
+            "This encrypted project is already unlocked at {}. Lock it before choosing another mount folder.",
+            existing.display()
+        );
+        existing
+    } else {
+        requested.unwrap_or_else(|| runtime.join("plain"))
+    };
+    ensure!(
+        !point.starts_with(cipher) && !cipher.starts_with(&point),
+        "Encrypted storage and its mount folder must be separate, without containing each other."
+    );
+    Ok(point)
 }
 impl Mount {
     fn new(settings: Settings, create: bool) -> Result<Self> {
@@ -300,14 +396,15 @@ impl Mount {
         let base = base.canonicalize()?;
         let runtime = base.join(&digest);
         private_directory(&runtime)?;
-        let mountpoint = runtime.join("plain");
-        let name = format!("rode-gocryptfs-{digest}");
-        prepare_mountpoint(&mountpoint, &name, &mount_table("/proc/self/mountinfo")?)?;
-        Ok(Self {
+        let name = format!(
+            "rode-gocryptfs-{digest}-{}",
+            crate::files::digest(runtime.to_string_lossy().as_bytes())
+        );
+        let mut mount = Self {
             settings,
             info: Info {
                 cipherdir: cipher.to_string_lossy().into(),
-                mountpoint: mountpoint.to_string_lossy().into(),
+                mountpoint: String::new(),
             },
             name,
             runtime,
@@ -315,7 +412,23 @@ impl Mount {
             directory: None,
             attempted: false,
             proc: "/proc".into(),
-        })
+        };
+        let _operation = mount.operation()?;
+        mount.prepare()?;
+        Ok(mount)
+    }
+    fn prepare(&mut self) -> Result<()> {
+        let table = mount_table(self.proc.join("self/mountinfo"))?;
+        let point = mountpoint(
+            &self.settings,
+            &self.runtime,
+            Path::new(&self.info.cipherdir),
+            &self.name,
+            &table,
+        )?;
+        prepare_mountpoint(&point, &self.name, &table)?;
+        self.info.mountpoint = point.to_string_lossy().into();
+        Ok(())
     }
     fn lock_file(&self, name: &str) -> Result<File> {
         let file = OpenOptions::new()
@@ -389,6 +502,8 @@ impl Mount {
     }
     fn open(&mut self, password: &str, create: bool) -> Result<()> {
         let _operation = self.operation()?;
+        // A second window may have unlocked this storage since construction.
+        self.prepare()?;
         if self.mounted()?.is_some() {
             ensure!(
                 !create,
@@ -464,6 +579,10 @@ impl Mount {
     }
     fn release(&mut self, retain_on_failure: bool, close_shared: bool) -> Result<bool> {
         let _operation = self.operation()?;
+        if !self.attempted && self.lease.is_none() && self.directory.is_none() {
+            // Lock-only recovery must find mounts created while it was waiting.
+            self.prepare()?;
+        }
         self.directory = None;
         self.lease = None;
         let result = self.unmount_locked();
@@ -875,6 +994,7 @@ mod tests {
         assert!(error.contains("[redacted]"), "{error}");
         assert!(!error.contains("test-secret"));
         fs::remove_file(mount.runtime.join("views.lock")).ok();
+        fs::remove_file(mount.runtime.join("operation.lock")).unwrap();
         fs::remove_dir(&mount.info.mountpoint).unwrap();
         fs::remove_dir(&mount.runtime).unwrap();
     }
@@ -1016,6 +1136,7 @@ mod tests {
         crate::locking::lock(&second).unwrap();
         drop(second);
         fs::remove_file(mount.runtime.join("views.lock")).unwrap();
+        fs::remove_file(mount.runtime.join("operation.lock")).unwrap();
         fs::remove_dir(&mount.info.mountpoint).unwrap();
         fs::remove_dir(&mount.runtime).unwrap();
     }

@@ -250,7 +250,11 @@ fn installed_gocryptfs_initializes_and_mounts_when_fuse_is_available() {
     for headless in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let cipher = root.path().join("encrypted");
-        let open = request(&cipher, "gocryptfs", true);
+        let custom = root.path().join("decrypted project");
+        let mut open = request(&cipher, "gocryptfs", true);
+        if headless {
+            open.settings.mountpoint = custom.to_string_lossy().into();
+        }
         let mut first = Peer::new(&open, headless);
         let reply = first.next();
         let config = fs::read_to_string(cipher.join("gocryptfs.conf")).unwrap();
@@ -275,6 +279,9 @@ fn installed_gocryptfs_initializes_and_mounts_when_fuse_is_available() {
                     serde_json::to_string(&reply).unwrap()
                 );
             };
+            if headless {
+                assert_eq!(Path::new(&info.mountpoint), custom);
+            }
             let file = Path::new(&info.mountpoint).join("confidential.txt");
             files::local(&files::Request::Write {
                 path: file.to_string_lossy().into(),
@@ -391,6 +398,10 @@ fn installed_gocryptfs_initializes_and_mounts_when_fuse_is_available() {
         drop(first);
         // Password validation is independent of whether the kernel permits FUSE.
         let mut wrong = request(&cipher, "gocryptfs", false);
+        wrong
+            .settings
+            .mountpoint
+            .clone_from(&open.settings.mountpoint);
         wrong.password = "incorrect-password".into();
         let mut peer = Peer::new(&wrong, headless);
         let vault::Reply::Error { message } = peer.next() else {
@@ -401,6 +412,10 @@ fn installed_gocryptfs_initializes_and_mounts_when_fuse_is_available() {
             "{message}"
         );
         drop(peer);
+        if headless {
+            fs::set_permissions(&custom, fs::Permissions::from_mode(0o700)).unwrap();
+            fs::remove_dir(&custom).unwrap();
+        }
         cleanup_runtime(&cipher);
     }
 }

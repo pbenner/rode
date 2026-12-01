@@ -18,8 +18,7 @@ impl Files {
             .iter()
             .map(|entry| entry.path.as_str())
             .collect();
-        self.side != target
-            && self.generation == state.generation
+        self.generation == state.generation
             && state.panes[self.side].ready()
             && state.panes[target].ready()
             && self.token == state.panes[self.side].browser.token
@@ -95,15 +94,25 @@ impl EditorApp {
         let external = ui.input(|input| {
             !input.raw.hovered_files.is_empty() || !input.raw.dropped_files.is_empty()
         });
-        let valid = payload
-            .as_ref()
-            .is_some_and(|files| files.valid(&self.transfers, side))
-            || external && side == Side::Remote && self.transfers.panes[side].ready();
+        let valid = payload.as_ref().is_some_and(|files| {
+            files.valid(&self.transfers, side) && (files.side != side || folder.is_some())
+        }) || external
+            && self.transfers.panes[side].ready()
+            && self.transfer_endpoint(side).is_some();
+        let mode = if payload.is_some() && ctx.input(|i| i.modifiers.shift) {
+            copy::Mode::Move
+        } else {
+            copy::Mode::Copy
+        };
         if payload.is_none() && !external {
             return;
         }
         ctx.set_cursor_icon(if valid {
-            egui::CursorIcon::Copy
+            if mode == copy::Mode::Move {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::Copy
+            }
         } else {
             egui::CursorIcon::NotAllowed
         });
@@ -128,27 +137,51 @@ impl EditorApp {
             painter.with_clip_rect(banner.shrink(4.)).text(
                 banner.center(),
                 egui::Align2::CENTER_CENTER,
-                format!("Copy to {name}"),
+                format!("{} to {name}", mode.label()),
                 FontId::proportional(13.),
                 palette.text,
             );
             ui_probe::button(ui, &format!("transfer-drop-ready:{side}"), &zone);
+            if mode == copy::Mode::Move {
+                ui_probe::button(ui, &format!("transfer-drop-move:{side}"), &zone);
+            }
         }
         if valid && payload.is_some() && ctx.input(|i| i.pointer.any_released()) {
-            if let Some(files) = egui::DragAndDrop::take_payload::<Files>(ctx) {
-                self.queue_transfer_to(files.side, files.paths.clone(), destination, ctx);
+            if let Some(files) = egui::DragAndDrop::take_payload::<Files>(ctx)
+                && let Some(from) = self.transfer_endpoint(files.side)
+            {
+                self.queue_files(
+                    Intent {
+                        from,
+                        target: side,
+                        paths: files.paths.clone(),
+                        directory: destination,
+                        mode,
+                    },
+                    ctx,
+                );
             }
-        } else if external && side == Side::Remote && ctx.input(|i| !i.raw.dropped_files.is_empty())
-        {
+        } else if external && ctx.input(|i| !i.raw.dropped_files.is_empty()) {
             let files = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
             if valid {
                 match desktop_paths(&files) {
-                    Ok(paths) => self.queue_transfer_to(Side::Local, paths, destination, ctx),
+                    Ok(paths) => {
+                        self.queue_files(
+                            Intent {
+                                from: Endpoint::local(),
+                                target: side,
+                                paths,
+                                directory: destination,
+                                mode: copy::Mode::Copy,
+                            },
+                            ctx,
+                        );
+                    }
                     Err(error) => self.transfers.error = Some(error),
                 }
             } else {
                 self.transfers.error =
-                    Some("Choose a ready remote destination before dropping files.".into());
+                    Some("Choose a ready destination before dropping files.".into());
             }
         }
     }
@@ -174,10 +207,10 @@ impl EditorApp {
                     };
                     let label = ui.add(egui::Label::new(RichText::new(text).strong()).truncate());
                     ui_probe::button(ui, "transfer-dragging", &label);
-                    ui.weak(if files.side == Side::Local {
-                        "Copy to remote"
+                    ui.weak(if ctx.input(|i| i.modifiers.shift) {
+                        "Move · release over a folder"
                     } else {
-                        "Copy to this computer"
+                        "Copy · hold Shift to move"
                     });
                 });
             });

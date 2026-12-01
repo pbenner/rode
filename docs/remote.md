@@ -91,7 +91,7 @@ Agent and runtime views keep exclusive control while their attachment is live.
 ## File transfers
 
 Choose **File transfers** in the left rail or **Remote: File transfers** in the
-command palette. Select the connected SSH host using **Host**. The remote Explorer also
+command palette. Select the connected SSH host using **SSH connection**. The remote Explorer also
 offers **Download…** and **Upload here…**. The optional **File transfers** extension
 must be enabled; disabling it hides these controls and cancels its work.
 
@@ -101,8 +101,11 @@ that window, **Reattach to main window** in the icon's context menu, or the nati
 window close button. Browsed folders, checked files and queued/running copies stay
 with the same controller while the view moves.
 
-The view has independent, resizable **Local files** and **Remote files** panes,
-with vector file icons, a folder address bar, filtering and a compact activity tray.
+The file manager has two independent, resizable panes. Use each pane’s host selector
+to browse **This computer** or the selected **SSH** host. Both panes can be local,
+both can use the same SSH host, or one can be local and the other remote.
+Each pane has vector file icons, a folder address bar and filtering, with a
+shared compact activity tray.
 Use **List view** or **Icon view** beside each filter to choose compact rows or
 larger file tiles independently for the two panes. Switching views keeps checked
 files, the navigation cursor and the current folder. Tiles wrap into fewer columns
@@ -134,13 +137,14 @@ after a file operation.
 Drag files or folders to the opposite pane to copy them into that displayed
 folder, or drop onto a folder row to copy into that folder. Dragging a selected
 row copies the whole selection; dragging an unselected row copies just that item.
-A highlighted destination and copy cursor show valid targets. Escape cancels a
-drag, and dropping back on the source pane does nothing. A drag is rejected if
+Hold **Shift** while dropping to move instead. Drop onto a folder in either pane,
+or into the other pane’s displayed folder. A highlighted destination shows valid
+targets; **Escape** cancels a drag. A drag is rejected if
 its source listing or selected transfer scope changed. You can also drop local files/folders
-from your desktop file manager onto the remote pane to upload. Desktop drops
+from your desktop file manager onto either pane to copy. Desktop drops
 require actual local filesystem paths; virtual attachments are not supported.
 Every drop uses the same queue, filesystem policy and collision choices as the
-buttons; it always copies and leaves the source intact.
+buttons. External desktop drops always copy and leave their sources intact.
 
 Click rows to check several files/folders, or focus the list and use arrows,
 **Space** to check entries, and **Enter** to enter a directory. **Right** also opens
@@ -148,8 +152,12 @@ directories in List view; in Icon view, all four arrows move between tiles and
 **Backspace** opens the parent folder. Checked files have a prominent filled
 checkmark, an accent border and a tinted background in both views;
 the keyboard cursor has a separate outline, so clearing selection removes the fill.
-**Upload** copies selected local entries into the displayed remote directory;
-**Download** copies the other way. Entire directory trees and empty directories
+The **Copy** and **Move** buttons send selected entries to the opposite pane.
+Right-click entries for **Copy** or **Cut**, then right-click the destination’s
+empty space (or use its **···** menu) and choose **Paste**. With the file list
+focused, **Ctrl+C**, **Ctrl+X**, and **Ctrl+V** perform the same actions. The file
+clipboard survives folder navigation, so you can also paste into another folder
+in the same pane. A host or permissions reset clears it. Entire directory trees and empty directories
 are included. Symbolic links and special files are rejected rather than followed.
 
 The resizable **Activity** tray shows progress and average speed and supports cancellation,
@@ -170,9 +178,19 @@ project sandbox)** explicitly prepares ordinary user access to the selected SSH
 host, initially at its home folder; that scope survives project switches on the
 same connection. Opening the view or navigating application areas never widens
 permissions. The local browser uses this computer's normal permissions. A denied
-operation never retries outside its captured policy. Older helpers need the `streaming_file_transfers` capability.
+operation never retries outside its captured policy. Helpers need the
+`streaming_file_transfers` and `file_manager_moves` capabilities.
 
-Each file is staged beside its destination, checked for length/SHA-256 and
+Same-host moves use an atomic rename when the destination is absent and the
+filesystem supports it. Folder merges, replacements and cross-host/filesystem
+moves use verified copies. Sources are removed only after the batch’s copies
+succeed and their source identities still match; skipped entries stay at the
+source. Cleanup removes individual unchanged files and empty directories,
+never recursively deleting newly created source content. Unsaved source edits
+block moves. Completed moves update editor paths on the same host; moving away
+from the project host retains open buffers for Save As.
+
+Each copied file is staged beside its destination, checked for length/SHA-256 and
 published atomically. Cancellation or failure abandons the current stage; files
 already completed remain. A disconnect can lose the final acknowledgement, so
 check the destination before retrying. Switching projects cancels work using project permissions. Disconnecting the selected

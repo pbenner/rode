@@ -5,7 +5,7 @@ use super::{view::Field, *};
 pub(super) struct Picker {
     pub serial: u64,
     field: Field,
-    side: Side,
+    side: Location,
     pane: Pane,
     cancel: Arc<AtomicBool>,
     writable: bool,
@@ -80,7 +80,7 @@ impl EditorApp {
         };
         let path = if !draft.trim().is_empty() {
             draft.into()
-        } else if side == Side::Local {
+        } else if side == Location::Local {
             files::expand_home("~").to_string_lossy().into()
         } else {
             self.root()
@@ -211,7 +211,7 @@ impl EditorApp {
             .auto_shrink([false, true])
             .max_height((ctx.content_rect().height() - 80. - footer_height).max(20.))
             .show(ui, |ui| {
-                let host = ui.label(palette.tag(if picker.side == Side::Local {
+                let host = ui.label(palette.tag(if picker.side == Location::Local {
                     "This computer"
                 } else {
                     &host
@@ -220,7 +220,7 @@ impl EditorApp {
                     ui,
                     "share-picker-host",
                     &host,
-                    if picker.side == Side::Local {
+                    if picker.side == Location::Local {
                         "local"
                     } else {
                         "remote"
@@ -446,7 +446,7 @@ mod tests {
         Picker {
             serial: 1,
             field: Field::Source,
-            side: Side::Local,
+            side: Location::Local,
             pane,
             cancel: Arc::default(),
             writable: true,

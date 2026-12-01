@@ -410,3 +410,66 @@ fn closing_discovery_invalidates_replies_and_retains_the_inherited_access_draft(
     assert_eq!(picker.sandbox, sandbox::Options::default());
     assert!(!picker.matches(request.token, &request.path));
 }
+
+#[test]
+fn mount_browsing_preserves_the_storage_policy_and_rejects_replies_after_returning() {
+    let mut picker = State::default();
+    let options = sandbox::Options {
+        enabled: true,
+        project_read_only: true,
+        ..Default::default()
+    };
+    picker.open(true, "/cipher".into(), "/cipher".into(), options.clone());
+    picker.encrypted = true;
+    let storage_request = picker.begin("/cipher".into());
+    picker.choose_mount("/custom");
+    assert!(!picker.matches(storage_request.token, &storage_request.path));
+    assert!(picker.remote && picker.encrypted);
+    let mount_request = picker.begin("/custom".into());
+    picker.loaded(
+        Response {
+            path: "/custom".into(),
+            ..Default::default()
+        },
+        &options,
+        Some(Default::default()),
+    );
+    assert_eq!(picker.sandbox, options);
+    assert_eq!(picker.policy_path, "/cipher");
+    assert!(picker.finish_mount_choice());
+    assert!(!picker.matches(mount_request.token, &mount_request.path));
+    assert_eq!(picker.path, "/cipher");
+    assert_eq!(picker.sandbox, options);
+    assert!(picker.needs_load && !picker.loading);
+    assert!(!picker.finish_mount_choice());
+}
+
+#[test]
+fn mount_folder_selection_keeps_actions_visible_on_compact_and_scaled_windows() {
+    for (size, scale) in [(egui::vec2(850., 560.), 1.), (egui::vec2(640., 360.), 1.5)] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("ui.json");
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        ctx.set_zoom_factor(scale);
+        ui_probe::install_at(&ctx, state.clone());
+        app.encrypted_dialog_at("/cipher".into());
+        app.project_picker.choose_mount("/custom");
+        app.project_picker.needs_load = false;
+        for _ in 0..4 {
+            frame(&mut app, &ctx, &state, size, vec![]);
+        }
+        let snapshot = frame(&mut app, &ctx, &state, size, vec![]);
+        let select = control(&snapshot, "vault-mount-select");
+        let cancel = control(&snapshot, "vault-mount-cancel");
+        for rect in [select, cancel, control(&snapshot, "project-dialog-path")] {
+            assert!(
+                ctx.content_rect().contains_rect(rect),
+                "{size}/{scale}: {snapshot}"
+            );
+        }
+        assert!(!select.intersects(cancel));
+        assert!(!app.vaults.opening().busy());
+    }
+}

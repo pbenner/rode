@@ -171,11 +171,11 @@ impl EditorApp {
         ))
     }
 
-    fn shared_folder_endpoint(&self, side: Side) -> Option<Endpoint> {
+    fn shared_folder_endpoint(&self, side: Location) -> Option<Endpoint> {
         self.project_shared_folder_endpoint()
             .map(|remote| match side {
-                Side::Local => Endpoint::local(),
-                Side::Remote => remote,
+                Location::Local => Endpoint::local(),
+                Location::Ssh => remote,
             })
     }
 

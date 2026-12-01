@@ -146,6 +146,9 @@ impl EditorApp {
             .plan()
             .map(|plan| plan.root.clone())
     }
+    pub(super) fn transfer_host_selected(&self) -> bool {
+        self.host_tools.transfer_remote.is_some()
+    }
     pub(super) fn transfer_host_label(&self) -> String {
         self.host_tools
             .transfer_remote
@@ -314,7 +317,11 @@ impl EditorApp {
             .filter(|w| w.connected)
             .and_then(|w| w.remote.clone());
         ui.horizontal_wrapped(|ui| {
-            ui.weak("Host");
+            ui.weak(if panel == Panel::Monitor {
+                "Host"
+            } else {
+                "SSH connection"
+            });
             let label = if panel == Panel::Monitor {
                 self.monitor_host_label()
             } else {

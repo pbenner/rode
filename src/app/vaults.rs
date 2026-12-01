@@ -13,7 +13,7 @@ mod opening_tests;
 mod recovery_tests;
 
 mod view;
-pub(super) use view::Opening;
+pub(super) use view::{Opening, OpeningIntent};
 
 /// RAII count of captured operations that may still use the decrypted mount;
 /// dropping the last guard allows the lock sequence to proceed.
@@ -234,6 +234,7 @@ impl State {
         };
         let mut settings = self.settings.clone();
         settings.cipherdir = info.cipherdir.clone();
+        settings.mountpoint = info.mountpoint.clone();
         Ok((
             vault::Open {
                 settings,

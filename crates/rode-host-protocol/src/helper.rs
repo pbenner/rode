@@ -52,6 +52,7 @@ pub const CAPABILITIES: &[&str] = &[
     "explorer_mutations",
     "large_document_transfer",
     "streaming_file_transfers",
+    "file_manager_moves",
     "shared_folders",
     "agent_undo",
     "connection_heartbeats",
@@ -66,6 +67,8 @@ pub const CAPABILITIES: &[&str] = &[
     "private_vault_tmp",
     // Lock checks use mount IDs without requiring ptrace access to every process.
     "vault_mount_table_scan",
+    // Older coordinators silently ignore an explicitly selected mount folder.
+    "vault_custom_mountpoint",
 ];
 
 /// Metadata repeated in the live handshake after discovery and cache publication.
@@ -252,6 +255,18 @@ mod tests {
             info.validate(std::env::consts::OS, std::env::consts::ARCH, 11)
                 .unwrap_err()
                 .contains("private_vault_tmp")
+        );
+    }
+
+    #[test]
+    fn helpers_without_custom_vault_mounts_require_an_upgrade() {
+        let mut info = Info::current("test", 11);
+        info.capabilities
+            .retain(|cap| cap != "vault_custom_mountpoint");
+        assert!(
+            info.validate(std::env::consts::OS, std::env::consts::ARCH, 11)
+                .unwrap_err()
+                .contains("vault_custom_mountpoint")
         );
     }
 

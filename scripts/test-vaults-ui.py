@@ -25,6 +25,7 @@ from ui_harness import (
     screenshot,
     text,
     wait_for_effect,
+    wait_for_window,
 )
 
 wait_for = partial(wait_for_effect, timeout=15)
@@ -81,6 +82,8 @@ def run(remote=False):
         project, cipher = base / "plain-project", base / "encrypted"
         project.mkdir()
         cipher.mkdir()
+        mountpoint = base / "decrypted-mount"
+        mountpoint.mkdir()
         shortcut = project / "encrypted-from-explorer"
         shortcut.mkdir()
         (cipher / "gocryptfs.conf").write_text("fixture")
@@ -120,8 +123,8 @@ def run(remote=False):
             process = subprocess.Popen(args, env=environment, stdout=log, stderr=log)
             window = None
             try:
-                ui = project_ui(process, environment, project, log.name)
-                window = ui.window
+                window = wait_for_window(process, log.name)
+                ui = project_ui(process, environment, project, log.name, window=window)
                 command = ui.command
                 if not any(
                     control["name"] == "pane-Explorer" for control in ui.layout()["buttons"]
@@ -149,6 +152,26 @@ def run(remote=False):
                 ui.click("project-dialog-browse")
                 ui.control("project-dialog-ready")
                 ui.resize(1380, 900)
+                # Choose a decrypted destination through the same host browser,
+                # then cancel a second browse without losing either path.
+                ui.scroll_to_control("vault-mount-browse", over="project-dialog-encrypted")
+                ui.click("vault-mount-browse")
+                ui.control("vault-mount-ready")
+                ui.edit("project-dialog-path", str(mountpoint))
+                ui.click("project-dialog-browse")
+                ui.control("vault-mount-ready")
+                screenshot(window, label + "-mount-picker.png")
+                ui.click("vault-mount-select")
+                ui.control("project-dialog-ready")
+                ui.value("project-dialog-path-value", str(cipher))
+                ui.scroll_to_control("vault-mountpoint", over="project-dialog-encrypted")
+                ui.value("vault-mountpoint-value", str(mountpoint))
+                ui.click("vault-mount-browse")
+                ui.control("vault-mount-ready")
+                key("Escape")
+                ui.control("project-dialog-ready")
+                ui.scroll_to_control("vault-mountpoint", over="project-dialog-encrypted")
+                ui.value("vault-mountpoint-value", str(mountpoint))
                 ui.scroll_to_control("vault-password", over="project-dialog-encrypted")
                 ui.click("vault-password")
                 text("RODEUiSecret4821")

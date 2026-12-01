@@ -22,6 +22,9 @@ pub(super) struct State {
     pub encrypted: bool,
     selection: navigation::List,
     filter: String,
+    /// Storage draft retained while the same host browser chooses a mount
+    /// folder. Discovery tokens continue advancing across both views.
+    mount_storage: Option<String>,
 }
 
 /// A browse intent captures policy before later controls in the same frame edit it.
@@ -57,6 +60,9 @@ enum Intent {
         options: sandbox::Options,
     },
     Cancel,
+    ChooseMount,
+    MountSelected(String),
+    MountCancelled,
 }
 
 impl State {
@@ -124,7 +130,7 @@ impl State {
         submitted: &sandbox::Options,
         saved: Option<sandbox::Options>,
     ) {
-        if self.policy_path != response.path {
+        if self.mount_storage.is_none() && self.policy_path != response.path {
             if self.sandbox == *submitted
                 && let Some(saved) = saved
             {
@@ -136,6 +142,36 @@ impl State {
         self.entries = response.entries.into_iter().filter(|e| e.dir).collect();
         self.loading = false;
         self.error = None;
+    }
+
+    fn choose_mount(&mut self, mountpoint: &str) {
+        self.mount_storage = Some(self.path.clone());
+        self.change_browser(if mountpoint.is_empty() {
+            "~".into()
+        } else {
+            mountpoint.into()
+        });
+    }
+
+    /// Return without altering the storage, sandbox or secret drafts; replies
+    /// from the cancelled mount browser can never overwrite the restored path.
+    pub(super) fn finish_mount_choice(&mut self) -> bool {
+        let Some(storage) = self.mount_storage.take() else {
+            return false;
+        };
+        self.change_browser(storage);
+        true
+    }
+
+    fn change_browser(&mut self, path: String) {
+        self.invalidate();
+        self.path = path;
+        self.entries.clear();
+        self.selection = Default::default();
+        self.filter.clear();
+        self.error = None;
+        self.loading = false;
+        self.needs_load = true;
     }
 }
 
@@ -208,6 +244,20 @@ impl EditorApp {
                     self.project_picker.invalidate();
                     self.dialog = Dialog::None;
                 }
+                Intent::ChooseMount => {
+                    let mountpoint = self.vaults.opening().mountpoint().to_owned();
+                    self.project_picker.choose_mount(&mountpoint);
+                    self.dialog_focus = true;
+                }
+                Intent::MountSelected(path) => {
+                    if self.project_picker.finish_mount_choice() {
+                        self.vaults.opening().set_mountpoint(path);
+                        self.dialog_focus = true;
+                    }
+                }
+                Intent::MountCancelled => {
+                    self.project_picker.finish_mount_choice();
+                }
             }
         }
     }
@@ -238,6 +288,7 @@ impl EditorApp {
             .open(remote, path, String::new(), options);
         self.project_picker.encrypted = encrypted;
         self.vaults.opening().clear_credentials();
+        self.vaults.opening().set_mountpoint(String::new());
         self.dialog_focus = true;
     }
 }
@@ -254,6 +305,9 @@ impl State {
             show_hidden,
         } = form;
         let ctx = ui.ctx().clone();
+        if self.mount_storage.is_some() {
+            return self.mount_folder_ui(ui, palette, focus, show_hidden);
+        }
         let mut intents = Vec::new();
         let top = ui.cursor().min.y;
         let busy = opening.busy();
@@ -383,7 +437,11 @@ impl State {
                 ui_probe::button(ui, "project-dialog-encrypted", &encrypted);
                 if encrypted.changed() { opening.clear_credentials(); }
                 if self.encrypted {
-                    if opening.ui(ui) { intents.push(Intent::LockExisting { path: self.path.clone(), remote: self.remote, options: self.sandbox.clone() }); }
+                    match opening.ui(ui) {
+                        Some(vaults::OpeningIntent::LockExisting) => intents.push(Intent::LockExisting { path: self.path.clone(), remote: self.remote, options: self.sandbox.clone() }),
+                        Some(vaults::OpeningIntent::ChooseMount) => intents.push(Intent::ChooseMount),
+                        None => {}
+                    }
                     ui.add_space(12.);
                 }
                 ui.horizontal_wrapped(|ui| {
@@ -475,6 +533,67 @@ impl State {
         intents
     }
 
+    /// The mount destination uses the existing selected-host directory browser,
+    /// without exposing project-open or encryption actions during selection.
+    fn mount_folder_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: theme::Palette,
+        focus: &mut bool,
+        show_hidden: &mut bool,
+    ) -> Vec<Intent> {
+        let mut intents = Vec::new();
+        let ctx = ui.ctx().clone();
+        let top = ui.cursor().min.y;
+        ui.heading("Choose mount folder");
+        ui.label("Select a separate, empty folder for the decrypted project on the storage host.");
+        let (_, browse) = self.project_folder_path(ui, focus);
+        if let Some(path) = browse {
+            intents.push(Intent::Browse(self.begin(path)));
+        }
+        if let Some(error) = &self.error {
+            ui.add(egui::Label::new(RichText::new(error).color(palette.error)).truncate())
+                .on_hover_text(error);
+        }
+        let height = (ctx.content_rect().height()
+            - 88.
+            - (ui.cursor().min.y - top)
+            - layout::control_height(ui))
+        .max(1.);
+        egui::ScrollArea::vertical()
+            .id_salt("vault-mount-browser")
+            .max_height(height)
+            .min_scrolled_height(0.)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if let Some(path) = self.project_folder_browser(ui, &ctx, palette, show_hidden) {
+                    intents.push(Intent::Browse(self.begin(path)));
+                }
+            });
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            let cancel = crate::keyboard::button(ui, "Cancel");
+            ui_probe::button(ui, "vault-mount-cancel", &cancel);
+            if cancel.clicked() {
+                intents.push(Intent::MountCancelled);
+            }
+            let select = ui
+                .add_enabled_ui(
+                    !self.loading && self.error.is_none() && !self.path.trim().is_empty(),
+                    |ui| palette.primary(ui, "Use this folder"),
+                )
+                .inner;
+            ui_probe::button(ui, "vault-mount-select", &select);
+            if select.clicked() {
+                intents.push(Intent::MountSelected(self.path.clone()));
+            }
+        });
+        if !self.loading && self.error.is_none() && !self.needs_load {
+            ui_probe::button(ui, "vault-mount-ready", &ui.response());
+        }
+        intents
+    }
+
     fn project_folder_path(
         &mut self,
         ui: &mut egui::Ui,
@@ -487,6 +606,11 @@ impl State {
         }
         let height = layout::control_height(ui);
         let browse_width = layout::button_width(ui, "Browse");
+        let label = if self.mount_storage.is_some() {
+            "Decrypted mount folder"
+        } else {
+            "Project folder"
+        };
         let mut browse = None;
         let response = ui
             .horizontal(|ui| {
@@ -503,12 +627,12 @@ impl State {
                 let path = ui.add_sized(
                     [width, height],
                     crate::keyboard::named(
-                        "Project folder",
+                        label,
                         egui::TextEdit::singleline(&mut self.path)
                             .id(input_id)
                             .vertical_align(Align::Center)
                             .desired_width(f32::INFINITY)
-                            .hint_text("Project folder"),
+                            .hint_text(label),
                     ),
                 );
                 ui_probe::button(ui, "project-dialog-path", &path);

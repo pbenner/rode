@@ -1,6 +1,6 @@
 //! Shared-folder presentation. Rendering edits only its draft and emits explicit
 //! intents; mount controls, recipe admission and worker lifetimes stay in Sharing.
-use super::super::Side;
+use super::super::Location;
 use super::Row;
 use crate::{
     app::ui_probe,
@@ -20,10 +20,10 @@ impl View {
     }
     /// Resolve the field's host from its direction, never from the project or
     /// whichever transfer pane happened to be selected most recently.
-    pub(super) fn folder(&self, field: Field) -> (Side, &str) {
+    pub(super) fn folder(&self, field: Field) -> (Location, &str) {
         let source = match self.draft.direction {
-            Direction::LocalToRemote => Side::Local,
-            Direction::RemoteToLocal => Side::Remote,
+            Direction::LocalToRemote => Location::Local,
+            Direction::RemoteToLocal => Location::Ssh,
         };
         match field {
             Field::Source => (source, &self.draft.source),
@@ -48,8 +48,8 @@ mod tests {
     fn folder_fields_keep_their_direction_and_cancelled_forms_ignore_selections() {
         let mut view = View::default();
         for (direction, source, destination) in [
-            (Direction::LocalToRemote, Side::Local, Side::Remote),
-            (Direction::RemoteToLocal, Side::Remote, Side::Local),
+            (Direction::LocalToRemote, Location::Local, Location::Ssh),
+            (Direction::RemoteToLocal, Location::Ssh, Location::Local),
         ] {
             view.draft.direction = direction;
             assert_eq!(view.folder(Field::Source).0, source);

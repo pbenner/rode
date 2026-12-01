@@ -89,7 +89,10 @@ impl EditorApp {
                             },
                             &finished.result,
                         );
-                        if finished.failed && crate::keyboard::button(ui, "Retry…").clicked() {
+                        if finished.failed
+                            && !finished.job.paths.is_empty()
+                            && crate::keyboard::button(ui, "Retry…").clicked()
+                        {
                             retry = Some(index);
                         }
                     });
@@ -99,7 +102,7 @@ impl EditorApp {
                     && self.transfers.queue.is_empty()
                     && self.transfers.history.is_empty()
                 {
-                    ui.weak("Ready to transfer · drag files to the other pane, or select files and use Upload / Download.");
+                    ui.weak("Ready · drag to copy, Shift-drag to move, or use Copy / Cut / Paste.");
                 }
             });
         if let Some(index) = remove {

@@ -3,6 +3,7 @@
 //! work ownership; late listing/results cannot populate a different connection.
 use super::*;
 mod browser;
+mod clipboard;
 mod drag;
 mod operations;
 mod queue;
@@ -19,24 +20,24 @@ use rode_host_protocol::transfer::Request as TransferRequest;
 use std::sync::atomic::AtomicUsize;
 use std::{collections::VecDeque, sync::Mutex};
 
-/// Direction is part of a browser/drag intent, not an unchecked array index.
+/// Pane position is independent of the endpoint currently displayed there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Side {
-    Local,
-    Remote,
+    Left,
+    Right,
 }
 impl Side {
-    const ALL: [Self; 2] = [Self::Local, Self::Remote];
+    const ALL: [Self; 2] = [Self::Left, Self::Right];
     fn other(self) -> Self {
         match self {
-            Self::Local => Self::Remote,
-            Self::Remote => Self::Local,
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
         }
     }
     fn index(self) -> usize {
         match self {
-            Self::Local => 0,
-            Self::Remote => 1,
+            Self::Left => 0,
+            Self::Right => 1,
         }
     }
 }
@@ -47,7 +48,7 @@ impl std::fmt::Display for Side {
     }
 }
 
-/// Only a Side can select per-endpoint state; the pair retains local/remote order.
+/// Only a Side can select per-pane state.
 #[derive(Default)]
 struct Sides<T>([T; 2]);
 impl<T> Sides<T> {
@@ -91,6 +92,7 @@ impl Drop for Pending {
 
 #[derive(Default)]
 struct Pane {
+    location: Location,
     browser: file_browser::State,
     query: String,
     selected: HashSet<String>,
@@ -102,6 +104,20 @@ struct Pane {
     new_folder: String,
     creating: bool,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Location {
+    #[default]
+    Local,
+    Ssh,
+}
+impl Location {
+    fn other(self) -> Self {
+        match self {
+            Self::Local => Self::Ssh,
+            Self::Ssh => Self::Local,
+        }
+    }
+}
 impl Pane {
     fn ready(&self) -> bool {
         !self.browser.loading
@@ -110,6 +126,15 @@ impl Pane {
             && self.browser.directory == self.browser.location
     }
 }
+/// Captured source authority plus a destination validated against its current listing.
+struct Intent {
+    from: Endpoint,
+    target: Side,
+    paths: Vec<String>,
+    directory: String,
+    mode: copy::Mode,
+}
+
 struct Task {
     job: Job,
     label: String,
@@ -166,12 +191,19 @@ pub(super) struct State {
     refresh: Option<String>,
     file_form: Option<operations::Form>,
     file_operation: Option<operations::Running>,
+    clipboard: Option<clipboard::Files>,
 }
 impl Default for State {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
         Self {
-            panes: Default::default(),
+            panes: Sides([
+                Pane::default(),
+                Pane {
+                    location: Location::Ssh,
+                    ..Default::default()
+                },
+            ]),
             generation: 0,
             next: 0,
             send,
@@ -189,6 +221,7 @@ impl Default for State {
             refresh: None,
             file_form: None,
             file_operation: None,
+            clipboard: None,
         }
     }
 }
@@ -210,7 +243,7 @@ impl State {
                 .sum::<usize>();
         if self.queue.len() >= 32 || paths.len() > 10_000 || path_bytes > 16 * 1024 * 1024 {
             self.error =
-                Some("The transfer queue is full. Wait for queued copies to finish.".into());
+                Some("The transfer queue is full. Wait for queued transfers to finish.".into());
             return false;
         }
         self.queue.push_back(task);
@@ -233,6 +266,7 @@ impl State {
         self.rename.clear();
         self.remaining = false;
         self.file_form = None;
+        self.clipboard = None;
         if let Some(operation) = &self.file_operation {
             operation.cancel.store(true, Ordering::Release);
         }
@@ -246,10 +280,19 @@ impl State {
             pane.browser.loading = false;
             pane.selected.clear();
         }
-        self.panes[Side::Remote] = Pane {
-            view: self.panes[Side::Remote].view,
-            ..Default::default()
-        };
+        for pane in self
+            .panes
+            .iter_mut()
+            .filter(|pane| pane.location == Location::Ssh)
+        {
+            let token = pane.browser.token.wrapping_add(1);
+            *pane = Pane {
+                location: pane.location,
+                view: pane.view,
+                ..Default::default()
+            };
+            pane.browser.token = token;
+        }
     }
 }
 
@@ -287,10 +330,24 @@ fn list_directory(
 
 impl EditorApp {
     fn transfer_endpoint(&self, side: Side) -> Option<Endpoint> {
-        if side == Side::Local {
+        if self.transfers.panes[side].location == Location::Local {
             return Some(Endpoint::local());
         }
         self.transfer_host_endpoint()
+    }
+    fn transfer_location(&mut self, side: Side, location: Location) {
+        if self.transfers.panes[side].location == location {
+            return;
+        }
+        self.transfers.listings[side].store(true, Ordering::Release);
+        let pane = &mut self.transfers.panes[side];
+        let token = pane.browser.token.wrapping_add(1);
+        *pane = Pane {
+            location,
+            view: pane.view,
+            ..Default::default()
+        };
+        pane.browser.token = token;
     }
     fn transfer_list(
         &mut self,
@@ -337,30 +394,27 @@ impl EditorApp {
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         });
     }
-    fn queue_transfer(&mut self, side: Side, paths: Vec<String>, ctx: &egui::Context) {
-        let directory = self.transfers.panes[side.other()].browser.directory.clone();
-        self.queue_transfer_to(side, paths, directory, ctx);
-    }
-    /// Buttons and drops enter the same bounded queue, with destination authority
-    /// derived from a ready listing rather than from an arbitrary drag payload.
-    fn queue_transfer_to(
-        &mut self,
-        side: Side,
-        paths: Vec<String>,
-        directory: String,
-        ctx: &egui::Context,
-    ) {
+    /// Buttons, clipboard actions and drops enter the same bounded queue, with
+    /// destination authority derived from a ready listing rather than a payload.
+    fn queue_files(&mut self, intent: Intent, ctx: &egui::Context) -> bool {
+        let Intent {
+            from,
+            target: target_side,
+            paths,
+            directory,
+            mode,
+        } = intent;
         if paths.is_empty()
             || !self.panel_enabled(Panel::Transfers)
             || self.transfers.file_operation.is_some()
         {
-            return;
+            return false;
         }
-        let target = &self.transfers.panes[side.other()];
-        if !target.ready() || (side == Side::Remote && !self.transfers.panes[side].ready()) {
+        let target = &self.transfers.panes[target_side];
+        if !target.ready() {
             self.transfers.error =
-                Some("Finish browsing both folders before starting a copy.".into());
-            return;
+                Some("Finish browsing both folders before starting a transfer.".into());
+            return false;
         }
         if target.browser.directory != directory
             && !target
@@ -371,7 +425,7 @@ impl EditorApp {
         {
             self.transfers.error =
                 Some("The destination folder changed. Refresh and try again.".into());
-            return;
+            return false;
         }
         let mut paths = paths;
         paths.sort();
@@ -393,39 +447,31 @@ impl EditorApp {
             }
         }
         let paths = roots;
-        let target = side.other();
         if directory.is_empty() {
             self.transfers.error = Some("Choose a destination folder first.".into());
-            return;
+            return false;
         }
-        let Some(from) = self.transfer_endpoint(side) else {
-            return;
+        let Some(to) = self.transfer_endpoint(target_side) else {
+            return false;
         };
-        let Some(to) = self.transfer_endpoint(target) else {
-            return;
-        };
-        let label = format!(
-            "{} · {} selected",
-            if side == Side::Local {
-                "Upload"
-            } else {
-                "Download"
-            },
-            paths.len()
-        );
+        let label = format!("{} · {} selected", mode.label(), paths.len());
         let job = Job {
+            mode,
             from,
             to,
             paths,
             directory,
             protected: self.transfers.protected.clone(),
         };
-        self.transfers.enqueue(Task {
+        let queued = self.transfers.enqueue(Task {
             job,
             label,
             _work: self.vaults.work(),
         });
-        self.transfer_tick(ctx);
+        if queued {
+            self.transfer_tick(ctx);
+        }
+        queued
     }
     /// Refresh dirty-destination guards and drain replies even when the tab is hidden or disabled.
     pub(super) fn transfer_tick(&mut self, ctx: &egui::Context) {
@@ -433,6 +479,7 @@ impl EditorApp {
             self.transfers.file_form = None;
         }
         let mut mutations = Vec::new();
+        let mut moved = Vec::new();
         if self.transfers.running.is_some() || !self.transfers.queue.is_empty() {
             *self.transfers.protected.lock().unwrap() = self
                 .documents
@@ -480,7 +527,7 @@ impl EditorApp {
                         .as_ref()
                         .is_some_and(|running| running.id == id) =>
                 {
-                    let running = state.running.take().unwrap();
+                    let mut running = state.running.take().unwrap();
                     // Reset keeps this slot until cleanup finishes. Its result
                     // belongs to the previous connection and must not restore
                     // history or conflict state in the new workspace.
@@ -488,12 +535,29 @@ impl EditorApp {
                         continue;
                     }
                     let progress = running.progress.lock().unwrap();
+                    let changes = std::mem::take(&mut *progress.changes.lock().unwrap());
+                    if running.job.mode == copy::Mode::Move {
+                        running
+                            .job
+                            .paths
+                            .retain(|path| !changes.iter().any(|change| &change.source == path));
+                    }
+                    moved.push((running.job.from.clone(), changes));
                     let cancelled = running.cancel.load(Ordering::Acquire);
                     let failed = result.is_err() && !cancelled;
                     let message = match result {
                         Ok(()) => format!(
-                            "{} files copied · {} skipped · {}",
-                            progress.files,
+                            "{} files {} · {} skipped · {}",
+                            if running.job.mode == copy::Mode::Move {
+                                progress.moved
+                            } else {
+                                progress.files
+                            },
+                            if running.job.mode == copy::Mode::Move {
+                                "moved"
+                            } else {
+                                "copied"
+                            },
                             progress.skipped,
                             layout::bytes(progress.bytes)
                         ),
@@ -514,11 +578,9 @@ impl EditorApp {
                         failed,
                     });
                     state.history.truncate(12);
-                    if running.generation == state.generation {
-                        state.refresh = refresh;
-                        for pane in state.panes.iter_mut() {
-                            pane.browser.needs_load = true;
-                        }
+                    state.refresh = refresh;
+                    for pane in state.panes.iter_mut() {
+                        pane.browser.needs_load = true;
                     }
                     state.rename.clear();
                     state.remaining = false;
@@ -591,6 +653,41 @@ impl EditorApp {
         for (operation, completed) in mutations {
             self.finish_transfer_files(operation, completed, ctx);
         }
+        for (endpoint, changes) in moved {
+            if !changes.is_empty() && self.transfer_endpoint_on_project_host(&endpoint) {
+                self.finish_file_changes(
+                    changes.into_iter().map(|change| {
+                        let entry = Entry {
+                            name: ssh::display_name(&change.source).into(),
+                            path: change.source.clone(),
+                            dir: change.directory,
+                        };
+                        let mutation = match change.destination {
+                            Some(destination) => files::Mutation::Rename {
+                                path: change.source,
+                                destination,
+                            },
+                            None => files::Mutation::Remove {
+                                path: change.source,
+                            },
+                        };
+                        let path = match &mutation {
+                            files::Mutation::Rename { destination, .. } => destination.clone(),
+                            files::Mutation::Remove { path } => path.clone(),
+                            _ => unreachable!(),
+                        };
+                        (
+                            explorer::Change::from_mutation(entry, &mutation),
+                            Ok(files::Response {
+                                path,
+                                ..Default::default()
+                            }),
+                        )
+                    }),
+                    ctx,
+                );
+            }
+        }
     }
     /// Explorer entry points reuse this view and leave the project/chat/terminal roots intact.
     pub(super) fn open_transfers(
@@ -604,11 +701,18 @@ impl EditorApp {
         }
         if download.is_some() || upload_to.is_some() {
             self.bind_project_transfers();
+            self.transfer_location(Side::Left, Location::Local);
+            let location = if self.transfer_host_endpoint().is_some() {
+                Location::Ssh
+            } else {
+                Location::Local
+            };
+            self.transfer_location(Side::Right, location);
         }
         self.reveal_panel(Panel::Transfers, ctx);
         if let Some(directory) = upload_to {
-            self.transfers.panes[Side::Remote].browser.needs_load = true;
-            self.transfers.panes[Side::Remote].browser.location = directory;
+            self.transfers.panes[Side::Right].browser.needs_load = true;
+            self.transfers.panes[Side::Right].browser.location = directory;
         }
         if let Some(entry) = download {
             let directory = if entry.dir {
@@ -620,9 +724,9 @@ impl EditorApp {
                     .to_string_lossy()
                     .into_owned()
             };
-            self.transfers.panes[Side::Remote].browser.location = directory;
-            self.transfers.panes[Side::Remote].browser.needs_load = true;
-            self.transfers.panes[Side::Remote].reveal = Some(entry.path);
+            self.transfers.panes[Side::Right].browser.location = directory;
+            self.transfers.panes[Side::Right].browser.needs_load = true;
+            self.transfers.panes[Side::Right].reveal = Some(entry.path);
             self.transfers.error = None;
         }
     }

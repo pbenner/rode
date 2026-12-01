@@ -246,3 +246,78 @@ fn directory_replacement_cannot_redirect_a_transfer_or_its_cleanup() {
             .is_err()
     );
 }
+
+#[test]
+fn native_moves_refuse_stale_sources_and_occupied_destinations() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let destination = root.path().join("destination");
+    fs::write(&source, b"original").unwrap();
+    let stale = inspect(&source).unwrap().unwrap().version;
+    fs::write(&source, b"newer source").unwrap();
+    let mut session = Session::default();
+    let move_request = |version| Request::Move {
+        path: source.to_string_lossy().into(),
+        destination: destination.to_string_lossy().into(),
+        version,
+    };
+    assert!(session.request(&move_request(stale)).is_err());
+    let current = inspect(&source).unwrap().unwrap().version;
+    fs::write(&destination, b"keep destination").unwrap();
+    assert!(session.request(&move_request(current.clone())).is_err());
+    assert_eq!(fs::read(&source).unwrap(), b"newer source");
+    assert_eq!(fs::read(&destination).unwrap(), b"keep destination");
+    fs::remove_file(&destination).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        assert!(
+            !session
+                .request(&move_request(current))
+                .unwrap()
+                .path
+                .is_empty()
+        );
+        assert!(!source.exists());
+        assert_eq!(fs::read(destination).unwrap(), b"newer source");
+    }
+}
+
+#[test]
+fn move_cleanup_preserves_changed_files_symlinks_and_nonempty_directories() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    fs::create_dir(&source).unwrap();
+    let original_directory = inspect(&source).unwrap().unwrap().version;
+    let child = source.join("child");
+    fs::write(&child, b"original").unwrap();
+    let original = inspect(&child).unwrap().unwrap().version;
+    fs::write(&child, b"new edits").unwrap();
+    let mut session = Session::default();
+    let remove = |path: &Path, version, directory| Request::RemoveSource {
+        path: path.to_string_lossy().into(),
+        version,
+        directory,
+    };
+    assert!(
+        session
+            .request(&remove(&child, original.clone(), false))
+            .is_err()
+    );
+    assert_eq!(fs::read(&child).unwrap(), b"new edits");
+    assert!(
+        session
+            .request(&remove(&source, original_directory.clone(), true))
+            .is_err()
+    );
+    let link = source.join("link");
+    std::os::unix::fs::symlink(&child, &link).unwrap();
+    assert!(session.request(&remove(&link, original, false)).is_err());
+    assert_eq!(fs::read(&child).unwrap(), b"new edits");
+    fs::remove_file(link).unwrap();
+    let current = inspect(&child).unwrap().unwrap().version;
+    session.request(&remove(&child, current, false)).unwrap();
+    session
+        .request(&remove(&source, original_directory, true))
+        .unwrap();
+    assert!(!source.exists());
+}

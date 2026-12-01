@@ -3,6 +3,7 @@ use std::fs;
 
 fn job(source: &Path, destination: &Path) -> Job {
     Job {
+        mode: Mode::Copy,
         from: Endpoint::local(),
         to: Endpoint::local(),
         paths: vec![source.to_string_lossy().into()],
@@ -45,6 +46,16 @@ fn conflicting(
     cancelled: bool,
     dirty: bool,
 ) -> (tempfile::TempDir, Result<()>, Arc<Mutex<Progress>>) {
+    conflicting_mode(action, remaining, cancelled, dirty, Mode::Copy)
+}
+
+fn conflicting_mode(
+    action: Option<Action>,
+    remaining: bool,
+    cancelled: bool,
+    dirty: bool,
+    mode: Mode,
+) -> (tempfile::TempDir, Result<()>, Arc<Mutex<Progress>>) {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
     let destination = root.path().join("destination");
@@ -54,7 +65,8 @@ fn conflicting(
         fs::write(source.join("folder").join(name), b"new").unwrap();
         fs::write(destination.join("folder").join(name), b"original").unwrap();
     }
-    let job = job(&source.join("folder"), &destination);
+    let mut job = job(&source.join("folder"), &destination);
+    job.mode = mode;
     if dirty {
         job.protected
             .lock()
@@ -187,5 +199,103 @@ fn cancellation_and_dirty_destinations_keep_originals() {
         let directory = root.path().join("destination/folder");
         assert_eq!(fs::read(directory.join("a.txt")).unwrap(), b"original");
         assert_eq!(parts(&directory), 0);
+    }
+}
+
+#[test]
+fn moves_trees_with_native_renames_and_verified_copy_fallback() {
+    for native_moves in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let destination = root.path().join("destination");
+        fs::create_dir_all(source.join("empty")).unwrap();
+        fs::create_dir(&destination).unwrap();
+        fs::write(source.join("image.bin"), [0, 255, 17, 0]).unwrap();
+        let mut job = job(&source, &destination);
+        job.mode = Mode::Move;
+        let progress = Arc::new(Mutex::new(Progress::default()));
+        execute(job, Arc::default(), progress.clone(), native_moves).unwrap();
+        assert!(!source.exists());
+        assert_eq!(
+            fs::read(destination.join("source/image.bin")).unwrap(),
+            [0, 255, 17, 0]
+        );
+        assert!(destination.join("source/empty").is_dir());
+        assert_eq!(progress.lock().unwrap().moved, 1);
+    }
+}
+
+#[test]
+fn native_directory_moves_preserve_unsaved_editors_below_an_absent_destination() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let destination = root.path().join("destination");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&destination).unwrap();
+    fs::write(source.join("note.txt"), b"disk contents").unwrap();
+    let mut job = job(&source, &destination);
+    job.mode = Mode::Move;
+    // The destination was deleted externally while its dirty editor stayed
+    // open. Moving a tree there must not bypass normal per-file protection.
+    job.protected
+        .lock()
+        .unwrap()
+        .push(destination.join("source/note.txt").to_string_lossy().into());
+    assert!(run(job, Arc::default(), Arc::default()).is_err());
+    assert_eq!(fs::read(source.join("note.txt")).unwrap(), b"disk contents");
+    assert!(!destination.join("source").exists());
+}
+
+#[test]
+fn self_copies_descendant_moves_and_dirty_sources_fail_before_mutation() {
+    for mode in [Mode::Copy, Mode::Move] {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir_all(source.join("child")).unwrap();
+        fs::write(source.join("keep.txt"), b"keep").unwrap();
+        for destination in [root.path(), &source.join("child")] {
+            let mut job = job(&source, destination);
+            job.mode = mode;
+            assert!(run(job, Arc::default(), Arc::default()).is_err());
+            assert_eq!(fs::read(source.join("keep.txt")).unwrap(), b"keep");
+            assert!(!source.join("child/source").exists());
+        }
+        let destination = root.path().join("destination");
+        fs::create_dir(&destination).unwrap();
+        let mut job = job(&source, &destination);
+        job.mode = Mode::Move;
+        job.protected
+            .lock()
+            .unwrap()
+            .push(source.join("keep.txt").to_string_lossy().into());
+        assert!(run(job, Arc::default(), Arc::default()).is_err());
+        assert!(!destination.join("source").exists());
+        assert_eq!(fs::read(source.join("keep.txt")).unwrap(), b"keep");
+    }
+}
+
+#[test]
+fn move_merges_keep_skipped_sources_and_remove_only_completed_sources() {
+    for action in [Action::Skip, Action::Replace, Action::Rename(String::new())] {
+        let (root, result, _) =
+            conflicting_mode(Some(action.clone()), true, false, false, Mode::Move);
+        result.unwrap();
+        for name in ["a", "b"] {
+            let source = root.path().join(format!("source/folder/{name}.txt"));
+            let target = root.path().join(format!("destination/folder/{name}.txt"));
+            assert_eq!(source.exists(), matches!(action, Action::Skip));
+            assert_eq!(
+                fs::read(&target).unwrap(),
+                if matches!(action, Action::Replace) {
+                    b"new".as_slice()
+                } else {
+                    b"original".as_slice()
+                }
+            );
+        }
+        assert_eq!(
+            root.path().join("source/folder").exists(),
+            matches!(action, Action::Skip)
+        );
     }
 }

@@ -165,10 +165,12 @@ fn host_changes_clear_secrets_and_reject_late_folder_replies() {
     app.encrypted_dialog_at("/cipher".into());
     app.vaults.password = "remote-secret".into();
     app.vaults.confirmation = "remote-secret".into();
+    app.vaults.settings.mountpoint = "/remote-mount".into();
     let old = app.project_picker.begin("/cipher".into());
     app.select_project_dialog_host(false);
     assert!(!app.project_picker.remote && app.project_picker.encrypted);
     assert!(app.vaults.password.is_empty() && app.vaults.confirmation.is_empty());
+    assert!(app.vaults.settings.mountpoint.is_empty());
     let selected = app.project_picker.path.clone();
     app.workers
         .workspace(&ctx)

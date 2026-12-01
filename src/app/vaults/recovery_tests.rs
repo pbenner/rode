@@ -119,6 +119,7 @@ fn recovery_uses_retained_storage_and_only_the_matching_authenticated_ssh_host()
     app.vaults.active.as_mut().unwrap().remote = Some(original.clone());
     app.vaults.lost = true;
     app.vaults.settings.cipherdir = "/unrelated-picker-draft".into();
+    app.vaults.settings.mountpoint = "/unrelated-mount-draft".into();
     app.vaults.create = true;
     app.vaults.password = "draft-password".into();
     assert!(app.vaults.recovery_lock_request(None).is_err());
@@ -142,6 +143,7 @@ fn recovery_uses_retained_storage_and_only_the_matching_authenticated_ssh_host()
         .unwrap();
     assert_eq!(remote.unwrap().socket, replacement.socket);
     assert_eq!(request.settings.cipherdir, "/cipher");
+    assert_eq!(request.settings.mountpoint, "/plain");
     assert!(request.lock_only && !request.create && request.password.is_empty());
 }
 

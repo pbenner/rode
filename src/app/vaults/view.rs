@@ -8,6 +8,11 @@ pub(in crate::app) struct Opening<'a> {
     state: &'a mut State,
 }
 
+pub(in crate::app) enum OpeningIntent {
+    LockExisting,
+    ChooseMount,
+}
+
 impl State {
     pub(in crate::app) fn opening(&mut self) -> Opening<'_> {
         Opening { state: self }
@@ -34,11 +39,56 @@ impl Opening<'_> {
         self.state.confirmation.clear();
     }
 
+    pub(in crate::app) fn mountpoint(&self) -> &str {
+        &self.state.settings.mountpoint
+    }
+
+    pub(in crate::app) fn set_mountpoint(&mut self, path: String) {
+        self.state.settings.mountpoint = path;
+    }
+
     /// Render only encryption-specific inputs. Folder, host, sandbox selection
     /// and submission belong to the standard project picker.
-    pub(in crate::app) fn ui(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(in crate::app) fn ui(&mut self, ui: &mut egui::Ui) -> Option<OpeningIntent> {
         let state = &mut self.state;
         ui.small("Select gocryptfs storage. It is unlocked on the selected host before the project sandbox is prepared. Passwords are never saved.");
+        let mut intent = None;
+        ui.label("Mount folder (optional)");
+        ui.horizontal(|ui| {
+            let width = (ui.available_width()
+                - layout::button_width(ui, "Browse…")
+                - ui.spacing().item_spacing.x)
+                .max(1.);
+            let field = ui.add_sized(
+                [width, layout::control_height(ui)],
+                crate::keyboard::named(
+                    "Decrypted mount folder",
+                    egui::TextEdit::singleline(&mut state.settings.mountpoint)
+                        .hint_text("Default: RODE private temporary folder")
+                        .desired_width(f32::INFINITY),
+                ),
+            );
+            ui_probe::button(ui, "vault-mountpoint", &field);
+            ui_probe::value(
+                ui,
+                "vault-mountpoint-value",
+                &field,
+                &state.settings.mountpoint,
+            );
+            let browse = crate::keyboard::button(ui, "Browse…");
+            ui_probe::button(ui, "vault-mount-browse", &browse);
+            if browse.clicked() {
+                intent = Some(OpeningIntent::ChooseMount);
+            }
+        });
+        if !state.settings.mountpoint.is_empty() {
+            let reset = crate::keyboard::button(ui, "Use default mount folder");
+            ui_probe::button(ui, "vault-mount-default", &reset);
+            if reset.clicked() {
+                state.settings.mountpoint.clear();
+            }
+        }
+        ui.small("Choose a separate, empty folder on the storage host. It becomes inaccessible while locked.");
         let create = crate::keyboard::checkbox(
             ui,
             &mut state.create,
@@ -58,7 +108,6 @@ impl Opening<'_> {
         } else {
             ui.small("Leave blank to reuse an already-unlocked RODE mount.");
         }
-        let mut recover = false;
         let advanced = crate::keyboard::CollapsingHeader::new("Encryption tools and recovery")
             .id_salt("vault-advanced")
             .show(ui, |ui| {
@@ -88,10 +137,12 @@ impl Opening<'_> {
                 }
                 let lock = crate::keyboard::button(ui, "Lock existing mount");
                 ui_probe::button(ui, "vault-lock-existing", &lock);
-                recover = lock.clicked();
+                if lock.clicked() {
+                    intent = Some(OpeningIntent::LockExisting);
+                }
             });
         ui_probe::button(ui, "vault-advanced", &advanced.header_response);
-        recover
+        intent
     }
 }
 

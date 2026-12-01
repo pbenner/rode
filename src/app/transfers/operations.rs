@@ -93,10 +93,11 @@ impl EditorApp {
     /// Host identity, rather than equal path strings, determines whether a
     /// transfer-browser operation can affect the project's open editor bindings.
     fn transfer_files_on_project_host(&self, side: Side) -> bool {
+        self.transfer_endpoint(side)
+            .is_some_and(|endpoint| self.transfer_endpoint_on_project_host(&endpoint))
+    }
+    pub(super) fn transfer_endpoint_on_project_host(&self, endpoint: &Endpoint) -> bool {
         let Some(workspace) = self.workspace.as_ref() else {
-            return false;
-        };
-        let Some(endpoint) = self.transfer_endpoint(side) else {
             return false;
         };
         match (endpoint.remote(), workspace.remote.as_ref()) {
@@ -172,7 +173,7 @@ impl EditorApp {
         layout::heading(
             ui,
             action.label(),
-            if side == Side::Local {
+            if self.transfers.panes[side].location == Location::Local {
                 "This computer"
             } else {
                 &host

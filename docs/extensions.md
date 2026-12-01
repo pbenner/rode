@@ -25,8 +25,9 @@ Changing extensions/settings or the workspace cancels project-host executable ad
 
 ## File transfers
 
-The **File transfers** module adds local/remote browsing and a background copy
-queue while SSH is connected. Its browsers do not change the open project. See
+The **File transfers** module adds a two-pane local/SSH file manager with copy,
+move, clipboard actions and a background queue. Local file management works
+without an SSH connection. Its browsers do not change the open project. See
 [File transfers](remote.md#file-transfers) for navigation, collision choices and
 the captured filesystem policy. It also provides **Project tools → Shared folders**
 for live folder sharing under the current SSH project's permissions. Shares have

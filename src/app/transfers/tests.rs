@@ -7,7 +7,7 @@ fn app() -> (EditorApp, egui::Context) {
     app.workspace
         .set_fixture(Some(crate::app::tests::remote_workspace()));
     app.reveal_panel(Panel::Transfers, &ctx);
-    for (side, path) in [(Side::Local, "/local"), (Side::Remote, "/remote")] {
+    for (side, path) in [(Side::Left, "/local"), (Side::Right, "/remote")] {
         app.transfers.panes[side].browser.loaded(files::Response {
             path: path.into(),
             entries: vec![Entry {
@@ -27,10 +27,10 @@ fn extension_visibility_and_stale_listings_preserve_workspace_authority() {
     let root = app.workspace.as_ref().unwrap().root.clone();
     assert!(app.command_visible(Command::Panel(Panel::Transfers)));
     let generation = app.transfers.generation;
-    app.transfers.panes[Side::Remote].view = file_browser::View::Icons;
+    app.transfers.panes[Side::Right].view = file_browser::View::Icons;
     app.set_extension(crate::extensions::Feature::Transfers.id(), false);
     assert_eq!(
-        app.transfers.panes[Side::Remote].view,
+        app.transfers.panes[Side::Right].view,
         file_browser::View::Icons
     );
     assert!(!app.command_visible(Command::Panel(Panel::Transfers)));
@@ -38,7 +38,7 @@ fn extension_visibility_and_stale_listings_preserve_workspace_authority() {
         .send
         .send(Event::Listed {
             generation,
-            side: Side::Remote,
+            side: Side::Right,
             token: 0,
             path: "/unrelated".into(),
             result: Ok(Box::new(files::Response {
@@ -49,7 +49,7 @@ fn extension_visibility_and_stale_listings_preserve_workspace_authority() {
         .unwrap();
     app.transfer_tick(&ctx);
     assert!(
-        app.transfers.panes[Side::Remote]
+        app.transfers.panes[Side::Right]
             .browser
             .directory
             .is_empty()
@@ -64,9 +64,9 @@ fn extension_visibility_and_stale_listings_preserve_workspace_authority() {
 #[test]
 fn moving_the_transfer_view_preserves_listings_selection_and_running_copy() {
     let (mut app, ctx) = app();
-    app.transfers.panes[Side::Local].view = file_browser::View::Icons;
-    app.transfers.panes[Side::Local].query = "file".into();
-    app.transfers.panes[Side::Local]
+    app.transfers.panes[Side::Left].view = file_browser::View::Icons;
+    app.transfers.panes[Side::Left].query = "file".into();
+    app.transfers.panes[Side::Left]
         .selected
         .insert("/local/file.txt".into());
     let cancel = Arc::new(AtomicBool::new(false));
@@ -76,6 +76,7 @@ fn moving_the_transfer_view_preserves_listings_selection_and_running_copy() {
         id: 42,
         generation,
         job: Job {
+            mode: copy::Mode::Copy,
             from: Endpoint::local(),
             to: Endpoint::local(),
             paths: vec!["/local/file.txt".into()],
@@ -90,18 +91,18 @@ fn moving_the_transfer_view_preserves_listings_selection_and_running_copy() {
         app.detach_tab(areas::Area::Transfers.tab().unwrap(), &ctx);
         app.reattach_tool_tab(ToolTab::Panel(Panel::Transfers), &ctx);
         assert_eq!(app.transfers.generation, generation);
-        assert_eq!(app.transfers.panes[Side::Local].browser.directory, "/local");
+        assert_eq!(app.transfers.panes[Side::Left].browser.directory, "/local");
         assert_eq!(
-            app.transfers.panes[Side::Remote].browser.directory,
+            app.transfers.panes[Side::Right].browser.directory,
             "/remote"
         );
         assert_eq!(
-            app.transfers.panes[Side::Local].view,
+            app.transfers.panes[Side::Left].view,
             file_browser::View::Icons
         );
-        assert_eq!(app.transfers.panes[Side::Local].query, "file");
+        assert_eq!(app.transfers.panes[Side::Left].query, "file");
         assert!(
-            app.transfers.panes[Side::Local]
+            app.transfers.panes[Side::Left]
                 .selected
                 .contains("/local/file.txt")
         );
@@ -118,6 +119,7 @@ fn queue_admission_enforces_the_total_path_budget_for_every_enqueue() {
     let (mut app, _) = app();
     let task = |paths| Task {
         job: Job {
+            mode: copy::Mode::Copy,
             from: Endpoint::local(),
             to: Endpoint::local(),
             paths,
@@ -145,6 +147,7 @@ fn reset_hides_old_conflicts_and_late_copy_completion_cannot_restore_history() {
         id: 42,
         generation: app.transfers.generation,
         job: Job {
+            mode: copy::Mode::Copy,
             from: Endpoint::local(),
             to: Endpoint::local(),
             paths: vec!["/old/file".into()],
@@ -256,9 +259,15 @@ fn compact_and_scaled_browsers_keep_separate_nonoverlapping_controls() {
         let divider = rect("transfer-browser-resize");
         assert!(local[2] <= divider[0] && divider[2] <= remote[0]);
         for (side, copy) in [
-            (Side::Local, "transfer-upload"),
-            (Side::Remote, "transfer-download"),
+            (Side::Left, "transfer-upload"),
+            (Side::Right, "transfer-download"),
         ] {
+            let selector = rect(&format!("transfer-location:{side}"));
+            let actions = rect(&format!("transfer-actions:{side}"));
+            assert!(
+                selector[2] <= actions[0],
+                "Location selector overlaps actions: {snapshot}"
+            );
             let path = rect(&format!("transfer-path:{side}"));
             let filter = rect(&format!("transfer-filter:{side}"));
             let drop = rect(&format!("transfer-drop:{side}"));
@@ -302,28 +311,28 @@ fn compact_and_scaled_browsers_keep_separate_nonoverlapping_controls() {
 }
 
 #[test]
-fn drag_snapshots_reject_same_side_stale_listings_and_changed_workspaces() {
+fn drag_snapshots_allow_folder_targets_and_reject_stale_listings_and_changed_workspaces() {
     let (mut app, _) = app();
     let drag = drag::Files {
-        side: Side::Local,
+        side: Side::Left,
         generation: app.transfers.generation,
-        token: app.transfers.panes[Side::Local].browser.token,
+        token: app.transfers.panes[Side::Left].browser.token,
         directory: "/local".into(),
         paths: vec!["/local/file.txt".into()],
     };
-    assert!(drag.valid(&app.transfers, Side::Remote));
-    assert!(!drag.valid(&app.transfers, Side::Local));
-    app.transfers.panes[Side::Local].browser.token += 1;
-    assert!(!drag.valid(&app.transfers, Side::Remote));
-    app.transfers.panes[Side::Local].browser.token -= 1;
-    app.transfers.panes[Side::Remote].browser.location = "/typed destination".into();
-    assert!(!drag.valid(&app.transfers, Side::Remote));
-    app.transfers.panes[Side::Remote].browser.location = "/remote".into();
+    assert!(drag.valid(&app.transfers, Side::Right));
+    assert!(drag.valid(&app.transfers, Side::Left));
+    app.transfers.panes[Side::Left].browser.token += 1;
+    assert!(!drag.valid(&app.transfers, Side::Right));
+    app.transfers.panes[Side::Left].browser.token -= 1;
+    app.transfers.panes[Side::Right].browser.location = "/typed destination".into();
+    assert!(!drag.valid(&app.transfers, Side::Right));
+    app.transfers.panes[Side::Right].browser.location = "/remote".into();
     let mut unknown = drag.clone();
     unknown.paths.push("/not-listed".into());
-    assert!(!unknown.valid(&app.transfers, Side::Remote));
+    assert!(!unknown.valid(&app.transfers, Side::Right));
     app.transfers.reset();
-    assert!(!drag.valid(&app.transfers, Side::Remote));
+    assert!(!drag.valid(&app.transfers, Side::Right));
 }
 
 #[test]
@@ -339,10 +348,14 @@ fn desktop_drops_require_real_absolute_paths_and_listed_destinations() {
     assert!(drag::desktop_paths(&[file(None)]).is_err());
     assert!(drag::desktop_paths(&[file(Some("relative.txt"))]).is_err());
     let (mut app, ctx) = app();
-    app.queue_transfer_to(
-        Side::Local,
-        vec!["/local/file.txt".into()],
-        "/unlisted".into(),
+    app.queue_files(
+        Intent {
+            from: Endpoint::local(),
+            target: Side::Right,
+            paths: vec!["/local/file.txt".into()],
+            directory: "/unlisted".into(),
+            mode: copy::Mode::Copy,
+        },
         &ctx,
     );
     assert!(app.transfers.queue.is_empty());
@@ -488,15 +501,213 @@ fn dividers_resize_by_keyboard_and_drag_reset_and_survive_compact_windows() {
 #[test]
 fn completion_refresh_does_not_submit_a_folder_path_that_is_still_being_typed() {
     let (mut app, ctx) = app();
-    let pane = &mut app.transfers.panes[Side::Local];
+    let pane = &mut app.transfers.panes[Side::Left];
     pane.browser.needs_load = true;
     pane.browser.location = "/unfinished-folder".into();
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| app.transfers_ui(ui, ctx));
     });
-    let pane = &app.transfers.panes[Side::Local];
+    let pane = &app.transfers.panes[Side::Left];
     assert_eq!(pane.browser.directory, "/local");
     assert_eq!(pane.browser.location, "/unfinished-folder");
     assert!(pane.browser.needs_load);
     assert!(!pane.browser.loading);
+}
+
+#[test]
+fn retrying_a_partial_move_excludes_already_moved_roots() {
+    let (mut app, ctx) = app();
+    let progress = Arc::new(Mutex::new(Progress::default()));
+    progress
+        .lock()
+        .unwrap()
+        .changes
+        .lock()
+        .unwrap()
+        .push(copy::Change {
+            source: "/local/done".into(),
+            destination: Some("/target/done".into()),
+            directory: true,
+        });
+    app.transfers.running = Some(Running {
+        id: 17,
+        generation: app.transfers.generation,
+        job: Job {
+            mode: copy::Mode::Move,
+            from: Endpoint::local(),
+            to: Endpoint::local(),
+            paths: vec!["/local/done".into(), "/local/remaining".into()],
+            directory: "/target".into(),
+            protected: Arc::default(),
+        },
+        label: "Move".into(),
+        cancel: Arc::default(),
+        progress,
+    });
+    app.transfers
+        .send
+        .send(Event::Finished {
+            id: 17,
+            result: Err("second item failed".into()),
+        })
+        .unwrap();
+    app.transfer_tick(&ctx);
+    assert!(app.transfers.history[0].failed);
+    assert_eq!(app.transfers.history[0].job.paths, vec!["/local/remaining"]);
+}
+
+#[test]
+fn explorer_upload_and_download_restore_the_local_and_project_panes() {
+    let (mut app, ctx) = app();
+    app.transfer_location(Side::Left, Location::Ssh);
+    app.transfer_location(Side::Right, Location::Local);
+    app.open_transfers(None, Some("/remote/destination".into()), &ctx);
+    assert_eq!(app.transfers.panes[Side::Left].location, Location::Local);
+    assert_eq!(app.transfers.panes[Side::Right].location, Location::Ssh);
+    assert_eq!(
+        app.transfers.panes[Side::Right].browser.location,
+        "/remote/destination"
+    );
+}
+
+#[test]
+fn action_footers_keep_large_selections_visible_in_narrow_panes_and_large_fonts() {
+    for (width, font) in [(170., 15.), (260., 15.), (300., 24.), (450., 24.)] {
+        let (mut app, ctx) = app();
+        ctx.style_mut(|style| {
+            for name in [egui::TextStyle::Button, egui::TextStyle::Body] {
+                style.text_styles.insert(name, FontId::proportional(font));
+            }
+        });
+        app.transfers.panes[Side::Left].selected =
+            (0..10000).map(|i| format!("/local/{i}")).collect();
+        app.transfers.panes[Side::Left].creating = true;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("layout.json");
+        ui_probe::install_at(&ctx, path.clone());
+        let mut output = None;
+        for _ in 0..3 {
+            output = Some(ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 550.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(ui::surface(app.themes.active().palette))
+                        .show(ctx, |ui| app.transfer_pane_ui(ui, Side::Left, ctx));
+                },
+            ));
+        }
+        let output = output.unwrap();
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && matches!(text.galley.text(), "10000 selected" | "Create")
+            {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                assert!(
+                    shape.clip_rect.contains_rect(rect.shrink(0.5)),
+                    "Selection text is clipped at {width}/{font}: {rect:?}, clip {:?}",
+                    shape.clip_rect
+                );
+            }
+        }
+        let snapshot: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for (name, minimum) in [
+            ("transfer-upload", font + 8.),
+            ("transfer-move:0", font + 8.),
+            ("transfer-selection:0", font),
+            ("transfer-folder-name:0", font),
+            ("transfer-folder-create:0", font + 8.),
+        ] {
+            let control = snapshot["buttons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["name"] == name)
+                .unwrap_or_else(|| {
+                    panic!("Missing {name} at width {width}, font {font}: {snapshot}")
+                });
+            let rect = &control["rect"];
+            assert!(
+                rect[3].as_f64().unwrap() - rect[1].as_f64().unwrap() >= minimum as f64,
+                "Clipped {name} at width {width}, font {font}: {control}"
+            );
+        }
+    }
+}
+
+#[test]
+fn conflict_dialogs_keep_long_names_and_deep_paths_inside_the_window() {
+    for (width, height) in [(850., 560.), (500., 400.)] {
+        let (mut app, ctx) = app();
+        let (answer, _receive) = mpsc::sync_channel(1);
+        app.transfers.running = Some(Running {
+            id: 1,
+            generation: app.transfers.generation,
+            job: Job {
+                mode: copy::Mode::Copy,
+                from: Endpoint::local(),
+                to: Endpoint::local(),
+                paths: vec!["/source".into()],
+                directory: "/destination".into(),
+                protected: Arc::default(),
+            },
+            label: "Copy".into(),
+            cancel: Arc::default(),
+            progress: Arc::new(Mutex::new(Progress {
+                conflict: Some(copy::Conflict {
+                    path: format!("/{}{}", "long-directory/".repeat(150), "file".repeat(60)),
+                    regular: true,
+                    answer,
+                }),
+                ..Default::default()
+            })),
+        });
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("layout.json");
+        ui_probe::install_at(&ctx, path.clone());
+        for _ in 0..3 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, height),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.transfer_windows(ctx),
+            );
+        }
+        let snapshot: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for name in [
+            "transfer-conflict-name",
+            "transfer-conflict-path",
+            "transfer-rename-name",
+            "transfer-conflict-Skip",
+            "transfer-conflict-Replace",
+            "transfer-conflict-Rename",
+            "transfer-conflict-cancel",
+        ] {
+            let control = snapshot["buttons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["name"] == name)
+                .unwrap_or_else(|| panic!("Missing {name} at {width}x{height}: {snapshot}"));
+            let rect = &control["rect"];
+            assert!(
+                rect[0].as_f64().unwrap() >= 0.
+                    && rect[1].as_f64().unwrap() >= 0.
+                    && rect[2].as_f64().unwrap() <= width as f64
+                    && rect[3].as_f64().unwrap() <= height as f64,
+                "Dialog control outside the window: {control}"
+            );
+        }
+    }
 }

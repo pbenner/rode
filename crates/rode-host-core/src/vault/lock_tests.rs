@@ -24,6 +24,146 @@ fn an_existing_mount_can_be_managed_without_reading_its_disconnected_fuse_root()
     assert!(prepare_mountpoint(&point, "rode-gocryptfs-fixture", "").is_err());
 }
 
+#[test]
+fn custom_mounts_are_discovered_by_storage_identity_and_cannot_move_while_unlocked() {
+    let root = tempfile::tempdir().unwrap();
+    let cipher = root.path().join("cipher");
+    let runtime = root.path().join("runtime");
+    let custom = root.path().join("my project");
+    let mut settings = Settings::default();
+    assert_eq!(
+        mountpoint(&settings, &runtime, &cipher, "vault", "").unwrap(),
+        runtime.join("plain")
+    );
+    settings.mountpoint = custom.to_string_lossy().into();
+    assert_eq!(
+        mountpoint(&settings, &runtime, &cipher, "vault", "").unwrap(),
+        custom
+    );
+    let table = format!(
+        "10 1 0:42 / {} rw - fuse.gocryptfs vault rw\n",
+        custom.to_string_lossy().replace(' ', "\\040")
+    );
+    // Neither reuse nor recovery may stat a disconnected FUSE root.
+    assert!(!custom.exists());
+    assert_eq!(
+        mountpoint(&settings, &runtime, &cipher, "vault", &table).unwrap(),
+        custom
+    );
+    settings.mountpoint.clear();
+    assert_eq!(
+        mountpoint(&settings, &runtime, &cipher, "vault", &table).unwrap(),
+        custom
+    );
+    settings.mountpoint = root.path().join("elsewhere").to_string_lossy().into();
+    assert!(
+        mountpoint(&settings, &runtime, &cipher, "vault", &table)
+            .unwrap_err()
+            .to_string()
+            .contains("already unlocked")
+    );
+    settings.mountpoint.clear();
+    assert!(
+        mountpoint(
+            &settings,
+            &runtime,
+            &cipher,
+            "vault",
+            &format!("{table}11 1 0:42 / /other rw - fuse.gocryptfs vault rw\n")
+        )
+        .is_err()
+    );
+    for path in [&cipher, root.path(), &root.path().join("../escape")] {
+        settings.mountpoint = path.to_string_lossy().into();
+        assert!(mountpoint(&settings, &runtime, &cipher, "vault", "").is_err());
+    }
+    settings.mountpoint = "relative".into();
+    settings.cipherdir = cipher.to_string_lossy().into();
+    assert!(settings.validate().is_err());
+    settings.mountpoint = "~/decrypted".into();
+    assert!(settings.validate().is_ok());
+    settings.mountpoint.clear();
+    let old_name = format!(
+        "rode-gocryptfs-{}",
+        crate::files::digest(cipher.to_string_lossy().as_bytes())
+    );
+    for source in [
+        old_name.clone(),
+        format!("{old_name}-other-coordination-root"),
+    ] {
+        let table = format!("10 1 0:42 / /old-custom rw - fuse.gocryptfs {source} rw\n");
+        assert!(
+            mountpoint(&settings, &runtime, &cipher, "current-coordinator", &table)
+                .unwrap_err()
+                .to_string()
+                .contains("original window")
+        );
+    }
+}
+
+#[test]
+fn mount_folders_refuse_existing_data_and_unrelated_filesystems_without_chmod() {
+    let root = tempfile::tempdir().unwrap();
+    let point = root.path().join("nonempty");
+    fs::create_dir(&point).unwrap();
+    fs::set_permissions(&point, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(point.join("keep.txt"), "preserve this data").unwrap();
+    assert!(prepare_mountpoint(&point, "vault", "").is_err());
+    assert_eq!(fs::metadata(&point).unwrap().mode() & 0o777, 0o755);
+    assert_eq!(
+        fs::read_to_string(point.join("keep.txt")).unwrap(),
+        "preserve this data"
+    );
+    let table = format!(
+        "10 1 0:42 / {} rw - fuse.gocryptfs other rw\n",
+        point.display()
+    );
+    assert!(prepare_mountpoint(&point, "vault", &table).is_err());
+    let file = root.path().join("file");
+    fs::write(&file, "keep").unwrap();
+    assert!(prepare_mountpoint(&file, "vault", "").is_err());
+}
+
+#[test]
+fn custom_folder_is_used_by_the_tool_and_stays_covered_after_a_failed_mount() {
+    let root = tempfile::tempdir().unwrap();
+    let cipher = root.path().join("cipher");
+    fs::create_dir(&cipher).unwrap();
+    fs::write(cipher.join("gocryptfs.conf"), "fixture").unwrap();
+    let point = root.path().join("custom");
+    let tool = root.path().join("gocryptfs");
+    let args = root.path().join("arguments");
+    fs::write(&tool, format!("#!/usr/bin/python3\nimport json,sys\nfrom pathlib import Path\nPath({}).write_text(json.dumps(sys.argv[1:]))\n", serde_json::to_string(&args).unwrap())).unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut mount = Mount::new(
+        Settings {
+            cipherdir: cipher.to_string_lossy().into(),
+            mountpoint: point.to_string_lossy().into(),
+            program: tool.to_string_lossy().into(),
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    assert_eq!(mount.info.mountpoint, point.to_string_lossy());
+    assert!(
+        mount
+            .open("test-secret", false)
+            .unwrap_err()
+            .to_string()
+            .contains("without creating a verified")
+    );
+    let arguments: Vec<String> = serde_json::from_slice(&fs::read(args).unwrap()).unwrap();
+    assert_eq!(arguments.last().unwrap(), &point.to_string_lossy());
+    assert_eq!(fs::metadata(&point).unwrap().mode() & 0o777, 0);
+    // Reopening the locked mode-000 directory remains possible.
+    mount.prepare().unwrap();
+    fs::set_permissions(&point, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_dir(&point).unwrap();
+    fs::remove_file(mount.runtime.join("operation.lock")).unwrap();
+    fs::remove_dir(&mount.runtime).unwrap();
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     mount: Mount,
@@ -80,6 +220,7 @@ if outcome == 'unmount-propagated':
                     // No encryption executable is ever needed by these tests.
                     program: "/nonexistent-gocryptfs".into(),
                     unmount_program: tool.to_string_lossy().into_owned(),
+                    ..Default::default()
                 },
                 info: Info {
                     cipherdir: "/unused-cipher".into(),

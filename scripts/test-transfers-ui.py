@@ -11,6 +11,7 @@ os.environ["RODE_UI_ARTIFACTS"] = str(
 from ui_fixture import native_session, project_args
 from ui_harness import (
     display,
+    event,
     fixture_directory,
     fixture_environment,
     key,
@@ -27,7 +28,9 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
-with fixture_directory(prefix="rode-transfers-ui-") as base:
+# OpenSSH appends a random suffix to ControlPath while publishing its socket.
+# Leave room for it even when the configured fixture root is inside a checkout.
+with fixture_directory(prefix="fm-") as base:
     local, remote, downloads = (base / name for name in ("local", "remote", "downloads"))
     for directory in (local, remote, downloads):
         directory.mkdir()
@@ -54,7 +57,9 @@ with fixture_directory(prefix="rode-transfers-ui-") as base:
     expected = hashlib.sha256(payload).hexdigest()
     current_project = remote
     environment = fixture_environment(base)
-    with native_session(project_args(remote, remote=True), environment, remote, "transfers") as ui:
+    backend = os.environ.get("RODE_TRANSFERS_UI_BACKEND", "russh")
+    args = project_args(remote, remote=True) + ["--ssh-backend", backend]
+    with native_session(args, environment, remote, "transfers") as ui:
         ui.command("Remote: File transfers")
 
         def browse(side, directory):
@@ -76,7 +81,7 @@ with fixture_directory(prefix="rode-transfers-ui-") as base:
         def select(path):
             ui.click("file-picker-row:" + hashlib.sha256(str(path).encode()).hexdigest())
 
-        def drag(path, side, folder=None):
+        def drag(path, side, folder=None, *, move=False):
             source = "file-picker-row:" + hashlib.sha256(str(path).encode()).hexdigest()
             start = ui.control(source, hovered=True)
             xtest.XTestFakeButtonEvent(display, 1, 1, 0)
@@ -98,10 +103,20 @@ with fixture_directory(prefix="rode-transfers-ui-") as base:
                 y = (rect[1] + rect[3]) / 2 if folder else rect[3] - 8
                 move_pointer(round(origin_x + x * scale), round(origin_y + y * scale))
                 ui.control(f"transfer-drop-ready:{side}")
+                if move:
+                    event("Shift_L", 1)
+                    x11.XFlush(display)
+                    ui.control(f"transfer-drop-move:{side}")
                 screenshot(ui.window, "dragging.png")
             finally:
                 xtest.XTestFakeButtonEvent(display, 1, 0, 0)
                 x11.XFlush(display)
+                if move:
+                    try:
+                        ui.absent("transfer-dragging")
+                    finally:
+                        event("Shift_L", 0)
+                        x11.XFlush(display)
 
         def unchanged_project():
             assert ui.layout()["project"]["root"] == str(current_project)
@@ -389,6 +404,95 @@ with fixture_directory(prefix="rode-transfers-ui-") as base:
         copied(remote / "host-scope.txt", digest(local / "host-scope.txt"))
         unchanged_project()
 
+        def location(side, host):
+            ui.click(f"transfer-location:{side}")
+            ui.click(f"transfer-location-{host}:{side}")
+            ui.control(f"transfer-ready:{side}")
+
+        def clipboard(path, side, action):
+            ui.click(
+                "file-picker-row:" + hashlib.sha256(str(path).encode()).hexdigest(),
+                mouse_button=3,
+            )
+            ui.click(f"transfer-{action}:{side}")
+
+        # Either pane can use either host. Native moves and clipboard pastes
+        # must preserve the project while acknowledging both publication and removal.
+        location(1, "local")
+        browse(0, local)
+        browse(1, downloads)
+        local_move = local / "local-move"
+        (local_move / "empty").mkdir(parents=True)
+        (local_move / "note.txt").write_text("local move\n")
+        browse(0, local)
+        select(local_move)
+        ui.click("transfer-move:0")
+        ui.wait(
+            lambda: not local_move.exists() and (downloads / "local-move/empty").is_dir(),
+            "Local directory move was not acknowledged",
+        )
+        ui.control("transfer-idle")
+        browse(0, local)
+        clipboard(local / "drag-note.txt", 0, "copy")
+        ui.click("transfer-actions:1")
+        ui.click("transfer-paste:1")
+        copied(downloads / "drag-note.txt", digest(local / "drag-note.txt"))
+        assert (local / "drag-note.txt").exists(), "Copy removed its source"
+        shift_move = local / "shift-move.txt"
+        shift_move.write_text("drag move\n")
+        browse(0, local)
+        drag(shift_move, 1, move=True)
+        ui.wait(
+            lambda: not shift_move.exists() and (downloads / shift_move.name).is_file(),
+            "Shift-drag did not move the file",
+        )
+        ui.control("transfer-idle")
+
+        location(0, "ssh")
+        location(1, "ssh")
+        remote_destination = remote / "manager-destination"
+        remote_destination.mkdir()
+        remote_move = remote / "remote-move.txt"
+        remote_move.write_text("remote move\n")
+        browse(0, remote)
+        browse(1, remote_destination)
+        select(remote_move)
+        key("x", ("Control_L",))
+        ui.click("transfer-actions:1")
+        ui.click("transfer-paste:1")
+        ui.wait(
+            lambda: (
+                not remote_move.exists()
+                and (remote_destination / remote_move.name).read_text() == "remote move\n"
+            ),
+            "Remote cut/paste did not finish",
+        )
+        ui.control("transfer-idle")
+
+        # Cross-host moves verify destination bytes before deleting the source.
+        location(0, "local")
+        cross = local / "cross-host.bin"
+        cross.write_bytes(payload)
+        browse(0, local)
+        browse(1, remote_destination)
+        clipboard(cross, 0, "cut")
+        ui.click("transfer-actions:1")
+        ui.click("transfer-paste:1")
+        copied(remote_destination / cross.name, expected)
+        ui.wait(lambda: not cross.exists(), "Upload move kept its unchanged source")
+        browse(0, downloads)
+        browse(1, remote_destination)
+        clipboard(remote_destination / cross.name, 1, "cut")
+        ui.click("transfer-actions:0")
+        ui.click("transfer-paste:0")
+        copied(downloads / cross.name, expected)
+        ui.wait(
+            lambda: not (remote_destination / cross.name).exists(),
+            "Download move kept its unchanged source",
+        )
+        unchanged_project()
+        screenshot(ui.window, "file-manager.png")
+
         # The feature gate hides all entry points without stopping the connection.
         ui.command("Extensions: Manage installed extensions")
         ui.click("extension-filter")
@@ -401,5 +505,5 @@ with fixture_directory(prefix="rode-transfers-ui-") as base:
         unchanged_project()
 
 print(
-    "Transfers: rename/delete and symlink safeguards, binary upload/download, folders, conflicts, cancellation, feature gating and independent project navigation passed."
+    f"File manager ({backend}): local/local and SSH/SSH browsing, bidirectional moves, clipboard, Shift-drag, rename/delete, conflicts, cancellation and independent project navigation passed."
 )

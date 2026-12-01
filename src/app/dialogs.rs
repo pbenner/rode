@@ -150,7 +150,11 @@ impl EditorApp {
             && !(self.dialog == Dialog::TerminalExit && self.exit_pending())
             && !self.vaults.locking()
         {
-            self.dialog = Dialog::None;
+            if self.dialog != Dialog::Folder || !self.project_picker.finish_mount_choice() {
+                self.dialog = Dialog::None;
+            } else {
+                ctx.request_repaint();
+            }
         }
         if file_dialog && !file_browser::is_file_dialog(&self.dialog) {
             self.file_browser.reset();

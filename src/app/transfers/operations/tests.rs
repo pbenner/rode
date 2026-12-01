@@ -25,7 +25,7 @@ fn refresh(app: &mut EditorApp) {
         path: app.workspace.as_ref().unwrap().root.clone(),
     })
     .unwrap();
-    app.transfers.panes[Side::Local]
+    app.transfers.panes[Side::Left]
         .browser
         .loaded(files::Response {
             path: reply.path,
@@ -35,7 +35,7 @@ fn refresh(app: &mut EditorApp) {
 }
 
 fn entries(app: &EditorApp, name: &str) -> Vec<Entry> {
-    app.transfers.panes[Side::Local]
+    app.transfers.panes[Side::Left]
         .browser
         .entries
         .iter()
@@ -68,7 +68,7 @@ fn confirmed_changes_preserve_unsaved_editors_and_never_replace_existing_entries
     app.documents[0].set_dirty_fixture(true);
 
     app.transfer_file_form(
-        Side::Local,
+        Side::Left,
         Action::Rename,
         entries(&app, "original ' 日本.txt"),
     );
@@ -87,7 +87,7 @@ fn confirmed_changes_preserve_unsaved_editors_and_never_replace_existing_entries
     assert!(app.documents[0].dirty());
 
     refresh(&mut app);
-    app.transfer_file_form(Side::Local, Action::Rename, entries(&app, "renamed.txt"));
+    app.transfer_file_form(Side::Left, Action::Rename, entries(&app, "renamed.txt"));
     app.transfers.file_form.as_mut().unwrap().name = "occupied.txt".into();
     app.start_transfer_files(&ctx);
     wait(&mut app, &ctx);
@@ -96,7 +96,7 @@ fn confirmed_changes_preserve_unsaved_editors_and_never_replace_existing_entries
     assert!(app.transfers.error.is_some());
 
     refresh(&mut app);
-    app.transfer_file_form(Side::Local, Action::Delete, entries(&app, "renamed.txt"));
+    app.transfer_file_form(Side::Left, Action::Delete, entries(&app, "renamed.txt"));
     app.start_transfer_files(&ctx);
     wait(&mut app, &ctx);
     assert!(!destination.exists());
@@ -110,13 +110,13 @@ fn stale_confirmations_roots_and_unlisted_paths_cannot_start_mutations() {
     let file = root.path().join("keep.txt");
     std::fs::write(&file, "keep").unwrap();
     let (mut app, ctx) = fixture(root.path());
-    app.transfer_file_form(Side::Local, Action::Delete, entries(&app, "keep.txt"));
-    app.transfers.panes[Side::Local].browser.token += 1;
+    app.transfer_file_form(Side::Left, Action::Delete, entries(&app, "keep.txt"));
+    app.transfers.panes[Side::Left].browser.token += 1;
     app.start_transfer_files(&ctx);
     assert!(app.transfers.file_operation.is_none());
     assert!(file.exists());
     app.transfer_file_form(
-        Side::Local,
+        Side::Left,
         Action::Delete,
         vec![Entry {
             name: "root".into(),
@@ -126,7 +126,7 @@ fn stale_confirmations_roots_and_unlisted_paths_cannot_start_mutations() {
     );
     assert!(app.transfers.file_form.is_none());
     app.transfer_file_form(
-        Side::Local,
+        Side::Left,
         Action::Delete,
         vec![Entry {
             name: "unlisted".into(),
@@ -135,7 +135,7 @@ fn stale_confirmations_roots_and_unlisted_paths_cannot_start_mutations() {
         }],
     );
     assert!(app.transfers.file_form.is_none());
-    app.transfer_file_form(Side::Local, Action::Delete, entries(&app, "keep.txt"));
+    app.transfer_file_form(Side::Left, Action::Delete, entries(&app, "keep.txt"));
     app.transfers.reset();
     app.start_transfer_files(&ctx);
     assert!(app.transfers.file_operation.is_none());
@@ -151,7 +151,7 @@ fn local_operations_do_not_rebind_remote_documents_with_the_same_path() {
     app.workspace.as_mut().unwrap().remote = crate::app::tests::remote_workspace().remote;
     app.new_file();
     app.documents[0].fixture_content().path = Some(file.to_string_lossy().into());
-    app.transfer_file_form(Side::Local, Action::Rename, entries(&app, "source.txt"));
+    app.transfer_file_form(Side::Left, Action::Rename, entries(&app, "source.txt"));
     app.transfers.file_form.as_mut().unwrap().name = "moved.txt".into();
     app.start_transfer_files(&ctx);
     assert!(!app.explorer_state.busy);
@@ -166,7 +166,7 @@ fn a_delete_dialog_starts_on_cancel_and_enter_preserves_the_files() {
     let file = root.path().join("keep.txt");
     std::fs::write(&file, "keep").unwrap();
     let (mut app, ctx) = fixture(root.path());
-    app.transfer_file_form(Side::Local, Action::Delete, entries(&app, "keep.txt"));
+    app.transfer_file_form(Side::Left, Action::Delete, entries(&app, "keep.txt"));
     for frame in 0..4 {
         let _ = ctx.run(
             egui::RawInput {
@@ -201,7 +201,7 @@ fn a_rename_dialog_keeps_enter_on_the_focused_cancel_button() {
     let file = root.path().join("source.txt");
     std::fs::write(&file, "keep").unwrap();
     let (mut app, ctx) = fixture(root.path());
-    app.transfer_file_form(Side::Local, Action::Rename, entries(&app, "source.txt"));
+    app.transfer_file_form(Side::Left, Action::Rename, entries(&app, "source.txt"));
     app.transfers.file_form.as_mut().unwrap().name = "renamed.txt".into();
     let probe = root.path().join("ui.json");
     ui_probe::install_at(&ctx, probe.clone());
@@ -263,7 +263,7 @@ fn stale_completion_cannot_rebind_current_editors_or_repopulate_a_changed_browse
         id: 7,
         generation: app.transfers.generation,
         project_generation: Some(app.workers.generation().wrapping_add(1)),
-        side: Side::Local,
+        side: Side::Left,
         action: Action::Rename,
         requested: 1,
         cancel: Arc::default(),
@@ -271,7 +271,7 @@ fn stale_completion_cannot_rebind_current_editors_or_repopulate_a_changed_browse
     let mutation = Action::Rename.mutation(&entry, "moved.txt");
     let path = entry.path.clone();
     app.transfers.reset();
-    app.transfers.panes[Side::Local].browser.needs_load = false;
+    app.transfers.panes[Side::Left].browser.needs_load = false;
     app.finish_transfer_files(
         operation,
         vec![Completed {
@@ -285,7 +285,7 @@ fn stale_completion_cannot_rebind_current_editors_or_repopulate_a_changed_browse
         &ctx,
     );
     assert_eq!(app.documents[0].path.as_deref(), Some(path.as_str()));
-    assert!(!app.transfers.panes[Side::Local].browser.needs_load);
+    assert!(!app.transfers.panes[Side::Left].browser.needs_load);
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn rename_cannot_reuse_a_deleted_files_retained_editor_binding() {
     app.new_file();
     app.documents[0].fixture_content().path =
         Some(root.path().join("retained.txt").to_string_lossy().into());
-    app.transfer_file_form(Side::Local, Action::Rename, entries(&app, "source.txt"));
+    app.transfer_file_form(Side::Left, Action::Rename, entries(&app, "source.txt"));
     app.transfers.file_form.as_mut().unwrap().name = "retained.txt".into();
     app.start_transfer_files(&ctx);
     assert!(app.transfers.file_operation.is_none());

@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Immutable destination captured before a task leaves the UI thread.
+/// Immutable host and policy captured before a task leaves the UI thread.
 #[derive(Clone)]
 pub(crate) enum Endpoint {
     Local,
@@ -29,6 +29,17 @@ pub(crate) struct SshEndpoint {
     plan: crate::sandbox::Plan,
 }
 impl Endpoint {
+    /// Native moves require both the same connection and the same captured policy.
+    pub fn same_host(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Local, Self::Local) => true,
+            (Self::Ssh(a), Self::Ssh(b)) => {
+                a.remote.socket == b.remote.socket
+                    && serde_json::to_vec(&a.plan).ok() == serde_json::to_vec(&b.plan).ok()
+            }
+            _ => false,
+        }
+    }
     pub fn local() -> Self {
         Self::Local
     }

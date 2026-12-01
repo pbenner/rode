@@ -37,6 +37,26 @@ pub enum Request {
         /// Entry on this endpoint.
         path: String,
     },
+    /// Move an unchanged entry without replacing a destination. An empty reply
+    /// path requests the verified-copy fallback (for example across filesystems).
+    Move {
+        /// Captured source path.
+        path: String,
+        /// Absent destination path on the same host.
+        destination: String,
+        /// Source identity returned by Stat.
+        version: String,
+    },
+    /// Remove a verified move source. Directories must be empty; their inode
+    /// identity is checked because removing copied children changes their timestamps.
+    RemoveSource {
+        /// Captured source path, never recursively removed.
+        path: String,
+        /// Identity captured before copying.
+        version: String,
+        /// Whether this is an emptied source directory.
+        directory: bool,
+    },
     /// Create a directory, accepting an existing ordinary directory.
     Directory {
         /// New directory's literal path.

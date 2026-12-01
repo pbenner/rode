@@ -6,7 +6,7 @@ RODE uses an installed **gocryptfs** on the project host to present an encrypted
 
 1. Choose **File → Open project folder…** and enable **Encrypted storage (gocryptfs)**. **Open encrypted project…** in the menu or command palette opens the same dialog with encryption already selected.
 2. Choose **This computer** or **SSH host** for the storage location. Authenticate SSH first for remote storage; the existing connection carries passwords and file operations.
-3. Select the encrypted storage folder in the shared browser, or enter an absolute or `~/` path and use **Browse**. Choose the sandbox backend, presets and access rules in the same form, enter the password, then **Unlock & open**. The selected sandbox is prepared around the decrypted root only after the mount is verified. Executable overrides are under **Encryption tools and recovery**; the usual gocryptfs and automatic unmount defaults need no configuration.
+3. Select the encrypted storage folder in the shared browser, or enter an absolute or `~/` path and use **Browse**. Optionally choose a **Mount folder** with its **Browse…** button and **Use this folder**. Leave it blank for RODE's private temporary folder. Choose the sandbox backend, presets and access rules in the same form, enter the password, then **Unlock & open**. The selected sandbox is prepared around the decrypted root only after the mount is verified. Executable overrides are under **Encryption tools and recovery**; the usual gocryptfs and automatic unmount defaults need no configuration.
 4. To create storage, enable **Create new encrypted storage** and confirm the new password. The selected folder must be empty, or have an existing parent if RODE needs to create it. Existing plaintext files are never converted, deleted or replaced.
 
 You can also right-click a folder in the Explorer and choose **Open as encrypted project…**. This selects the folder on the Explorer's host and opens the form; it does not create storage or unlock anything automatically. Browsing folders retains the credential and access drafts. Closing the project dialog, disabling encryption or changing hosts clears the password. The browser supports parent navigation, filtering, hidden folders and keyboard navigation.
@@ -31,7 +31,7 @@ Crashes, forced termination and network loss cannot guarantee locking: the host 
 
 Linux, gocryptfs and working FUSE access (`/dev/fuse` plus the host's mount permissions) are required where the data lives. Locking needs `fusermount3` or `fusermount`. A remote host uses RODE's matching native helper; encrypted-mount management itself does not require Python. RODE does not install filesystem tools or elevate privileges. A host without FUSE cannot use this feature; it must expose a user-managed decrypted filesystem through an independently configured workflow instead.
 
-RODE-managed mounts use the existing [private temporary root](sandbox.md#private-temporary-storage)
+By default, RODE-managed mounts use the existing [private temporary root](sandbox.md#private-temporary-storage)
 on the storage host: `~/.cache/rode/tmp/vaults-HOST_HASH/VAULT_HASH/plain`.
 The host hash separates cluster nodes that share a home directory; the vault hash
 identifies the canonical encrypted-storage path. The temporary root and
@@ -39,14 +39,33 @@ coordination directories are owner-only. Unsafe directories or an unavailable
 home/hostname cause an error; RODE does not fall back to public `/tmp`.
 Their contents come from FUSE, not a plaintext disk copy.
 
+A custom **Mount folder** lives on the same host as the encrypted storage. Choose
+an empty directory owned by your account, separate from the encrypted backing
+folder; neither may contain the other. You may also enter a new folder path whose
+parent already exists. RODE refuses symlinks, existing files and nonempty folders.
+The mount folder becomes owner-only while opening and inaccessible while locked,
+so late writes cannot leave plaintext there. **Use default mount folder** clears
+the choice. Switching the form's host clears it too. The sandbox uses the selected
+decrypted folder as its project root without requiring an extra access grant.
+
+Coordination locks remain in RODE's private temporary root even with a custom
+mount folder. An already-unlocked mount is discovered by encrypted-storage
+identity, including when a new window leaves **Mount folder** blank or uses
+**Lock existing mount** for recovery. Selecting a different location while the
+storage is unlocked is refused; lock it first. Multiple windows continue to share
+the same lease and normal-unmount checks. Encrypted projects are reopened through
+the encrypted-project form, rather than ordinary project bookmarks.
+
 An explicit host-side `RODE_VAULT_DIR` replaces the `vaults-HOST_HASH` coordination
 root. It must be absolute, owned by this user, owner-only and not a symlink.
 Every window and helper on that host must use the same value while mounts are in
-use. Lock open encrypted projects before changing this location or updating an
+use. Mount identities include this coordination location; another root's or an
+older coordinator's active mount is refused. Lock open encrypted projects before changing this location or updating an
 installation that uses a different mount location. Existing mounts are never
 moved or silently adopted from another coordination root. SSH helpers must
 advertise `private_vault_tmp` and `vault_mount_table_scan`; update the native
-helper together with the editor. Replacing an executable does not update an
+helper together with the editor; custom mount-folder support also requires
+`vault_custom_mountpoint`. Replacing an executable does not update an
 already running editor or encrypted-mount coordinator. Restart with the rebuilt
 editor/helper after closing the old mount. A mount opened by the former version
 can remain at `/tmp/rode-vaults-UID/VAULT_HASH/plain` until normally unmounted;

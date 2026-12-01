@@ -1,5 +1,5 @@
-//! Bounded recursive copy planning and explicit conflict decisions. No operation
-//! deletes a source or silently retries a possibly completed remote write.
+//! Bounded copy/move planning and explicit conflicts. Same-host moves use atomic
+//! renames; cross-host moves remove unchanged sources only after verified publication.
 use super::{Endpoint, transport::Client};
 #[cfg(test)]
 mod tests;
@@ -16,15 +16,30 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A queued copy's source, destination and authority cannot be edited by browsing.
+/// A queued operation's source, destination and authority cannot be edited by browsing.
 #[derive(Clone)]
 pub(crate) struct Job {
+    pub mode: Mode,
     pub from: Endpoint,
     pub to: Endpoint,
     pub paths: Vec<String>,
     pub directory: String,
     /// Refreshed by the UI; dirty document contents themselves never leave the editor.
     pub protected: Arc<Mutex<Vec<String>>>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Copy,
+    Move,
+}
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Copy => "Copy",
+            Self::Move => "Move",
+        }
+    }
 }
 /// User decision for one collision; Rename is a literal leaf, empty means choose a free name.
 #[derive(Clone, Debug)]
@@ -50,6 +65,9 @@ pub(crate) struct Progress {
     pub bytes: u64,
     pub total: u64,
     pub files: usize,
+    pub moved: usize,
+    /// Completed host effects remain available even if a later item fails.
+    pub changes: Arc<Mutex<Vec<Change>>>,
     pub skipped: usize,
     pub scanning: bool,
     pub conflict: Option<Conflict>,
@@ -62,6 +80,8 @@ impl Default for Progress {
             bytes: 0,
             total: 0,
             files: 0,
+            moved: 0,
+            changes: Arc::default(),
             skipped: 0,
             scanning: true,
             conflict: None,
@@ -69,6 +89,12 @@ impl Default for Progress {
         }
     }
 }
+pub(crate) struct Change {
+    pub source: String,
+    pub destination: Option<String>,
+    pub directory: bool,
+}
+#[derive(Clone)]
 struct Item {
     path: String,
     parent: Option<String>,
@@ -192,14 +218,16 @@ struct Copier {
 }
 impl Copier {
     fn protect(&self, path: &str) -> Result<()> {
+        // A native directory move skips per-file publication. Protect retained
+        // editors beneath an absent destination as well as an exact file path.
         ensure!(
             !self
                 .protected
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|dirty| Path::new(dirty) == Path::new(path)),
-            "Destination has unsaved edits in the editor: {path}"
+                .any(|dirty| Path::new(dirty).starts_with(path)),
+            "Transfer path has unsaved edits in the editor: {path}"
         );
         Ok(())
     }
@@ -347,16 +375,61 @@ impl Copier {
     }
 }
 
-/// Copy a complete selected batch. Failures preserve already completed files;
+/// Execute a selected copy/move batch. Failures preserve completed host effects;
 /// only the current unpublished file is abandoned. Retrying is always explicit.
 pub(crate) fn run(job: Job, cancel: Arc<AtomicBool>, progress: Arc<Mutex<Progress>>) -> Result<()> {
+    execute(job, cancel, progress, true)
+}
+
+fn execute(
+    job: Job,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<Mutex<Progress>>,
+    native_moves: bool,
+) -> Result<()> {
     // A large directory scan can outlast the remote stream's idle lease. Open
     // the destination only after planning, before any destination mutation.
     let mut source = job.from.open(cancel.clone())?;
     let mut items = Vec::new();
     let mut budget = 0;
-    for path in job.paths {
-        collect(&mut source, path, None, 0, &mut items, &mut budget, &cancel)?;
+    for path in &job.paths {
+        collect(
+            &mut source,
+            path.clone(),
+            None,
+            0,
+            &mut items,
+            &mut budget,
+            &cancel,
+        )?;
+    }
+    let same_host = job.from.same_host(&job.to);
+    let mut destination = job.to.open(cancel.clone())?;
+    let directory = destination
+        .request(Request::List {
+            path: job.directory.clone(),
+        })?
+        .path;
+    if same_host {
+        for path in &job.paths {
+            ensure!(
+                !Path::new(&directory).starts_with(path)
+                    && Path::new(&directory)
+                        .join(Path::new(path).file_name().context("Missing source name")?)
+                        != Path::new(path),
+                "Choose a different destination; an entry cannot be copied or moved into itself"
+            );
+        }
+    }
+    if job.mode == Mode::Move {
+        for dirty in job.protected.lock().unwrap().iter() {
+            ensure!(
+                !job.paths
+                    .iter()
+                    .any(|path| Path::new(dirty).starts_with(path)),
+                "Move source has unsaved editor changes: {dirty}"
+            );
+        }
     }
     let total = items
         .iter()
@@ -365,7 +438,7 @@ pub(crate) fn run(job: Job, cancel: Arc<AtomicBool>, progress: Arc<Mutex<Progres
     checked(&cancel)?;
     let mut copier = Copier {
         source,
-        destination: job.to.open(cancel.clone())?,
+        destination,
         progress: progress.clone(),
         cancel: cancel.clone(),
         policy: None,
@@ -378,9 +451,24 @@ pub(crate) fn run(job: Job, cancel: Arc<AtomicBool>, progress: Arc<Mutex<Progres
             progress.scanning = false;
         }
         let mut directories: HashMap<String, Option<String>> = HashMap::new();
+        let mut relocated: Vec<String> = Vec::new();
+        let mut copied = Vec::new();
+        let mut retained = Vec::new();
         let mut heartbeat = Instant::now();
         for item in items {
             checked(&cancel)?;
+            if relocated
+                .iter()
+                .any(|path| Path::new(&item.path).starts_with(path))
+            {
+                if item.entry.regular {
+                    let mut state = progress.lock().unwrap();
+                    state.files += 1;
+                    state.moved += 1;
+                    state.bytes += item.entry.size;
+                }
+                continue;
+            }
             // Directory-only work and skipped entries may otherwise leave the
             // source stream idle for a long time before the next file.
             if heartbeat.elapsed() >= Duration::from_secs(10) {
@@ -394,7 +482,7 @@ pub(crate) fn run(job: Job, cancel: Arc<AtomicBool>, progress: Arc<Mutex<Progres
                     .context("Missing transfer directory")?
                     .clone()
             } else {
-                Some(job.directory.clone())
+                Some(directory.clone())
             };
             let Some(parent) = parent else {
                 if item.entry.directory {
@@ -409,6 +497,7 @@ pub(crate) fn run(job: Job, cancel: Arc<AtomicBool>, progress: Arc<Mutex<Progres
             let target = join(&parent, &item.entry.name)?;
             progress.lock().unwrap().current = target.clone();
             let Some((target, expected)) = copier.target(target, item.entry.directory)? else {
+                retained.push(item.path.clone());
                 if item.entry.directory {
                     directories.insert(item.path, None);
                 } else {
@@ -418,13 +507,90 @@ pub(crate) fn run(job: Job, cancel: Arc<AtomicBool>, progress: Arc<Mutex<Progres
                 }
                 continue;
             };
+            if job.mode == Mode::Move
+                && same_host
+                && native_moves
+                && expected.is_none()
+                && copier
+                    .destination
+                    .request(Request::Stat {
+                        path: target.clone(),
+                    })?
+                    .entry
+                    .is_none()
+            {
+                copier.protect(&target)?;
+                copier.protect(&item.path)?;
+                let moved = copier.source.request(Request::Move {
+                    path: item.path.clone(),
+                    destination: target.clone(),
+                    version: item.entry.version.clone(),
+                })?;
+                if !moved.path.is_empty() {
+                    progress
+                        .lock()
+                        .unwrap()
+                        .changes
+                        .lock()
+                        .unwrap()
+                        .push(Change {
+                            source: item.path.clone(),
+                            destination: Some(target),
+                            directory: item.entry.directory,
+                        });
+                    if item.entry.directory {
+                        relocated.push(item.path);
+                    } else {
+                        let mut state = progress.lock().unwrap();
+                        state.files += 1;
+                        state.moved += 1;
+                        state.bytes += item.entry.size;
+                    }
+                    continue;
+                }
+            }
             if item.entry.directory {
                 copier.destination.request(Request::Directory {
                     path: target.clone(),
                 })?;
-                directories.insert(item.path, Some(target));
+                directories.insert(item.path.clone(), Some(target.clone()));
             } else {
-                copier.file(&item, target, expected)?;
+                copier.file(&item, target.clone(), expected)?;
+            }
+            if job.mode == Mode::Move {
+                copied.push((item, target));
+            }
+        }
+        // Never recursively delete a move source: new/changed files must survive.
+        // A failed copy leaves all fallback sources intact, including earlier files.
+        for (item, target) in copied.iter().rev() {
+            checked(&cancel)?;
+            if item.entry.directory
+                && retained
+                    .iter()
+                    .any(|path| Path::new(path).starts_with(&item.path))
+            {
+                continue;
+            }
+            copier.protect(&item.path)?;
+            copier.source.request(Request::RemoveSource {
+                path: item.path.clone(),
+                version: item.entry.version.clone(),
+                directory: item.entry.directory,
+            })?;
+            progress
+                .lock()
+                .unwrap()
+                .changes
+                .lock()
+                .unwrap()
+                .push(Change {
+                    source: item.path.clone(),
+                    destination: same_host.then(|| target.clone()),
+                    directory: item.entry.directory,
+                });
+            if item.entry.regular {
+                progress.lock().unwrap().moved += 1;
             }
         }
         Ok(())
