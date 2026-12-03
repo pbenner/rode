@@ -53,7 +53,7 @@ impl Panel {
                 command: Definition {
                     label: "File transfers",
                     palette_label: "Remote: File transfers",
-                    icon: Icon::Files,
+                    icon: Icon::Transfers,
                 },
                 scope: Scope::Host,
                 feature: Some(Feature::Transfers),

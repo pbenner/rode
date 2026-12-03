@@ -15,6 +15,7 @@ mod ink;
 /// Repository-native vector icon identity; glyphs render consistently without icon-font dependencies.
 pub(super) enum Icon {
     Files,
+    Transfers,
     Workspace,
     List,
     Grid,
@@ -208,6 +209,12 @@ impl Icon {
             Self::Files | Self::Copy => {
                 c.rect([8., 7., 21., 21.], 2.);
                 c.path(&[[16., 7.], [16., 3.], [3., 3.], [3., 16.], [8., 16.]]);
+            }
+            Self::Transfers => {
+                c.path(&[[4., 7.], [20., 7.]]);
+                c.path(&[[16., 3.], [20., 7.], [16., 11.]]);
+                c.path(&[[20., 17.], [4., 17.]]);
+                c.path(&[[8., 13.], [4., 17.], [8., 21.]]);
             }
             Self::Search => {
                 c.circle([10.5, 10.5], 6.5);

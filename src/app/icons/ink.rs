@@ -300,6 +300,7 @@ mod tests {
                     let rect = Rect::from_min_size(pos2(20., 20.), vec2(size, size));
                     for icon in [
                         Icon::Files,
+                        Icon::Transfers,
                         Icon::Workspace,
                         Icon::List,
                         Icon::Grid,
