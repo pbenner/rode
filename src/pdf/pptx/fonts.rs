@@ -1,10 +1,12 @@
 //! Resolve authored PowerPoint typefaces on the desktop, inside the document
-//! worker. Only declared families enter the renderer; Inter remains its first,
-//! deterministic fallback. No font is downloaded or written into the package.
+//! worker. Embedded faces take precedence over desktop fonts; bundled Inter
+//! remains the final fallback. Fonts never leave the worker or alter the package.
 
 use super::*;
 use fontdb::{Database, Family, Query, Style, Weight};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+mod embedded;
 
 const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 // Stay below BetterOffice's 256-face / 32-MiB-per-face limits and leave room
@@ -120,8 +122,9 @@ fn register_from(
 ) -> Result<Vec<String>> {
     deck.register_font("Inter", false, false, INTER)?;
     let mut total_bytes = INTER.len();
+    let embedded = embedded::register(deck, &families, &mut total_bytes)?;
     let mut missing = Vec::new();
-    let mut limited = families.limited;
+    let mut limited = families.limited || embedded.limited;
     for (key, requested) in families.names {
         // fontdb's query uses case-sensitive names. Find the canonical family
         // first, then let its matcher select weight, slant and stretch.
@@ -130,12 +133,14 @@ fn register_from(
                 .iter()
                 .find_map(|(name, _)| (name.to_lowercase() == key).then_some(name.as_str()))
         });
-        let mut registered = key == "inter";
+        let has_embedded = embedded.faces.iter().any(|(family, _, _)| family == &key);
+        let mut registered = key == "inter" || has_embedded;
         let mut seen = HashSet::new();
         for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
-            // The embedded regular Inter stays deterministic. Installed style
-            // variants may supplement it, just as for any other authored font.
-            if key == "inter" && !bold && !italic {
+            // Never replace an authored face with an installed namesake.
+            if embedded.faces.contains(&(key.clone(), bold, italic))
+                || (key == "inter" && !bold && !italic)
+            {
                 continue;
             }
             let Some(canonical) = canonical else { break };
@@ -147,20 +152,21 @@ fn register_from(
             }) else {
                 continue;
             };
-            // A family with only a regular face should be registered once;
-            // BetterOffice already falls back between styles in that family.
-            if !seen.insert(id) {
-                continue;
-            }
             let Some(face) = database.face(id) else {
                 continue;
             };
-            // Inter's regular face is already bundled. Do not register that
-            // same regular system face as bold or italic when styles are absent.
-            if key == "inter"
-                && ((bold && face.weight < Weight::SEMIBOLD)
-                    || (italic && face.style == Style::Normal))
+            // Bundled/embedded families already have their own fallback face.
+            // Supplement them only with an installed face of the actual style.
+            if (key == "inter" || has_embedded)
+                && (bold != (face.weight >= Weight::SEMIBOLD)
+                    || italic != (face.style != Style::Normal))
             {
+                continue;
+            }
+            // Rejecting a style above must not consume the face before its
+            // matching slot. Register accepted faces only once; BetterOffice
+            // already falls back between styles in the same family.
+            if !seen.insert(id) {
                 continue;
             }
             let source_len = match &face.source {
@@ -187,7 +193,7 @@ fn register_from(
             missing.push(requested);
         }
     }
-    let mut warnings = Vec::new();
+    let mut warnings = embedded.warnings;
     if !missing.is_empty() {
         let names = missing
             .iter()

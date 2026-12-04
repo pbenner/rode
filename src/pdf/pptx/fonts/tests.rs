@@ -1,10 +1,10 @@
 use super::*;
 use betteroffice_pptx::{EditCtx, Presentation, RenderOptions, TextStylePatch};
 
-const MONO: &[u8] = include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf");
+pub(super) const MONO: &[u8] = include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf");
 const SLIDES: &[u8] = include_bytes!("../../../../tests/fixtures/slides.pptx");
 
-fn deck(family: &str, bold: bool, italic: bool) -> Presentation {
+pub(super) fn deck(family: &str, bold: bool, italic: bool) -> Presentation {
     let deck = Presentation::open(SLIDES).unwrap();
     let snapshot = deck.snapshot().unwrap();
     let story = &snapshot.slides[0].shapes[0].text_stories[0];
@@ -24,7 +24,7 @@ fn deck(family: &str, bold: bool, italic: bool) -> Presentation {
     Presentation::open(&deck.save().unwrap()).unwrap()
 }
 
-fn pixels(deck: &Presentation) -> Vec<u8> {
+pub(super) fn pixels(deck: &Presentation) -> Vec<u8> {
     deck.render_png(
         0,
         &RenderOptions {
@@ -37,7 +37,7 @@ fn pixels(deck: &Presentation) -> Vec<u8> {
 }
 
 /// Synthetic style metadata distinguishes selection without installed fonts.
-fn styled_database(family: &str, faces: &[(bool, bool, &[u8])]) -> Database {
+pub(super) fn styled_database(family: &str, faces: &[(bool, bool, &[u8])]) -> Database {
     let mut db = Database::new();
     let mut fonts = Database::new();
     fonts.load_font_data(INTER.to_vec());

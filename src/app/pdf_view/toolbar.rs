@@ -72,7 +72,7 @@ impl PdfView {
             if settings.clicked() { self.settings_open = !self.settings_open; }
             let format = ui.label(palette.tag(if matches!(display, Display::Slides) { "MARP" } else { self.source.format.label() }))
                 .on_hover_text(match self.source.format {
-                    pdf::Format::Pptx => "Native PowerPoint preview. Uses bundled Inter when original fonts are unavailable; layout may differ from PowerPoint.",
+                    pdf::Format::Pptx => "Native PowerPoint preview. Uses embedded fonts, then installed desktop fonts and bundled Inter; layout may differ from PowerPoint.",
                     pdf::Format::Docx => "Native Word preview with bundled fonts. Font substitution and unsupported content may change layout and pagination.",
                     pdf::Format::Pdf => "Native PDF preview",
                 });

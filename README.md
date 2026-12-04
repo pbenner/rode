@@ -67,7 +67,8 @@ and [helper setup](https://pbenner.github.io/rode/terminals/#remote-helper-and-p
 Python/Jupyter features have their own dependencies; Python checks use `uvx ruff`
 by default. PDF rendering and text extraction are bundled through pure-Rust
 Hayro. Native [Word](https://pbenner.github.io/rode/word/) and [PowerPoint](https://pbenner.github.io/rode/powerpoint/) previews
-also work without Office, LibreOffice or npm.
+also work without Office, LibreOffice or npm. PowerPoint previews use embedded
+fonts first, then installed desktop fonts and the bundled fallback.
 
 Debian/Ubuntu packages are built for release version tags or manually through **Actions → Package Debian → Run workflow**. Build locally with `scripts/build-deb.sh`; see [packaging and installation](https://pbenner.github.io/rode/packaging/).
 

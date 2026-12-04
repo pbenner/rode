@@ -59,6 +59,7 @@ socket2 = "0.6"
 html5gum = { version = "0.8.4", default-features = false }
 hayro = "=0.9.0"
 betteroffice-pptx = { version = "=0.5.1", features = ["raster"] }
+eotrs = "=0.1.0"
 fontdb = { version = "0.23", default-features = false, features = ["fs"] }
 quick-xml = { version = "0.41", default-features = false }
 write-fonts = { version = "0.48", features = ["read"] }
@@ -69,6 +70,7 @@ rdocx = { version = "=0.17.0", default-features = false, features = ["system-fon
 
 [dev-dependencies]
 rand = "0.10"
+zip = { version = "=9.7.3", default-features = false, features = ["deflate-flate2"] }
 
 [profile.release]
 opt-level = 3

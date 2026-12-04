@@ -54,6 +54,36 @@ def replace_parts(original, old, new, *, only=None):
     return output.getvalue()
 
 
+def embed_font(original, font):
+    """Use a private font family absent from the desktop to exercise package loading."""
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(original)) as source, zipfile.ZipFile(output, "w") as target:
+        for item in source.infolist():
+            contents = source.read(item.filename)
+            if item.filename.endswith(".xml"):
+                contents = contents.replace(b"JetBrains Mono", b"RODE Embedded Preview")
+            if item.filename == "ppt/presentation.xml":
+                contents = contents.replace(
+                    b"</p:presentation>",
+                    b'<p:embeddedFontLst><p:embeddedFont><p:font typeface="RODE Embedded Preview"/>'
+                    b'<p:regular r:id="embeddedPreview"/></p:embeddedFont></p:embeddedFontLst></p:presentation>',
+                )
+            elif item.filename == "ppt/_rels/presentation.xml.rels":
+                contents = contents.replace(
+                    b"</Relationships>",
+                    b'<Relationship Id="embeddedPreview" Target="fonts/preview.fntdata" '
+                    b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font"/></Relationships>',
+                )
+            elif item.filename == "[Content_Types].xml":
+                contents = contents.replace(
+                    b"</Types>",
+                    b'<Default Extension="fntdata" ContentType="application/x-fontdata"/></Types>',
+                )
+            target.writestr(item, contents)
+        target.writestr("ppt/fonts/preview.fntdata", font)
+    return output.getvalue()
+
+
 def run(remote=False):
     """Drive the real reader and preserve an unrelated dirty source through viewing and reload."""
     label = "ssh" if remote else "local"
@@ -65,6 +95,11 @@ def run(remote=False):
             FIXTURE.read_bytes(), b'typeface="Inter"', b'typeface="JetBrains Mono"'
         )
         presentation.write_bytes(original)
+        embedded = root / "embedded.pptx"
+        embedded_original = embed_font(
+            original, (FIXTURE.parent / "fonts/JetBrainsMono-Regular.eot").read_bytes()
+        )
+        embedded.write_bytes(embedded_original)
         notes = root / "notes.txt"
         notes.write_text("Keep this note.\n")
         environment = fixture_environment(base)
@@ -84,6 +119,32 @@ def run(remote=False):
             key("End", ("Control_L",))
             text("\nunsaved notes")
             expected = "Keep this note.\n\nunsaved notes"
+            ui.source(expected)
+            ui.open_file("embedded.pptx")
+            ui.control("pdf-page-ready:1")
+            ui.control("pdf-text-ready:1")
+            ui.absent("document-preview-warning")
+            ui.click("image-preview")
+            key("a", ("Control_L",))
+            key("c", ("Control_L",))
+            ui.wait(
+                lambda: ui.clipboard() == "RODE — PowerPoint slide 1",
+                "Embedded-font text worker did not match the preview",
+            )
+            screenshot(ui.window, label + "-embedded-font.png")
+            ui.command("Save file")
+            ui.notice("PowerPoint previews are read-only.")
+            ui.dismiss_notice()
+            assert embedded.read_bytes() == embedded_original
+            embedded.write_bytes(embed_font(original, b"invalid embedded font"))
+            ui.command("PPTX: Reload preview")
+            ui.control("document-preview-warning")
+            embedded.write_bytes(embedded_original)
+            ui.command("PPTX: Reload preview")
+            ui.absent("document-preview-warning")
+            ui.control("pdf-page-ready:1")
+            key("w", ("Control_L",))
+            ui.document(notes)
             ui.source(expected)
             ui.open_file("lecture.PPTX")
             ui.control("preview-format:PPTX")

@@ -224,6 +224,9 @@ def notices(binary):
         if package.get("license_file"):
             candidates.append(source / package["license_file"])
         crate_has_license = bool(candidates)
+        if package["name"] == "eotrs":
+            # The README credits the libeot/Monotype port alongside the MPL text.
+            candidates.append(source / "README.md")
         if package["name"] == "epaint_default_fonts":
             # The fonts have their own terms, separate from egui's Rust code.
             # Keep the complete upstream texts, including embedded copyrights.
