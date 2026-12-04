@@ -69,6 +69,8 @@ mod protocol;
 mod runtime_directory;
 mod runtimes;
 mod terminal_output;
+#[cfg(target_os = "linux")]
+mod terminal_stop;
 pub mod tunnels;
 
 pub use control::{Launcher, connect_control, request};
@@ -149,6 +151,7 @@ struct Session {
     input: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
     stopped: Arc<AtomicBool>,
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+    pid: Mutex<Option<u32>>,
     stop: Mutex<UnixStream>,
 }
 impl Session {
@@ -181,12 +184,34 @@ impl Session {
         self.input.lock().unwrap().take();
         self.master.lock().unwrap().take();
     }
-    /// Hang up once, retaining the PTY until the supervisor observes process exit.
-    /// Closing it immediately sends another hangup, which can interrupt salloc
-    /// while it is releasing the scheduler allocation. The caller retains this
-    /// session's state lock through signalling, excluding the reaper.
-    fn request_stop(&self, state: &State) {
+    /// Stop once, retaining the PTY until the supervisor observes process exit.
+    /// Allocation owners in private PID namespaces stop their workload before
+    /// the namespace monitor; other sessions receive the usual hangup. Closing
+    /// the PTY early can interrupt salloc while it releases its reservation.
+    /// The caller retains the state lock through signalling, excluding the reaper.
+    fn request_stop(self: &Arc<Self>, state: &State) {
         if state.info.alive && !self.stopped.swap(true, Ordering::AcqRel) {
+            #[cfg(target_os = "linux")]
+            if state.info.allocation.is_some()
+                && state.info.execution_target.is_none()
+                && self
+                    .pid
+                    .lock()
+                    .unwrap()
+                    .is_some_and(terminal_stop::allocation)
+            {
+                // Keep Bubblewrap's monitor/init alive while salloc releases
+                // its allocation. A stuck workload still has a bounded exit.
+                let session = self.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(3));
+                    let _state = session.state.lock().unwrap();
+                    if session.pid.lock().unwrap().is_some() {
+                        let _ = session.killer.lock().unwrap().kill();
+                    }
+                });
+                return;
+            }
             let _ = self.killer.lock().unwrap().kill();
         }
     }
@@ -490,6 +515,7 @@ impl Server {
                     input: Mutex::new(Some(input)),
                     stopped,
                     killer: Mutex::new(child.clone_killer()),
+                    pid: Mutex::new(child.process_id()),
                     stop: Mutex::new(stop),
                 });
                 Ok((session, reader, stop_read, child, arguments))
@@ -519,6 +545,7 @@ impl Server {
                     let status = {
                         let _state = session.state.lock().unwrap();
                         session.stopped.store(true, Ordering::Release);
+                        session.pid.lock().unwrap().take();
                         observed.and_then(|()| child.wait())
                     };
                     drop(arguments);

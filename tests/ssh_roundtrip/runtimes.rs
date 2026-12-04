@@ -692,7 +692,17 @@ pub(super) fn interactive_allocation_roundtrip(remote: &Remote, plan: &rode::san
         while state.join("job.json").exists() || !state.join("ended").exists() {
             assert!(
                 Instant::now() < deadline,
-                "Nonpersistent SSH reservation survived its last view"
+                "Nonpersistent SSH reservation survived its last view (backend: {:?}, sandbox: {}, initially persistent: {persistent}); job: {:?}; sessions: {:?}",
+                remote.profile.backend,
+                plan.active,
+                fs::read_to_string(state.join("job.json")),
+                remote.request(&Request::Tool {
+                    request: rode::project::Request::Sessions {
+                        root: plan.root.clone(),
+                        directory: Some(runtime.to_string_lossy().into()),
+                        operation: rode::sessions::Operation::List,
+                    },
+                }),
             );
             std::thread::sleep(Duration::from_millis(20));
         }

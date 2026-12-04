@@ -833,6 +833,15 @@ fn allocation_session_metadata_rejects_ambiguous_owners_and_invalid_targets() {
 
 #[test]
 fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects() {
+    reservation_disconnect(false);
+}
+
+#[test]
+fn sandboxed_reservations_release_before_the_pid_namespace_is_destroyed() {
+    reservation_disconnect(true);
+}
+
+fn reservation_disconnect(sandboxed: bool) {
     use rode::slurm;
     use std::os::unix::fs::PermissionsExt;
 
@@ -840,11 +849,12 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
         root: PathBuf,
         queue: String,
         cancel: String,
+        host_pid: bool,
     }
     impl Drop for Release {
         fn drop(&mut self) {
             // An assertion must not leave the fixture's allocator or command alive.
-            if self.root.join("slurm-state/job.json").exists() {
+            if self.host_pid && self.root.join("slurm-state/job.json").exists() {
                 let _ = slurm::cancel(&self.root, &self.queue, &self.cancel, "4242");
             }
         }
@@ -852,7 +862,23 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
 
     for (wrapped, explicit_end) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut fixture = Fixture::new();
-        let plan = fixture.plan();
+        let plan = if sandboxed {
+            let plan = native_peer::prepare(
+                fixture.root.path().to_str().unwrap(),
+                &sandbox::Options {
+                    enabled: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            if !plan.active {
+                native_peer::capabilities::skip("bwrap", &plan.reason);
+                return;
+            }
+            plan
+        } else {
+            fixture.plan()
+        };
         let tools = fixture.root.path().join("tools");
         fs::create_dir(&tools).unwrap();
         for name in ["salloc", "srun", "squeue", "scancel"] {
@@ -880,6 +906,8 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
         let id = rode_session::new_id().unwrap();
         let policy = sessions::fingerprint(&plan);
         let launch = settings.reserve(&id).unwrap();
+        let mut argv = plan.prefix.clone();
+        argv.extend(launch.argv);
         let Response::Session(info) = fixture
             .rpc(&Request::Create {
                 id: id.clone(),
@@ -887,7 +915,7 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
                 root: plan.root.clone(),
                 policy: policy.clone(),
                 mode: plan.label().into(),
-                argv: launch.argv,
+                argv,
                 initial_input: String::new(),
                 persistent: true,
                 env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
@@ -903,6 +931,9 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
             root: fixture.root.path().into(),
             queue: tools.join("squeue").to_string_lossy().into(),
             cancel: tools.join("scancel").to_string_lossy().into(),
+            // Namespace-local PIDs must never be passed to the host fixture's
+            // scancel. Fixture::drop ends the owned native session instead.
+            host_pid: !sandboxed,
         };
         let view = fixture.attach(&info);
         let other = fixture.attach(&info);
@@ -946,6 +977,80 @@ fn nonpersistent_notebook_reservations_release_after_their_last_view_disconnects
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+#[test]
+fn sandboxed_reservation_stop_is_bounded_and_does_not_end_other_sessions() {
+    let mut fixture = Fixture::new();
+    let normal = fixture.plan();
+    let keeper = fixture.create(&normal);
+    let keeper_view = fixture.attach(&keeper);
+    let plan = native_peer::prepare(
+        fixture.root.path().to_str().unwrap(),
+        &sandbox::Options {
+            enabled: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    if !plan.active {
+        native_peer::capabilities::skip("bwrap", &plan.reason);
+        return;
+    }
+    let id = rode_session::new_id().unwrap();
+    let policy = sessions::fingerprint(&plan);
+    let mut argv = plan.prefix.clone();
+    argv.extend([
+        "/bin/sh".into(),
+        "-c".into(),
+        "trap '' TERM; printf 'STOP_TEST_READY\\n'; exec /bin/sleep 60".into(),
+    ]);
+    let Response::Session(info) = fixture
+        .rpc(&Request::Create {
+            allocation: Some(rode::slurm::owner_name(&id)),
+            execution_target: None,
+            id: id.clone(),
+            name: "Stubborn reservation".into(),
+            root: plan.root.clone(),
+            policy: policy.clone(),
+            mode: plan.label().into(),
+            argv,
+            initial_input: String::new(),
+            persistent: false,
+            env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+        })
+        .unwrap()
+    else {
+        panic!()
+    };
+    fixture.ids.push((id.clone(), policy.clone()));
+    let view = fixture.attach(&info);
+    wait(|| view.contents().contains("STOP_TEST_READY"));
+    let started = Instant::now();
+    for _ in 0..2 {
+        fixture
+            .rpc(&Request::End {
+                id: id.clone(),
+                policy: policy.clone(),
+            })
+            .unwrap();
+    }
+    drop(view);
+    wait(|| !fixture.direct_list().iter().any(|session| session.id == id));
+    assert!(
+        started.elapsed() >= Duration::from_secs(2),
+        "Namespace was destroyed before the allocator's grace period"
+    );
+    keeper_view
+        .send(b"printf 'UNRELATED_%s\\n' ALIVE\n".to_vec())
+        .unwrap();
+    wait(|| keeper_view.contents().contains("UNRELATED_ALIVE"));
+    assert!(
+        fixture
+            .direct_list()
+            .iter()
+            .any(|session| session.id == keeper.id && session.alive)
+    );
 }
 
 #[test]

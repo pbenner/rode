@@ -2,6 +2,77 @@
 use super::*;
 
 #[test]
+fn discovery_does_not_block_mutations_or_overwrite_newer_session_state() {
+    for discovery_first in [false, true] {
+        for stale_error in [false, true] {
+            let mut sessions = Sessions::default();
+            let plan = sandbox::Plan::default();
+            let reply = |response| {
+                Ok(project::Response::Sessions(service::Reply {
+                    response,
+                    executable: "fixture-helper".into(),
+                    prefix: vec![],
+                }))
+            };
+            let fresh: rode_session::Info = serde_json::from_value(serde_json::json!({
+                "id": "owner", "name": "Allocation", "root": plan.root,
+                "policy": "policy", "mode": "NORMAL MODE", "alive": true,
+                "clients": 1, "created": 0, "exit_code": null, "persistent": true
+            }))
+            .unwrap();
+
+            assert!(sessions.begin_request(&Job::List));
+            assert!(
+                !sessions.busy(),
+                "Background discovery disabled user controls"
+            );
+            assert!(!sessions.begin_request(&Job::List));
+            assert!(sessions.begin_request(&Job::Persistence));
+            sessions.persistence_pending = true;
+            assert!(!sessions.begin_request(&Job::Rename));
+            let mut terminal = None;
+            for discovery in [discovery_first, !discovery_first] {
+                if discovery {
+                    // This reply was captured before the lifetime edit. Neither
+                    // an old empty list nor an old error may undo its state.
+                    let result = if stale_error {
+                        Err("Old discovery connection failed".into())
+                    } else {
+                        reply(rode_session::Response::Sessions(vec![]))
+                    };
+                    sessions.complete(&Job::List, result, &plan).unwrap();
+                    assert_eq!(sessions.busy(), discovery_first);
+                    assert_eq!(sessions.persistence_pending, discovery_first);
+                } else {
+                    let completion = sessions
+                        .complete(
+                            &Job::Persistence,
+                            reply(rode_session::Response::Session(fresh.clone())),
+                            &plan,
+                        )
+                        .unwrap();
+                    sessions.update_info(&mut terminal, completion.info.unwrap());
+                }
+            }
+            assert_eq!(sessions.available.len(), 1);
+            assert!(sessions.available[0].persistent);
+            assert!(!sessions.busy());
+            assert!(!sessions.lifetime_pending());
+            // A subsequent, non-overlapping discovery is still authoritative.
+            assert!(sessions.begin_request(&Job::List));
+            sessions
+                .complete(
+                    &Job::List,
+                    reply(rode_session::Response::Sessions(vec![])),
+                    &plan,
+                )
+                .unwrap();
+            assert!(sessions.available.is_empty());
+        }
+    }
+}
+
+#[test]
 fn closing_an_ordinary_project_releases_hidden_shells_and_keeps_cleanup_pending() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());

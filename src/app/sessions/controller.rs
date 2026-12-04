@@ -260,7 +260,24 @@ impl Sessions {
         )))
     }
 
-    /// Run a serialized native service request using only its captured host/reply capability.
+    /// Discovery must not disable controls while polling. Keep one discovery
+    /// request and one mutation in flight; a mutation invalidates older discovery
+    /// even if that reply arrives after the mutation has been acknowledged.
+    pub(super) fn begin_request(&mut self, job: &Job) -> bool {
+        if self.busy || (matches!(job, Job::List) && self.listing) {
+            return false;
+        }
+        if matches!(job, Job::List) {
+            self.listing = true;
+            self.list_stale = false;
+        } else {
+            self.busy = true;
+            self.list_stale |= self.listing;
+        }
+        true
+    }
+
+    /// Run an admitted service request using only its captured host/reply capability.
     pub(super) fn request(
         &mut self,
         operation: service::Operation,
@@ -268,10 +285,9 @@ impl Sessions {
         root: String,
         work: execution::Work,
     ) {
-        if self.busy {
+        if !self.begin_request(&job) {
             return;
         }
-        self.busy = true;
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<project::Response> {
                 if work.target.remote().is_some() {
@@ -302,7 +318,14 @@ impl Sessions {
         result: Result<project::Response, String>,
         plan: &sandbox::Plan,
     ) -> Result<Completion, String> {
-        self.busy = false;
+        if matches!(job, Job::List) {
+            self.listing = false;
+            if std::mem::take(&mut self.list_stale) {
+                return Ok(Completion::default());
+            }
+        } else {
+            self.busy = false;
+        }
         if matches!(job, Job::Create { .. }) {
             self.starting = false;
         }

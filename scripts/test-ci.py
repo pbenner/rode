@@ -808,7 +808,12 @@ class RunnerTests(unittest.TestCase):
             {"RODE_TEST_SESSION_HELPER": str(override)},
             {"RODE_SESSION_HELPER": str(override)},
         ]:
-            with patch.dict(os.environ, settings, clear=True), patch.object(ci, "measure") as run:
+            # This tests helper propagation, not the host's mount capabilities.
+            with (
+                patch.dict(os.environ, settings, clear=True),
+                patch.object(ci, "inventory", return_value={"fuse": {"available": True}}),
+                patch.object(ci, "measure") as run,
+            ):
                 ci.run_suite("ssh")
                 env = run.call_args.args[2]
                 self.assertEqual(

@@ -69,6 +69,8 @@ pub(super) struct Sessions {
     pub available: Vec<rode_session::Info>,
     pub(super) backend: Option<service::Reply>,
     busy: bool,
+    listing: bool,
+    list_stale: bool,
     pub(super) starting: bool,
     error: String,
     next: usize,
@@ -617,14 +619,14 @@ impl EditorApp {
             }
             if ui
                 .add_enabled(
-                    !self.sessions.busy,
+                    !self.sessions.busy && !self.sessions.listing,
                     crate::keyboard::Button::new("Refresh sessions"),
                 )
                 .clicked()
             {
                 self.refresh_sessions(ctx);
             }
-            if self.sessions.busy {
+            if self.sessions.busy || self.sessions.listing {
                 ui.spinner();
             }
         });
@@ -649,7 +651,7 @@ impl EditorApp {
             .max_height(body_height)
             .show(ui, |ui| {
                 ui.label("Persist: on keeps a terminal running after its last view closes. Persist: off ends it then. Shared attachments control the same shell and persistence setting.");
-                if available.is_empty() && !self.sessions.busy {
+                if available.is_empty() && !self.sessions.busy && !self.sessions.listing {
                     layout::empty(ui, "No terminals on this host", "Create a terminal to start a new session.", palette);
                 }
                 for info in available {

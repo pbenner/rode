@@ -3,7 +3,7 @@
 //! PresentationML supplies the family/style mapping; font-header names and style
 //! flags do not replace it. Only internal font relationships on the presentation
 //! part are followed. See ISO/IEC 29500 §19.2.1.9 and the EOT submission:
-//! https://www.w3.org/submissions/EOT/
+//! <https://www.w3.org/submissions/EOT/>
 use super::*;
 use betteroffice_pptx::{PptxPackage, TargetMode};
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
