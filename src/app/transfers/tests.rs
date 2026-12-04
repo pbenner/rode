@@ -7,6 +7,7 @@ fn app() -> (EditorApp, egui::Context) {
     app.workspace
         .set_fixture(Some(crate::app::tests::remote_workspace()));
     app.reveal_panel(Panel::Transfers, &ctx);
+    app.transfer_location(Side::Left, Location::Local);
     for (side, path) in [(Side::Left, "/local"), (Side::Right, "/remote")] {
         app.transfers.panes[side].browser.loaded(files::Response {
             path: path.into(),
@@ -19,6 +20,101 @@ fn app() -> (EditorApp, egui::Context) {
         });
     }
     (app, ctx)
+}
+
+#[test]
+fn first_open_uses_the_project_host_and_mount_path_without_retargeting_later() {
+    for remote in [false, true] {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        let mut workspace = crate::app::tests::remote_workspace();
+        workspace.root = "/private/mounts/日本 project/plain".into();
+        if !remote {
+            workspace.remote = None;
+        }
+        let location = if remote {
+            Location::Ssh
+        } else {
+            Location::Local
+        };
+        app.workspace.set_fixture(Some(workspace));
+        app.initialize_host_tool(Panel::Transfers);
+        let pane = &app.transfers.panes[Side::Left];
+        assert_eq!(pane.location, location);
+        assert_eq!(pane.browser.location, "/private/mounts/日本 project/plain");
+        assert!(pane.browser.needs_load);
+        app.workspace.as_mut().unwrap().root = "/different/project".into();
+        app.initialize_host_tool(Panel::Transfers);
+        assert_eq!(
+            app.transfers.panes[Side::Left].browser.location,
+            "/private/mounts/日本 project/plain"
+        );
+        app.transfer_to_project(Side::Right);
+        assert_eq!(app.transfers.panes[Side::Right].location, location);
+        assert_eq!(
+            app.transfers.panes[Side::Right].browser.location,
+            "/different/project"
+        );
+        assert_eq!(
+            app.transfers.panes[Side::Left].browser.location,
+            "/private/mounts/日本 project/plain"
+        );
+    }
+}
+
+#[test]
+fn project_shortcut_switches_hosts_clears_filters_and_rejects_old_directory_replies() {
+    let (mut app, ctx) = app();
+    let old = app.transfers.panes[Side::Left].browser.begin("/local");
+    app.transfers.panes[Side::Left].query = "unrelated".into();
+    app.transfers.panes[Side::Left].view = file_browser::View::Icons;
+    app.transfers.panes[Side::Left]
+        .selected
+        .insert("/local/file.txt".into());
+    app.workers.invalidate_workspace();
+    assert!(app.transfer_host_endpoint().is_none());
+    app.transfer_to_project(Side::Left);
+    assert!(app.transfer_host_endpoint().is_some());
+    let pane = &app.transfers.panes[Side::Left];
+    assert_eq!(pane.location, Location::Ssh);
+    assert_eq!(pane.browser.location, app.workspace.as_ref().unwrap().root);
+    assert!(pane.query.is_empty() && pane.selected.is_empty());
+    assert_eq!(pane.view, file_browser::View::Icons);
+    app.transfers
+        .send
+        .send(Event::Listed {
+            generation: app.transfers.generation,
+            side: Side::Left,
+            token: old,
+            path: "/local".into(),
+            result: Ok(Box::new(files::Response {
+                path: "/local".into(),
+                ..Default::default()
+            })),
+        })
+        .unwrap();
+    app.transfer_tick(&ctx);
+    assert_eq!(
+        app.transfers.panes[Side::Left].browser.location,
+        app.workspace.as_ref().unwrap().root
+    );
+    assert!(app.transfers.panes[Side::Left].browser.directory.is_empty());
+    app.workspace.as_mut().unwrap().connected = false;
+    assert!(app.transfer_project_folder().is_none());
+}
+
+#[test]
+fn project_shortcut_waits_for_file_work_without_cancelling_it() {
+    let (mut app, _) = app();
+    let generation = app.transfers.generation;
+    let pending = Pending::new(&app.transfers.pending);
+    assert!(app.transfer_project_folder().is_none());
+    app.transfer_to_project(Side::Left);
+    assert_eq!(app.transfers.generation, generation);
+    assert_eq!(app.transfers.panes[Side::Left].browser.directory, "/local");
+    drop(pending);
+    assert!(app.transfer_project_folder().is_some());
 }
 
 #[test]
@@ -279,9 +375,14 @@ fn compact_and_scaled_browsers_keep_separate_nonoverlapping_controls() {
         ] {
             let selector = rect(&format!("transfer-location:{side}"));
             let actions = rect(&format!("transfer-actions:{side}"));
+            let project = rect(&format!("transfer-project:{side}"));
             assert!(
-                selector[2] <= actions[0],
+                selector[2] <= project[0] && project[2] <= actions[0],
                 "Location selector overlaps actions: {snapshot}"
+            );
+            assert!(
+                ((project[2] - project[0]) - (actions[2] - actions[0])).abs() <= 1.,
+                "Toolbar buttons must fit equal action columns: {snapshot}"
             );
             let path = rect(&format!("transfer-path:{side}"));
             let filter = rect(&format!("transfer-filter:{side}"));
@@ -311,6 +412,10 @@ fn compact_and_scaled_browsers_keep_separate_nonoverlapping_controls() {
             rect("transfer-view-icons:0"),
             rect("transfer-view-list:1"),
             rect("transfer-view-icons:1"),
+            rect("transfer-project:0"),
+            rect("transfer-project:1"),
+            rect("transfer-actions:0"),
+            rect("transfer-actions:1"),
         ] {
             assert!(
                 control[0] >= 0.

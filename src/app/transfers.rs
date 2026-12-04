@@ -329,6 +329,55 @@ fn list_directory(
 }
 
 impl EditorApp {
+    /// Capture the current project's real host and root, including decrypted mounts.
+    /// A shortcut must not replace transfer authority while file work is in flight.
+    fn transfer_project_folder(&self) -> Option<(Location, String)> {
+        if self.vaults.locking()
+            || self.host_tools.preparing
+            || self.transfers.pending()
+            || self.transfers.running.is_some()
+            || !self.transfers.queue.is_empty()
+            || self.transfers.file_operation.is_some()
+        {
+            return None;
+        }
+        let workspace = self.workspace.as_ref().filter(|workspace| {
+            workspace.ready && workspace.connected && !workspace.root.is_empty()
+        })?;
+        Some((
+            if workspace.remote.is_some() {
+                Location::Ssh
+            } else {
+                Location::Local
+            },
+            workspace.root.clone(),
+        ))
+    }
+
+    /// Only the first opening chooses a default; later project switches keep browsed folders.
+    pub(super) fn initialize_project_transfer_pane(&mut self) {
+        self.transfer_to_project(Side::Left);
+    }
+
+    fn transfer_to_project(&mut self, side: Side) {
+        let Some((location, path)) = self.transfer_project_folder() else {
+            return;
+        };
+        if location == Location::Ssh
+            && self
+                .transfer_host_endpoint()
+                .is_none_or(|endpoint| !self.transfer_endpoint_on_project_host(&endpoint))
+        {
+            // Reuse the explicit project access path; never turn a remote root
+            // into a local path or silently widen its filesystem permissions.
+            self.bind_project_transfers();
+        }
+        self.reset_transfer_pane(side, location);
+        let browser = &mut self.transfers.panes[side].browser;
+        browser.location = path;
+        browser.needs_load = true;
+    }
+
     fn transfer_endpoint(&self, side: Side) -> Option<Endpoint> {
         if self.transfers.panes[side].location == Location::Local {
             return Some(Endpoint::local());
@@ -339,6 +388,9 @@ impl EditorApp {
         if self.transfers.panes[side].location == location {
             return;
         }
+        self.reset_transfer_pane(side, location);
+    }
+    fn reset_transfer_pane(&mut self, side: Side, location: Location) {
         self.transfers.listings[side].store(true, Ordering::Release);
         let pane = &mut self.transfers.panes[side];
         let token = pane.browser.token.wrapping_add(1);

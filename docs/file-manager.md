@@ -11,6 +11,13 @@ Each resizable pane independently shows **This computer** or the selected SSH
 host. Both panes can be local, both remote, or one of each. Browsing does not
 change your project or its tools.
 
+On first opening, the left pane starts in the current project folder on its
+local or SSH host. Use **Current project folder** beside either pane's host
+selector to jump back, including to an encrypted project's decrypted mount.
+It switches that pane's host when needed and uses the project's permissions
+when selecting a new SSH context. The shortcut waits for active file work;
+ordinary project changes keep your browsed folders.
+
 Type a path and press **Enter**, use **Parent folder**, or double-click a folder.
 The **···** menu offers Home, Refresh, hidden files, New folder and selection
 actions. **List view** and **Icon view** are independent per pane; switching keeps

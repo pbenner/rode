@@ -10,8 +10,9 @@ cryptographic format or convert existing plaintext folders.
    (gocryptfs)** in the normal project picker.
 2. Select **This computer** or the connected **SSH host**, then browse to the
    encrypted backing folder.
-3. Optionally select an empty **Mount folder**; blank uses RODE's private default.
-   Review sandbox/access choices and choose **Continue**.
+3. Optionally select an empty **Mount folder**; its browser starts in the backing
+   folder's parent, or at your previously selected mount folder. Blank uses RODE's
+   private default. Review sandbox/access choices and choose **Continue**.
 4. Enter the password in the separate dialog and choose **Unlock & open** or
    Enter. **Back** retains folder choices and clears credentials.
 

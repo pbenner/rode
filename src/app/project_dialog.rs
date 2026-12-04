@@ -147,7 +147,7 @@ impl State {
     fn choose_mount(&mut self, mountpoint: &str) {
         self.mount_storage = Some(self.path.clone());
         self.change_browser(if mountpoint.is_empty() {
-            "~".into()
+            file_browser::parent(&self.path)
         } else {
             mountpoint.into()
         });

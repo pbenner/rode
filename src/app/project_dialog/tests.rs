@@ -412,6 +412,28 @@ fn closing_discovery_invalidates_replies_and_retains_the_inherited_access_draft(
 }
 
 #[test]
+fn mount_browser_defaults_to_storage_parent_and_keeps_an_explicit_destination() {
+    for (storage, parent) in [
+        ("/projects/encrypted", "/projects"),
+        ("/projects/日本 encrypted/", "/projects"),
+        ("/encrypted", "/"),
+        ("/", "/"),
+    ] {
+        for remote in [false, true] {
+            let mut picker = State::default();
+            picker.open(remote, storage.into(), storage.into(), Default::default());
+            picker.choose_mount("");
+            assert_eq!(picker.path, parent);
+            assert_eq!(picker.remote, remote);
+            assert!(picker.finish_mount_choice());
+            assert_eq!(picker.path, storage);
+            picker.choose_mount("/chosen/mount");
+            assert_eq!(picker.path, "/chosen/mount");
+        }
+    }
+}
+
+#[test]
 fn mount_browsing_preserves_the_storage_policy_and_rejects_replies_after_returning() {
     let mut picker = State::default();
     let options = sandbox::Options {

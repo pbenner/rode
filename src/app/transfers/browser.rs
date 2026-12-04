@@ -43,6 +43,8 @@ impl EditorApp {
         let palette = self.themes.active().palette;
         let generation = self.transfers.generation;
         let host_ready = self.transfer_host_endpoint().is_some();
+        let project_ready = self.transfer_project_folder().is_some();
+        let mut project = false;
         let can_transfer = self.transfer_endpoint(side).is_some()
             && self.transfer_endpoint(side.other()).is_some()
             && self.transfers.file_operation.is_none()
@@ -209,26 +211,32 @@ impl EditorApp {
                         );
                     },
                 );
+                let button = ui.add_enabled(
+                    project_ready,
+                    IconButton::toolbar(Icon::Workspace, "Current project folder")
+                        .min_size(control),
+                );
+                ui_probe::button(ui, &format!("transfer-project:{side}"), &button);
+                project = button.clicked();
                 let icon_id = ui.next_auto_id().with("folder-actions-icon");
                 let button = egui::Button::new(egui::Atom::custom(icon_id, egui::Vec2::splat(16.)))
-                    .min_size(egui::vec2(actions_width, height));
-                let (response, _) = crate::keyboard::MenuButton::from_button(
-                    button,
-                    "Folder actions",
-                )
-                .ui(ui, |ui| {
-                    if crate::keyboard::button(ui, "Home").clicked() {
-                        browse = Some("~".into());
-                        ui.close();
-                    }
-                    if crate::keyboard::button(ui, "Refresh").clicked() {
-                        browse = Some(pane.browser.directory.clone());
-                        ui.close();
-                    }
-                    if let Some(action) = pane_actions(ui, pane, side, writable, paste) {
-                        operation = Some((action, selected_entries(pane)));
-                    }
-                });
+                    .min_size(control);
+                let (response, _) =
+                    crate::keyboard::MenuButton::from_button(button, "Folder actions")
+                        .frame(false)
+                        .ui(ui, |ui| {
+                            if crate::keyboard::button(ui, "Home").clicked() {
+                                browse = Some("~".into());
+                                ui.close();
+                            }
+                            if crate::keyboard::button(ui, "Refresh").clicked() {
+                                browse = Some(pane.browser.directory.clone());
+                                ui.close();
+                            }
+                            if let Some(action) = pane_actions(ui, pane, side, writable, paste) {
+                                operation = Some((action, selected_entries(pane)));
+                            }
+                        });
                 ui_probe::button(ui, &format!("transfer-actions:{side}"), &response);
                 Icon::More.paint(
                     ui.painter(),
@@ -528,6 +536,10 @@ impl EditorApp {
             }
         });
         self.transfer_drop_ui(ui, side, list_rect, folder_target, ctx);
+        if project {
+            self.transfer_to_project(side);
+            return;
+        }
         if let Some(location) = location {
             self.transfer_location(side, location);
             return;

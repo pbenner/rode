@@ -127,6 +127,14 @@ with fixture_directory(prefix="fm-") as base:
             )
             ui.control("transfer-idle")
 
+        ui.value("transfer-directory:0", str(current_project))
+        ui.click("transfer-location:0")
+        ui.click("transfer-location-local:0")
+        browse(0, local)
+        ui.click("transfer-project:0")
+        ui.value("transfer-directory:0", str(current_project))
+        ui.click("transfer-location:0")
+        ui.click("transfer-location-local:0")
         browse(0, local)
         ui.value("transfer-directory:1", str(remote))
 

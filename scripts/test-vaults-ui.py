@@ -157,6 +157,7 @@ def run(remote=False):
                 ui.scroll_to_control("vault-mount-browse", over="project-dialog-encrypted")
                 ui.click("vault-mount-browse")
                 ui.control("vault-mount-ready")
+                ui.value("project-dialog-path-value", str(cipher.parent))
                 ui.edit("project-dialog-path", str(mountpoint))
                 ui.click("project-dialog-browse")
                 ui.control("vault-mount-ready")

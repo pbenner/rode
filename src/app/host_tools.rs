@@ -95,6 +95,7 @@ impl EditorApp {
             Panel::Transfers if !self.host_tools.transfer_initialized => {
                 self.host_tools.transfer_initialized = true;
                 self.bind_project_transfers();
+                self.initialize_project_transfer_pane();
             }
             _ => {}
         }
