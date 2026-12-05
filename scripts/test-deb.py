@@ -14,6 +14,8 @@ import time
 import uuid
 from pathlib import Path
 
+from deb_support import check_elf, check_helper
+
 
 def field(package, name):
     return subprocess.check_output(["dpkg-deb", "--field", str(package), name], text=True).strip()
@@ -59,19 +61,17 @@ def test_codex_package(package, extracted, binary, environment, architecture):
         [str(binary), "--codex", "--version"], text=True, env=environment
     )
     assert pin["version"] in codex_version, codex_version
-    architecture = {"amd64": "x86_64", "arm64": "aarch64"}[field(package, "Architecture")]
-    directory = manifest.parent / pin["version"] / architecture
+    codex_arch = {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
+    directory = manifest.parent / pin["version"] / codex_arch
     assert (directory / "manifest.json").read_bytes() == manifest.read_bytes()
-    target = pin["targets"][architecture]
+    target = pin["targets"][codex_arch]
     for name, spec in ({"codex": target} | target.get("helpers", {})).items():
         executable = directory / name
         assert executable.stat().st_size == spec["size"] and os.access(executable, os.X_OK), name
         with executable.open("rb") as source:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
         assert digest == spec["sha256"], name
-        assert "INTERP" not in subprocess.check_output(
-            ["readelf", "-lW", str(executable)], text=True
-        )
+        check_elf(executable, architecture, static=True)
     assert "--listen" in subprocess.check_output(
         [str(binary), "--codex", "app-server", "--help"], text=True, env=environment
     )
@@ -164,6 +164,11 @@ def main():
         binary = extracted / "usr/bin/rode"
         helper = extracted / "usr/bin/rode-sessiond"
         stocks = extracted / "usr/bin/rode-stocks"
+        architecture = field(package, "Architecture")
+        check_elf(binary, architecture)
+        check_elf(stocks, architecture)
+        check_elf(helper, architecture, static=True)
+        check_helper(binary, helper)
         assert "Stocks provider" in subprocess.check_output([str(stocks)], text=True)
         help_text = subprocess.check_output([str(binary), "--help"], text=True)
         assert "native Rust editor" in help_text
@@ -186,7 +191,6 @@ def main():
             env=dict(codex_environment, HOME=str(codex_home), PATH=""),
         )
         assert missing.returncode != 0 and "optional rode-codex" in missing.stderr, missing.stderr
-        assert "INTERP" not in subprocess.check_output(["readelf", "-lW", str(helper)], text=True)
         if shutil.which("desktop-file-validate"):
             subprocess.run(
                 ["desktop-file-validate", str(extracted / "usr/share/applications/RODE.desktop")],

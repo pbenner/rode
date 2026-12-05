@@ -8,16 +8,120 @@ import io
 import json
 import os
 import runpy
+import struct
 import sys
 import tarfile
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from deb_support import check_elf, check_helper
 
 BUILDER = runpy.run_path(str(Path(__file__).with_name("build-deb.py")))
 BUNDLER = runpy.run_path(str(Path(__file__).with_name("bundle-codex.py")))
+
+
+class ExecutableChecks(unittest.TestCase):
+    def test_static_helpers_cannot_have_a_loader_or_needed_libraries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "helper"
+            header = bytearray(64)
+            header[:7] = b"\x7fELF\x02\x01\x01"
+            struct.pack_into("<HHI", header, 16, 3, 62, 1)
+            path.write_bytes(header)
+            for headers, dynamic in [
+                ("INTERP", ""),
+                ("LOAD", "0x1 (NEEDED) Shared library: [libc.so.6]"),
+            ]:
+                with patch("deb_support.subprocess.check_output", side_effect=[headers, dynamic]):
+                    with self.assertRaisesRegex(ValueError, "must be static"):
+                        check_elf(path, "amd64", static=True)
+            with patch(
+                "deb_support.subprocess.check_output", side_effect=["LOAD", "No dynamic section"]
+            ):
+                check_elf(path, "amd64", static=True)
+            for offset, value in [(16, 1), (18, 183)]:
+                bad = header.copy()
+                struct.pack_into("<H", bad, offset, value)
+                path.write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "not a Linux executable"):
+                    check_elf(path, "amd64")
+            path.write_bytes(header[:20])
+            with self.assertRaisesRegex(ValueError, "not a Linux executable"):
+                check_elf(path, "amd64")
+
+    def helper_info(self):
+        return dict(
+            format=1,
+            api=1,
+            host_protocol=1,
+            session_protocol=32,
+            os="linux",
+            architecture="x86_64",
+            version="1.0.0",
+            capabilities=["files", "sessions", "host_slurm"],
+        )
+
+    def test_helpers_match_protocols_platform_and_required_capabilities(self):
+        expected = self.helper_info()
+        for field in [
+            "format",
+            "api",
+            "host_protocol",
+            "session_protocol",
+            "os",
+            "architecture",
+            "capabilities",
+        ]:
+            actual = expected.copy()
+            actual[field] = (
+                expected[field] + 1
+                if type(expected[field]) is int
+                else ["files", "sessions"]
+                if field == "capabilities"
+                else "wrong-platform"
+            )
+            with patch(
+                "deb_support.subprocess.check_output",
+                side_effect=[json.dumps(expected), json.dumps(actual)],
+            ):
+                with self.assertRaisesRegex(ValueError, "incompatible with this editor"):
+                    check_helper(Path("editor"), Path("helper"))
+        actual = dict(expected, version="2.0.0", capabilities=expected["capabilities"] + ["extra"])
+        with patch(
+            "deb_support.subprocess.check_output",
+            side_effect=[json.dumps(expected), json.dumps(actual)],
+        ) as run:
+            check_helper(Path("editor"), Path("helper"))
+        self.assertEqual(
+            run.call_args_list[0].args[0],
+            ["editor", "--session-service", "protocol", "--capabilities"],
+        )
+        self.assertEqual(run.call_args_list[1].args[0], ["helper", "protocol", "--capabilities"])
+
+    def test_legacy_or_malformed_helper_replies_cannot_bypass_compatibility_checks(self):
+        expected = self.helper_info()
+        for reply in [
+            "25",
+            "not JSON",
+            "x" * (16 * 1024 + 1),
+            json.dumps(dict(expected, capabilities="files")),
+            json.dumps(dict(expected, api=True)),
+            json.dumps(dict(expected, version=None)),
+            json.dumps(dict(expected, version="")),
+            json.dumps(dict(expected, version="x" * 65)),
+            json.dumps(dict(expected, version="é" * 33)),
+            json.dumps(dict(expected, version="1.0\ninvalid")),
+            json.dumps(dict(expected, capabilities=expected["capabilities"] + ["bad\u0085label"])),
+            json.dumps(dict(expected, capabilities=expected["capabilities"] + ["é" * 33])),
+        ]:
+            with patch(
+                "deb_support.subprocess.check_output", side_effect=[json.dumps(expected), reply]
+            ):
+                with self.assertRaisesRegex(ValueError, "cargo xtask build-helper"):
+                    check_helper(Path("editor"), Path("helper"))
 
 
 class VendoredSandbox(unittest.TestCase):
@@ -280,6 +384,46 @@ class UserRuntime(unittest.TestCase):
 
 
 class Components(unittest.TestCase):
+    def test_incompatible_helper_is_rejected_before_package_assembly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "README.md").write_text("editor")
+            helper = root / "target/x86_64-unknown-linux-musl/release/rode-sessiond-standalone"
+            helper.parent.mkdir(parents=True)
+            helper.write_bytes(b"old helper")
+            metadata = {
+                "packages": [{"name": "rode", "version": "1.2.3"}],
+                "target_directory": str(root / "target"),
+            }
+
+            def output(*command):
+                return json.dumps(metadata) if "metadata" in command else "amd64"
+
+            inspect_helper = Mock(side_effect=ValueError("incompatible helper"))
+            collect_notices = Mock()
+            assemble = Mock()
+            with (
+                patch.dict(
+                    BUILDER["main"].__globals__,
+                    ROOT=root,
+                    output=output,
+                    check_elf=lambda *_args, **_kwargs: None,
+                    check_helper=inspect_helper,
+                    notices=collect_notices,
+                    write_package=assemble,
+                ),
+                patch.object(
+                    sys, "argv", ["build-deb.py", "--skip-build", "--shlibs-depends", "libc6"]
+                ),
+                patch("shutil.which", return_value="/build-tool"),
+            ):
+                with self.assertRaisesRegex(ValueError, "incompatible helper"):
+                    BUILDER["main"]()
+            inspect_helper.assert_called_once_with(root / "target/release/rode", helper)
+            collect_notices.assert_not_called()
+            assemble.assert_not_called()
+            self.assertFalse((root / "target/debian").exists())
+
     def test_editor_does_not_consult_codex_or_download_a_runtime(self):
         """Even a tree with no Codex manifest must assemble the core component."""
         with tempfile.TemporaryDirectory() as directory:
@@ -330,6 +474,14 @@ class Components(unittest.TestCase):
                     ROOT=root,
                     output=output,
                     check_elf=check_elf,
+                    check_helper=lambda binary, helper: self.assertEqual(
+                        (binary, helper),
+                        (
+                            root / "target/release/rode",
+                            root
+                            / "target/x86_64-unknown-linux-musl/release/rode-sessiond-standalone",
+                        ),
+                    ),
                     notices=lambda _binary: b"licenses",
                     write_package=write_package,
                 ),

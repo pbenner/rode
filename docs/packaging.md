@@ -89,7 +89,7 @@ scripts/build-deb.sh --skip-build
 python3 scripts/test-deb.py target/debian/rode_0.1.0-1_amd64.deb
 ```
 
-`--binary PATH`, `--stocks PATH` and `--helper PATH`, used with `--skip-build`, select other existing release outputs. The helper must be static, and all ELF architectures must match the native Debian architecture; mismatches are rejected. This is a native packager, not a cross-build system.
+`--binary PATH`, `--stocks PATH` and `--helper PATH`, used with `--skip-build`, select other existing release outputs. The helper must be static, and all ELF architectures must match the native Debian architecture. The builder also checks the helper's API, protocols and capabilities against the editor, rejecting stale or incompatible builds before assembly. This is a native packager, not a cross-build system.
 
 Without `--helper`, the expected artifact is `<Cargo target directory>/<architecture>-unknown-linux-musl/release/rode-sessiond-standalone`, produced by `cargo xtask build-helper`. A missing artifact is an error; the packager does not substitute an older `rode-sessiond` build left in that directory.
 

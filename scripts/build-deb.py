@@ -16,6 +16,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from deb_support import check_elf, check_helper
+
 ROOT = Path(__file__).resolve().parent.parent
 CARGO = os.environ.get("CARGO", "cargo")
 
@@ -59,20 +61,6 @@ def build(package, binary, target=None, features=None):
     if not executable:
         raise ValueError(f"Cargo did not report the {binary} executable")
     return Path(executable)
-
-
-def check_elf(path, architecture, static=False):
-    """Verify the target ELF architecture and, for helpers, absence of a dynamic interpreter."""
-    with path.open("rb") as source:
-        header = source.read(20)
-    machines = {"amd64": 62, "arm64": 183}
-    if (
-        header[:6] != b"\x7fELF\x02\x01"
-        or int.from_bytes(header[18:20], "little") != machines[architecture]
-    ):
-        raise ValueError(f"{path} does not match Debian architecture {architecture}")
-    if static and "INTERP" in output("readelf", "-lW", str(path)):
-        raise ValueError("The terminal helper must be static; build the musl rode-sessiond target")
 
 
 def shared_dependencies(binary, maintainer):
@@ -402,6 +390,7 @@ def main():
     check_elf(stocks, architecture)
     check_elf(binary, architecture)
     check_elf(helper, architecture, static=True)
+    check_helper(binary, helper)
     version = args.version or package["version"].replace("-", "~", 1) + "-1"
     shlibs = args.shlibs_depends or ", ".join(
         dict.fromkeys(
