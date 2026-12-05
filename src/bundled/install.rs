@@ -1,5 +1,5 @@
-//! Explicit per-user Codex installation. This is application setup, outside the
-//! project sandbox; executing Codex still uses the normal project-host launcher.
+//! Explicit per-user agent runtime installation. This is application setup, outside the
+//! project sandbox; running an agent still uses the normal project-host launcher.
 //!
 //! Only the editor's embedded release pin supplies download URLs and checksums.
 //! Stream into private temporary files, verify before extracting pinned regular
@@ -24,6 +24,17 @@ macro_rules! notice {
         )
     };
 }
+
+const CLAUDE_NOTICES: &[(&str, &[u8])] = &[
+    (
+        "LICENSE",
+        include_bytes!("../../packaging/claude-licenses/LICENSE"),
+    ),
+    (
+        "NOTICE",
+        include_bytes!("../../packaging/claude-licenses/NOTICE"),
+    ),
+];
 
 const NOTICES: &[(&str, &[u8])] = &[
     notice!("LICENSE"),
@@ -84,10 +95,14 @@ pub(crate) struct Job {
 
 impl Job {
     /// Start setup on a worker, downloading on the desktop for the selected host's CPU.
-    pub fn start(remote: Option<ssh::Remote>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
+    pub fn start(
+        runtime: Kind,
+        remote: Option<ssh::Remote>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self> {
         let job = Self {
             state: Arc::new(Mutex::new(State::Working {
-                label: "Preparing Codex installation…".into(),
+                label: "Preparing agent runtime installation…".into(),
                 done: 0,
                 total: 0,
             })),
@@ -95,7 +110,7 @@ impl Job {
         };
         let state = job.state.clone();
         let cancel = job.cancel.clone();
-        std::thread::Builder::new().name("codex-install".into()).spawn(move || {
+        std::thread::Builder::new().name("agent-install".into()).spawn(move || {
             let mut last = Instant::now() - Duration::from_secs(1);
             let mut phase = "";
             let mut progress = |label: &'static str, done: u64, total: u64| {
@@ -109,20 +124,20 @@ impl Job {
             let result = (|| {
                 let architecture = if let Some(remote) = remote {
                     progress("Checking SSH host architecture…", 0, 0);
-                    let host = remote_call(&remote, &serde_json::json!({"action":"host"}), std::io::empty(), &cancel)?;
-                    ensure!(host["platform"] == "linux", "Automatic Codex installation supports Linux hosts; configure a compatible executable for this host");
+                    let host = remote_call(&remote, &serde_json::json!({"action":"host", "runtime":runtime}), std::io::empty(), &cancel)?;
+                    ensure!(host["platform"] == "linux", "Automatic agent runtime installation supports Linux hosts; configure a compatible executable for this host");
                     host["architecture"].as_str().context("Missing remote architecture")?.to_owned()
                 } else {
-                    ensure!(std::env::consts::OS == "linux", "Automatic Codex installation supports Linux");
+                    ensure!(std::env::consts::OS == "linux", "Automatic agent runtime installation supports Linux");
                     std::env::consts::ARCH.into()
                 };
-                let package = pinned(&architecture)?;
-                let base = directory().context("Set HOME or an absolute XDG_DATA_HOME to install Codex")?;
+                let package = pinned(runtime, &architecture)?;
+                let base = directory(runtime).context("Set HOME or an absolute XDG_DATA_HOME to install agent runtime")?;
                 let path = install_to(&base, &package, &cancel, &mut progress, fetch)?;
                 Ok(Installed {directory: path, architecture})
             })();
             *state.lock().unwrap() = State::Finished(result.map_err(|e: anyhow::Error| {
-                if cancel.load(Ordering::Acquire) {"Codex installation cancelled".into()}
+                if cancel.load(Ordering::Acquire) {"agent runtime installation cancelled".into()}
                 else {format!("{e:#}").chars().take(4096).collect()}
             }));
             wake();
@@ -153,59 +168,69 @@ impl Drop for Job {
 }
 
 /// Stable local setup directory, deliberately separate from credentials/CODEX_HOME.
-pub(crate) fn directory() -> Option<PathBuf> {
+pub(crate) fn directory(runtime: Kind) -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME");
     let home = std::env::var_os("HOME");
     user_runtime_root(
+        runtime,
         data.as_deref().map(Path::new),
         home.as_deref().map(Path::new),
     )
 }
 
 /// Version shown before an explicit installation; never queries a release service.
-pub(crate) fn version() -> &'static str {
-    &embedded().manifest.version
+pub(crate) fn version(runtime: Kind) -> &'static str {
+    &embedded(runtime).manifest.version
 }
 
-fn pinned(architecture: &str) -> Result<Package<'static>> {
+fn pinned(runtime: Kind, architecture: &str) -> Result<Package<'static>> {
     ensure!(
-        embedded().manifest.targets.contains_key(architecture),
-        "No pinned Codex binary for {architecture}; choose a compatible custom executable or another agent"
+        embedded(runtime)
+            .manifest
+            .targets
+            .contains_key(architecture),
+        "No pinned agent runtime binary for {architecture}; choose a compatible custom executable or another agent"
     );
-    let raw: serde_json::Value = serde_json::from_str(PIN)?;
+    let raw: serde_json::Value = serde_json::from_str(&embedded(runtime).raw)?;
     let download: Download = serde_json::from_value(raw["targets"][architecture].clone())?;
     for artifact in std::iter::once(&download).chain(download.helpers.values()) {
         ensure!(
-            artifact
-                .url
-                .starts_with("https://github.com/openai/codex/releases/download/")
-                && (1..=512 * 1024 * 1024).contains(&artifact.archive_size)
+            artifact.url.starts_with(match runtime {
+                Kind::Codex => "https://github.com/openai/codex/releases/download/",
+                Kind::Claude =>
+                    "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/",
+            }) && (1..=512 * 1024 * 1024).contains(&artifact.archive_size)
                 && artifact.archive_sha256.len() == 64
                 && Path::new(&artifact.member)
                     .file_name()
                     .and_then(|p| p.to_str())
                     == Some(artifact.member.as_str()),
-            "Invalid embedded Codex download pin"
+            "Invalid embedded agent runtime download pin"
         );
     }
     ensure!(
         download
             .helpers
             .keys()
-            .eq(embedded().manifest.targets[architecture].helpers.keys()),
-        "Codex helper download pins do not match the runtime"
+            .eq(embedded(runtime).manifest.targets[architecture]
+                .helpers
+                .keys()),
+        "agent runtime helper download pins do not match the runtime"
     );
     // Borrow the matching embedded key so the package owns no caller/UI references.
     Ok(Package {
-        release: embedded(),
-        architecture: embedded()
+        release: embedded(runtime),
+        architecture: embedded(runtime)
             .manifest
             .targets
             .get_key_value(architecture)
             .unwrap()
             .0,
         download,
-        notices: NOTICES,
+        notices: match runtime {
+            Kind::Codex => NOTICES,
+            Kind::Claude => CLAUDE_NOTICES,
+        },
     })
 }
 
@@ -224,11 +249,11 @@ fn fetch(spec: &Download) -> Result<Box<dyn Read>> {
         .get(&spec.url)
         .header("Accept-Encoding", "identity")
         .call()
-        .context("Cannot download Codex; check the network/proxy and try again")?;
+        .context("Cannot download agent runtime; check the network/proxy and try again")?;
     if let Some(length) = response.body().content_length() {
         ensure!(
             length == spec.archive_size,
-            "Codex archive has an unexpected download size"
+            "agent runtime archive has an unexpected download size"
         );
     }
     Ok(Box::new(response.into_body().into_reader()))
@@ -237,7 +262,7 @@ fn fetch(spec: &Download) -> Result<Box<dyn Read>> {
 fn cancelled(cancel: &AtomicBool) -> Result<()> {
     ensure!(
         !cancel.load(Ordering::Acquire),
-        "Codex installation cancelled"
+        "agent runtime installation cancelled"
     );
     Ok(())
 }
@@ -249,7 +274,7 @@ fn private_directory(path: &Path) -> Result<()> {
             metadata.is_dir()
                 && protected(&metadata)
                 && metadata.uid() == unsafe { libc::geteuid() },
-            "Unsafe Codex installation directory: {}",
+            "Unsafe agent runtime installation directory: {}",
             path.display()
         ),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -260,10 +285,12 @@ fn private_directory(path: &Path) -> Result<()> {
             match fs::DirBuilder::new().mode(0o700).create(path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => private_directory(path)?,
-                Err(e) => return Err(e).context("Cannot create Codex installation directory"),
+                Err(e) => {
+                    return Err(e).context("Cannot create agent runtime installation directory");
+                }
             }
         }
-        Err(e) => return Err(e).context("Cannot inspect Codex installation directory"),
+        Err(e) => return Err(e).context("Cannot inspect agent runtime installation directory"),
     }
     Ok(())
 }
@@ -283,7 +310,7 @@ fn application_directory(path: &Path) -> Result<()> {
     let metadata = directory.metadata()?;
     ensure!(
         metadata.uid() == unsafe { libc::geteuid() },
-        "Codex application-data directory must belong to this user"
+        "agent runtime application-data directory must belong to this user"
     );
     if metadata.permissions().mode() & 0o022 != 0 {
         directory.set_permissions(fs::Permissions::from_mode(
@@ -305,7 +332,7 @@ fn install_lock(base: &Path, cancel: &AtomicBool) -> Result<fs::File> {
     let metadata = file.metadata()?;
     ensure!(
         metadata.is_file() && protected(&metadata) && metadata.uid() == unsafe { libc::geteuid() },
-        "Unsafe Codex install lock"
+        "Unsafe agent runtime install lock"
     );
     loop {
         cancelled(cancel)?;
@@ -318,7 +345,7 @@ fn install_lock(base: &Path, cancel: &AtomicBool) -> Result<fs::File> {
                 error.kind(),
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
             ),
-            "Cannot lock Codex installation: {error}"
+            "Cannot lock agent runtime installation: {error}"
         );
         std::thread::sleep(Duration::from_millis(30));
     }
@@ -342,14 +369,14 @@ fn copy_pinned(
             break;
         }
         total += count as u64;
-        ensure!(total <= size, "Codex file exceeds its pinned size");
+        ensure!(total <= size, "agent runtime file exceeds its pinned size");
         out.write_all(&block[..count])?;
         digest.update(&block[..count]);
         progress(total);
     }
     ensure!(
         total == size && format!("{:x}", digest.finalize()) == sha256,
-        "Codex file failed its pinned size/SHA-256 check"
+        "agent runtime file failed its pinned size/SHA-256 check"
     );
     Ok(())
 }
@@ -371,7 +398,7 @@ fn install_to(
     application_directory(application)?;
     rode_host_core::paths::trusted_ancestors(application)?;
     private_directory(base)?;
-    progress("Waiting for other Codex installers…", 0, 0);
+    progress("Waiting for other agent runtime installers…", 0, 0);
     let _lock = install_lock(base, cancel)?;
     let version = base.join(&package.release.manifest.version);
     private_directory(&version)?;
@@ -379,31 +406,55 @@ fn install_to(
     let target = &package.release.manifest.targets[package.architecture];
     let exists = fs::symlink_metadata(&destination).is_ok();
     if exists {
-        progress("Verifying installed Codex…", 0, 0);
+        progress("Verifying installed agent runtime…", 0, 0);
         verify_files(&destination, package.release, target, cancel, true)
             .with_context(|| format!("Existing runtime is damaged or differs from this pin: {}. Choose another executable or remove that runtime before reinstalling", destination.display()))?;
     }
     if !exists || verify(&destination, package.release, target, cancel).is_err() {
         let stage = tempfile::Builder::new()
-            .prefix(".codex-")
+            .prefix(".agent-")
             .tempdir_in(&version)?;
         fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o700))?;
-        for (name, size, digest) in target.artifacts() {
-            if exists && destination.join(name).try_exists()? {
-                fs::copy(destination.join(name), stage.path().join(name))?;
-                continue;
-            }
-            let download = if name == "codex" {
+        let artifacts = target.artifacts(package.release.manifest.runtime);
+        let mut archives: BTreeMap<&str, Vec<(&str, u64, &str, &Download)>> = BTreeMap::new();
+        for (name, size, digest) in artifacts {
+            let download = if name == package.release.manifest.runtime.program() {
                 &package.download
             } else {
                 package
                     .download
                     .helpers
                     .get(name)
-                    .context("Missing Codex helper download pin")?
+                    .context("Missing runtime helper download pin")?
             };
+            if exists && destination.join(name).try_exists()? {
+                fs::copy(destination.join(name), stage.path().join(name))?;
+            }
+            archives
+                .entry(&download.url)
+                .or_default()
+                .push((name, size, digest, download));
+        }
+        // Upstream runtimes may ship several adjacent executables in one archive.
+        // Download it once, accepting exactly its pinned regular members in any order.
+        for members in archives.values() {
+            if members
+                .iter()
+                .all(|(name, _, _, _)| stage.path().join(name).is_file())
+            {
+                continue;
+            }
+            let download = members[0].3;
+            ensure!(
+                members
+                    .iter()
+                    .all(|(_, _, _, pin)| pin.archive_size == download.archive_size
+                        && pin.archive_sha256 == download.archive_sha256),
+                "Conflicting runtime archive pins"
+            );
+            let size: u64 = members.iter().map(|(_, size, _, _)| size).sum();
             let mut archive = tempfile::NamedTempFile::new_in(base)?;
-            progress("Downloading Codex…", 0, download.archive_size);
+            progress("Downloading runtime…", 0, download.archive_size);
             cancelled(cancel)?;
             copy_pinned(
                 fetch(download)?,
@@ -411,32 +462,39 @@ fn install_to(
                 download.archive_size,
                 &download.archive_sha256,
                 cancel,
-                |done| progress("Downloading Codex…", done, download.archive_size),
+                |done| progress("Downloading runtime…", done, download.archive_size),
             )?;
             archive.seek(SeekFrom::Start(0))?;
-            progress("Extracting Codex…", 0, size);
+            progress("Extracting runtime…", 0, size);
             let decoded = GzDecoder::new(archive).take(size + 64 * 1024 + 1);
             let mut tar = tar::Archive::new(decoded);
-            {
-                let mut entries = tar.entries()?.raw(true);
-                let mut entry = entries.next().context("Empty Codex archive")??;
+            let mut seen = BTreeSet::new();
+            let mut extracted = 0;
+            for entry in tar.entries()?.raw(true) {
+                let mut entry = entry?;
+                let path = entry.path()?.into_owned();
+                let (name, length, digest, _) = members
+                    .iter()
+                    .find(|(_, _, _, pin)| path == Path::new(&pin.member))
+                    .context("Unexpected runtime archive member")?;
                 ensure!(
                     entry.header().entry_type().is_file()
-                        && entry.path()?.as_ref() == Path::new(&download.member)
-                        && entry.size() == size,
-                    "Unexpected Codex archive member"
+                        && entry.size() == *length
+                        && seen.insert(*name),
+                    "Invalid or repeated runtime archive member"
                 );
                 let mut binary = fs::File::create(stage.path().join(name))?;
-                copy_pinned(&mut entry, &mut binary, size, digest, cancel, |done| {
-                    progress("Extracting Codex…", done, size)
+                copy_pinned(&mut entry, &mut binary, *length, digest, cancel, |done| {
+                    progress("Extracting runtime…", extracted + done, size)
                 })?;
                 binary.sync_all()?;
-                drop(entry);
-                ensure!(
-                    entries.next().is_none(),
-                    "Unexpected extra Codex archive member"
-                );
+                binary.set_permissions(fs::Permissions::from_mode(0o755))?;
+                extracted += length;
             }
+            ensure!(
+                seen.len() == members.len(),
+                "Missing runtime archive member"
+            );
             let mut decoded = tar.into_inner();
             let mut block = [0; 64 * 1024];
             loop {
@@ -447,9 +505,8 @@ fn install_to(
             }
             ensure!(
                 decoded.limit() > 0,
-                "Codex archive exceeds its decoded size limit"
+                "Runtime archive exceeds its decoded size limit"
             );
-            fs::set_permissions(stage.path().join(name), fs::Permissions::from_mode(0o755))?;
         }
         fs::write(stage.path().join("manifest.json"), &package.release.raw)?;
         fs::set_permissions(
@@ -461,11 +518,11 @@ fn install_to(
                 .notices
                 .iter()
                 .find(|(name, _)| *name == notice.file)
-                .context("Codex license snapshot is missing from this editor")?
+                .context("agent runtime license snapshot is missing from this editor")?
                 .1;
             ensure!(
                 bytes.len() <= 1024 * 1024 && files::digest(bytes) == notice.sha256,
-                "Codex license snapshot failed its SHA-256 check"
+                "agent runtime license snapshot failed its SHA-256 check"
             );
             fs::write(stage.path().join(&notice.file), bytes)?;
             fs::set_permissions(
@@ -473,14 +530,14 @@ fn install_to(
                 fs::Permissions::from_mode(0o644),
             )?;
         }
-        progress("Verifying Codex…", 0, 0);
+        progress("Verifying agent runtime…", 0, 0);
         verify(stage.path(), package.release, target, cancel)?;
         cancelled(cancel)?;
         if exists {
             // Publish missing helpers without replacing a running executable.
             // Retry can finish a partial publication; every existing file was
             // reverified under the shared installer lock above.
-            for (name, _, _) in target.artifacts() {
+            for (name, _, _) in target.artifacts(package.release.manifest.runtime) {
                 if !destination.join(name).try_exists()? {
                     fs::hard_link(stage.path().join(name), destination.join(name))?;
                 }
@@ -497,7 +554,7 @@ fn install_to(
         }
     }
     cancelled(cancel)?;
-    progress("Selecting verified Codex runtime…", 0, 0);
+    progress("Selecting verified agent runtime…", 0, 0);
     let mut selector = tempfile::NamedTempFile::new_in(base)?;
     selector.write_all(package.release.raw.as_bytes())?;
     selector
@@ -561,18 +618,91 @@ mod tests {
 
     #[test]
     fn embedded_download_pins_and_license_bytes_match_every_supported_target() {
-        for architecture in embedded().manifest.targets.keys() {
-            let package = pinned(architecture).unwrap();
-            for pin in &package.release.manifest.notices {
-                let bytes = NOTICES
-                    .iter()
-                    .find(|(name, _)| *name == pin.file)
-                    .unwrap()
-                    .1;
-                assert_eq!(files::digest(bytes), pin.sha256, "{}", pin.file);
+        for runtime in [Kind::Codex, Kind::Claude] {
+            for architecture in embedded(runtime).manifest.targets.keys() {
+                let package = pinned(runtime, architecture).unwrap();
+                for pin in &package.release.manifest.notices {
+                    let bytes = package
+                        .notices
+                        .iter()
+                        .find(|(name, _)| *name == pin.file)
+                        .unwrap()
+                        .1;
+                    assert_eq!(files::digest(bytes), pin.sha256, "{}", pin.file);
+                }
+            }
+            assert!(pinned(runtime, "unavailable-fixture").is_err());
+        }
+    }
+
+    #[test]
+    fn claude_archive_keeps_both_executables_and_rejects_missing_repeated_or_unexpected_members() {
+        for problem in ["valid", "missing", "repeated", "extra", "symlink"] {
+            let root = private_fixture();
+            let mut members = vec![
+                ("claude", tar::EntryType::Regular),
+                ("claude-agent-acp", tar::EntryType::Regular),
+            ];
+            match problem {
+                "missing" => {
+                    members.pop();
+                }
+                "repeated" => members.push(members[0]),
+                "extra" => members.push(("unexpected", tar::EntryType::Regular)),
+                "symlink" => members[0].1 = tar::EntryType::Symlink,
+                _ => {}
+            }
+            let bytes = archive(&members);
+            let (release, mut download) = fixture(&bytes);
+            let mut manifest: serde_json::Value = serde_json::from_str(&release.raw).unwrap();
+            manifest["runtime"] = "claude".into();
+            manifest["targets"]["fixture"]["helpers"] = serde_json::json!({
+                "claude": { "size": BINARY.len(), "sha256": files::digest(BINARY) }
+            });
+            let release = Release::parse(manifest.to_string()).unwrap();
+            download.member = "claude-agent-acp".into();
+            let mut cli = download.clone();
+            cli.member = "claude".into();
+            download.helpers.insert("claude".into(), cli);
+            let package = Package {
+                release: &release,
+                architecture: "fixture",
+                download,
+                notices: LICENSES,
+            };
+            let base = root.path().join("rode/claude");
+            let mut downloads = 0;
+            let result = install_to(
+                &base,
+                &package,
+                &AtomicBool::new(false),
+                &mut |_, _, _| {},
+                |_| {
+                    downloads += 1;
+                    Ok(Box::new(Cursor::new(bytes.clone())))
+                },
+            );
+            assert_eq!(downloads, 1);
+            if problem == "valid" {
+                let installed = result.unwrap();
+                for name in ["claude-agent-acp", "claude"] {
+                    assert_eq!(fs::read(installed.join(name)).unwrap(), BINARY);
+                }
+                let selected = read_release(&base).unwrap();
+                assert_eq!(selected.manifest.runtime, Kind::Claude);
+                verify(
+                    &installed,
+                    &selected,
+                    &selected.manifest.targets["fixture"],
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+            } else {
+                assert!(result.is_err(), "{problem}");
+                assert!(!base.join("manifest.json").exists(), "{problem}");
+                assert!(!base.join("9-fixture/fixture").exists(), "{problem}");
             }
         }
-        assert!(pinned("unavailable-fixture").is_err());
     }
 
     #[test]
@@ -604,6 +734,8 @@ mod tests {
             let release = Release::parse(value.to_string()).unwrap();
             let mut helper_download = download.clone();
             helper_download.member = "codex-helper-fixture".into();
+            helper_download.url =
+                "https://github.com/openai/codex/releases/download/fixture/helper.tar.gz".into();
             helper_download.archive_size = helper.len() as u64;
             helper_download.archive_sha256 = files::digest(&helper);
             let mut download = download;
@@ -809,7 +941,7 @@ mod tests {
 
     #[test]
     fn cancellation_cleans_partial_downloads_and_extraction_without_changing_selection() {
-        for phase in ["Downloading Codex…", "Extracting Codex…"] {
+        for phase in ["Downloading runtime…", "Extracting runtime…"] {
             let root = private_fixture();
             let base = root.path().join("rode/codex");
             private_directory(&base).unwrap();
@@ -922,10 +1054,48 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires RODE_TEST_CLAUDE_ARCHIVE with the pinned native release; no network or credentials"]
+    fn official_claude_archive_installs_adjacent_native_executables() {
+        let root = private_fixture();
+        let package = pinned(Kind::Claude, std::env::consts::ARCH).unwrap();
+        let archive = std::env::var_os("RODE_TEST_CLAUDE_ARCHIVE").expect("pinned release archive");
+        let installed = install_to(
+            &root.path().join("rode/claude"),
+            &package,
+            &AtomicBool::new(false),
+            &mut |_, _, _| {},
+            |_| Ok(Box::new(fs::File::open(&archive)?)),
+        )
+        .unwrap();
+        verify(
+            &installed,
+            package.release,
+            &package.release.manifest.targets[std::env::consts::ARCH],
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let output = Command::new(installed.join("claude"))
+            .arg("--version")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", root.path())
+            .env("CLAUDE_CONFIG_DIR", root.path().join("auth"))
+            .env("DISABLE_AUTOUPDATER", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("Claude Code"));
+    }
+
+    #[test]
     #[ignore = "explicit HTTPS download of the pinned upstream runtime; no credentials or model"]
     fn official_native_download_installs_a_working_runtime_without_a_source_installer() {
         let root = private_fixture();
-        let package = pinned(std::env::consts::ARCH).unwrap();
+        let package = pinned(Kind::Codex, std::env::consts::ARCH).unwrap();
         let installed = install_to(
             &root.path().join("rode/codex"),
             &package,

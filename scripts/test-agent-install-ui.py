@@ -2,7 +2,7 @@
 """Exercise explicit rootless runtime setup through native controls, without external requests.
 
 A loopback HTTPS proxy holds/rejects CONNECT before TLS, so the normal test cannot
-reach GitHub. RODE_TEST_CODEX_BUNDLE optionally supplies the actual pinned runtime
+reach GitHub. RODE_TEST_CODEX_BUNDLE / RODE_TEST_CLAUDE_BUNDLE optionally supply the actual pinned runtime
 to exercise verified reuse and successful publication too; no agent/model is started.
 Controls are located through opt-in layout snapshots, then clicked with native X11 input.
 """
@@ -19,8 +19,14 @@ import threading
 import time
 from pathlib import Path
 
+PROVIDER = os.environ.get("RODE_INSTALL_UI_PROVIDER", "codex")
+assert PROVIDER in {"codex", "claude"}
+NAME = "Codex" if PROVIDER == "codex" else "Claude Code"
+PROGRAM = "codex" if PROVIDER == "codex" else "claude-agent-acp"
+BUNDLE_ENV = f"RODE_TEST_{PROVIDER.upper()}_BUNDLE"
+
 os.environ["RODE_UI_ARTIFACTS"] = str(
-    Path(__file__).resolve().parent.parent / "target/codex-install-ui"
+    Path(__file__).resolve().parent.parent / f"target/{PROVIDER}-install-ui"
 )
 from ui_harness import (
     ARTIFACTS,
@@ -36,6 +42,7 @@ from ui_harness import (
     screenshot,
     wait_for_button,
     wait_for_project,
+    wait_for_ui_state,
     wait_for_window,
     x11,
 )
@@ -78,8 +85,8 @@ def idle(base):
         return False
 
 
-with fixture_directory(prefix="rode-codex-install-ui-") as directory:
-    version = json.loads((ROOT / "packaging/codex.json").read_text())["version"]
+with fixture_directory(prefix=f"rode-{PROVIDER}-install-ui-") as directory:
+    version = json.loads((ROOT / f"packaging/{PROVIDER}.json").read_text())["version"]
     root = Path(directory)
     # A developer checkout may have a prepared runtime beside target/debug.
     # Exercise a fresh installation without discovering that unrelated bundle.
@@ -104,6 +111,7 @@ with fixture_directory(prefix="rode-codex-install-ui-") as directory:
         XDG_CONFIG_HOME=str(root / "config"),
         XDG_DATA_HOME=str(root / "data"),
         CODEX_HOME=str(auth),
+        CLAUDE_CONFIG_DIR=str(auth),
         HTTPS_PROXY=proxy,
         https_proxy=proxy,
         ALL_PROXY=proxy,
@@ -113,15 +121,16 @@ with fixture_directory(prefix="rode-codex-install-ui-") as directory:
         RODE_UI_TEST_STATE=str(ARTIFACTS / "widgets.json"),
     )
     environment.pop("RODE_CODEX_BUNDLE", None)
+    environment.pop("RODE_CLAUDE_BUNDLE", None)
     # Test first-time setup even when the developer has a separately installed
     # CLI. The child uses the private XDG and Codex directories above; neither
     # PATH nor the ~/.local/bin fallback should discover the developer's CLI.
     environment["PATH"] = os.pathsep.join(
-        path for path in os.get_exec_path(environment) if not (Path(path) / "codex").is_file()
+        path for path in os.get_exec_path(environment) if not (Path(path) / PROGRAM).is_file()
     )
     # The private HOME has no ~/.local/bin fallback; removing HOME would make
     # platform directory discovery consult the invoking account again.
-    base = root / "data/rode/codex"
+    base = root / f"data/rode/{PROVIDER}"
     # Only the application's preference directory is repairable; the user's
     # data-directory ancestor must already be protected under any caller umask.
     (root / "data").mkdir(mode=0o700, exist_ok=True)
@@ -142,31 +151,52 @@ with fixture_directory(prefix="rode-codex-install-ui-") as directory:
             wait_for_project(window, process, log_path, project)
             focus_window(window)
             key("a", ("Control_L", "Shift_L"))
-            wait_for_button(window, process, log_path, state_path, "Install Codex")
+            if PROVIDER == "claude":
+                click_button(window, process, log_path, state_path, "agent-provider-menu")
+                click_button(window, process, log_path, state_path, "agent-provider-Claude")
+            wait_for_button(window, process, log_path, state_path, f"Install {NAME}")
+            state = json.loads(state_path.read_text())
+            controls = {item["name"]: item for item in state["buttons"]}
+            assert (
+                "agent-codex-executable" not in controls
+                and "agent-claude-executable" not in controls
+            ), "Setup required opening settings"
+            bounds = controls["agent-runtime-viewport"]["rect"]
+            button = controls[f"Install {NAME}"]["rect"]
+            assert abs((button[0] + button[2]) / 2 - (bounds[0] + bounds[2]) / 2) < 3, (
+                button,
+                bounds,
+            )
+            middle = (button[1] + button[3]) / 2
+            assert (
+                bounds[1] + (bounds[3] - bounds[1]) * 0.2
+                < middle
+                < bounds[1] + (bounds[3] - bounds[1]) * 0.8
+            ), (button, bounds)
             screenshot(window, "before-install.png")
             assert Proxy.requests == 0 and not base.exists(), "Opening chat initiated setup"
-            click_button(window, process, log_path, state_path, "Install Codex")
+            click_button(window, process, log_path, state_path, f"Install {NAME}")
             wait_for(
-                lambda: Proxy.requests == 1, "Install Codex did not start the explicit request"
+                lambda: Proxy.requests == 1, f"Install {NAME} did not start the explicit request"
             )
             screenshot(window, "downloading.png")
-            click_button(window, process, log_path, state_path, "Cancel Codex installation")
+            click_button(window, process, log_path, state_path, f"Cancel {NAME} installation")
             Proxy.release.set()
             wait_for(lambda: idle(base), "Cancelled installation did not release its lock")
             assert not (base / "manifest.json").exists(), "Cancelled install selected a runtime"
             screenshot(window, "cancelled.png")
-            click_button(window, process, log_path, state_path, "Install Codex")
+            click_button(window, process, log_path, state_path, f"Install {NAME}")
             wait_for(lambda: Proxy.requests == 2, "Failed/cancelled setup could not be retried")
             wait_for(lambda: idle(base), "Rejected download did not finish")
             screenshot(window, "download-error.png")
 
-            if source := os.environ.get("RODE_TEST_CODEX_BUNDLE"):
+            if source := os.environ.get(BUNDLE_ENV):
                 source = Path(source)
                 manifest = json.loads((source / "manifest.json").read_text())
                 destination = base / manifest["version"] / platform.machine()
                 destination.mkdir(mode=0o700, parents=True, exist_ok=True)
                 destination.chmod(0o700)
-                executables = {"codex"} | set(
+                executables = {PROGRAM} | set(
                     manifest["targets"][platform.machine()].get("helpers", {})
                 )
                 for name in (
@@ -176,7 +206,7 @@ with fixture_directory(prefix="rode-codex-install-ui-") as directory:
                         os.link(source / name, destination / name)
                     except OSError:
                         shutil.copy2(source / name, destination / name)
-                click_button(window, process, log_path, state_path, "Install Codex")
+                click_button(window, process, log_path, state_path, f"Install {NAME}")
                 wait_for(
                     lambda: (base / "manifest.json").exists(),
                     "Install action did not publish the verified cached runtime",
@@ -186,6 +216,15 @@ with fixture_directory(prefix="rode-codex-install-ui-") as directory:
                     source / "manifest.json"
                 ).read_bytes()
                 assert Proxy.requests == 2, "Cached runtime triggered a download"
+                wait_for_ui_state(
+                    process,
+                    log_path,
+                    state_path,
+                    lambda state: all(
+                        item["name"] != f"Install {NAME}" for item in state["buttons"]
+                    ),
+                    "Successful installation did not remove the missing-agent setup panel",
+                )
                 screenshot(window, "installed.png")
 
             assert marker.read_text() == "# User configuration must stay unchanged\n"
@@ -196,19 +235,19 @@ with fixture_directory(prefix="rode-codex-install-ui-") as directory:
             x11.XResizeWindow(display, window, 850, 560)
             x11.XFlush(display)
             screenshot(window, "minimum-install.png")
-            if not os.environ.get("RODE_TEST_CODEX_BUNDLE"):
+            if not os.environ.get(BUNDLE_ENV):
                 x11.XResizeWindow(display, window, 1380, 900)
                 x11.XFlush(display)
                 Proxy.release.clear()
-                click_button(window, process, log_path, state_path, "Install Codex")
+                click_button(window, process, log_path, state_path, f"Install {NAME}")
                 wait_for(lambda: Proxy.requests == 3, "Close-during-install fixture did not start")
             close_window(window, process)
             window = None
-            if not os.environ.get("RODE_TEST_CODEX_BUNDLE"):
+            if not os.environ.get(BUNDLE_ENV):
                 assert sorted(p.name for p in base.iterdir()) == [".install.lock", version]
                 assert list((base / version).iterdir()) == []
             print(
-                "Native Codex setup: explicit start, cancellation, retry, private paths and untouched credentials passed."
+                f"Native {NAME} setup: explicit start, cancellation, retry, private paths and untouched credentials passed."
             )
         except BaseException:
             if window:

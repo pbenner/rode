@@ -1,11 +1,11 @@
-//! Pinned native Codex discovery and on-demand SSH deployment.
+//! Pinned native agent runtime discovery and on-demand SSH deployment.
 //!
 //! # Design decisions
 //!
-//! The optional runtime package carries an independent upstream Rust executable,
-//! keeping Node.js, npm and VS Code out of the runtime requirements. Its protected
-//! manifest selects a pinned version independently of editor updates. Package
-//! installation, explicit per-user preparation, or a user bundle override is the trust boundary;
+//! Managed Codex and Claude runtimes use native upstream executables without
+//! Node.js, npm or VS Code requirements. Protected manifests select a pinned
+//! version independently of editor updates. Explicit per-user preparation or a
+//! trusted installed bundle is the trust boundary;
 //! manifest checksums detect damaged assets, not a malicious package publisher.
 //! Pins and notices are build inputs. Only the explicit user-runtime installer
 //! downloads executables; discovery, startup and chat never fetch updates.
@@ -38,12 +38,15 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const AUTO_CODEX: &str = "@rode/codex";
+pub(crate) use rode_host_core::runtime_cache::pins::Kind;
 const PIN: &str = include_str!("../packaging/codex.json");
+const CLAUDE_PIN: &str = include_str!("../packaging/claude.json");
 pub(crate) mod install;
 
 #[derive(Deserialize)]
 struct Manifest {
+    #[serde(default)]
+    runtime: Kind,
     version: String,
     targets: BTreeMap<String, Target>,
     notices: Vec<Notice>,
@@ -63,13 +66,13 @@ impl Release {
     fn parse(raw: String) -> Result<Self> {
         ensure!(
             raw.len() <= 32 * 1024,
-            "Codex manifest exceeds its size limit"
+            "runtime manifest exceeds its size limit"
         );
         let manifest: Manifest = serde_json::from_str(&raw)?;
         validate_version(&manifest.version)?;
         ensure!(
             !manifest.targets.is_empty() && manifest.targets.len() <= 16,
-            "Invalid Codex target count"
+            "Invalid runtime target count"
         );
         for (architecture, target) in &manifest.targets {
             ensure!(
@@ -78,14 +81,14 @@ impl Release {
                     && architecture
                         .bytes()
                         .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c)),
-                "Invalid Codex architecture"
+                "Invalid runtime architecture"
             );
-            target.validate()?;
+            target.validate(manifest.runtime)?;
         }
 
         ensure!(
             !manifest.notices.is_empty() && manifest.notices.len() <= 32,
-            "Invalid Codex notice count"
+            "Invalid runtime notice count"
         );
         let mut names = BTreeSet::new();
         for notice in &manifest.notices {
@@ -96,6 +99,8 @@ impl Release {
                     && !matches!(
                         notice.file.as_str(),
                         "codex"
+                            | "claude-agent-acp"
+                            | "claude"
                             | "codex-code-mode-host"
                             | "codex-exec-server"
                             | "manifest.json"
@@ -104,18 +109,21 @@ impl Release {
                     )
                     && names.insert(&notice.file)
                     && valid_sha256(&notice.sha256),
-                "Invalid Codex notice pin"
+                "Invalid runtime notice pin"
             );
         }
         Ok(Self { raw, manifest })
     }
 }
 
-fn embedded() -> &'static Arc<Release> {
-    static VALUE: OnceLock<Arc<Release>> = OnceLock::new();
-    VALUE.get_or_init(|| {
-        Arc::new(Release::parse(PIN.into()).expect("embedded Codex runtime manifest"))
-    })
+fn embedded(runtime: Kind) -> &'static Arc<Release> {
+    static CODEX: OnceLock<Arc<Release>> = OnceLock::new();
+    static CLAUDE: OnceLock<Arc<Release>> = OnceLock::new();
+    let (value, pin) = match runtime {
+        Kind::Codex => (&CODEX, PIN),
+        Kind::Claude => (&CLAUDE, CLAUDE_PIN),
+    };
+    value.get_or_init(|| Arc::new(Release::parse(pin.into()).expect("embedded runtime manifest")))
 }
 
 fn protected(metadata: &fs::Metadata) -> bool {
@@ -123,15 +131,15 @@ fn protected(metadata: &fs::Metadata) -> bool {
         && (metadata.uid() == 0 || metadata.uid() == unsafe { libc::geteuid() })
 }
 
-/// The optional package's selector is bounded data from a trusted installation,
+/// The runtime selector is bounded data from a trusted installation,
 /// never a URL, executable probe or project-provided configuration file.
 fn read_release(directory: &Path) -> Result<Arc<Release>> {
     rode_host_core::paths::trusted_ancestors(directory)
-        .context("Unsafe Codex runtime directory ancestors")?;
+        .context("Unsafe runtime directory ancestors")?;
     let metadata = fs::symlink_metadata(directory)?;
     ensure!(
         metadata.is_dir() && protected(&metadata),
-        "Unsafe Codex runtime directory"
+        "Unsafe runtime directory"
     );
     // The shared config reader intentionally follows symlinks. Runtime pins
     // must not: reject the final symlink atomically when opening, then check
@@ -141,11 +149,11 @@ fn read_release(directory: &Path) -> Result<Arc<Release>> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(directory.join("manifest.json"))
-        .context("Cannot safely open Codex runtime manifest")?;
+        .context("Cannot safely open runtime manifest")?;
     let metadata = file.metadata()?;
     ensure!(
         metadata.is_file() && protected(&metadata),
-        "Unsafe Codex runtime manifest"
+        "Unsafe runtime manifest"
     );
     let mut raw = String::new();
     file.take(32 * 1024 + 1).read_to_string(&mut raw)?;
@@ -156,7 +164,7 @@ fn hash(path: &Path, limit: u64, cancel: &AtomicBool) -> Result<String> {
     let file = crate::persistence::open_regular(path, false)?;
     ensure!(
         file.metadata()?.len() <= limit,
-        "Bundled Codex file exceeds its size limit"
+        "Bundled runtime file exceeds its size limit"
     );
     let mut input = file.take(limit + 1);
     let mut digest = Sha256::new();
@@ -165,7 +173,7 @@ fn hash(path: &Path, limit: u64, cancel: &AtomicBool) -> Result<String> {
     loop {
         ensure!(
             !cancel.load(Ordering::Acquire),
-            "Codex preparation cancelled"
+            "runtime preparation cancelled"
         );
         let count = input.read(&mut block)?;
         if count == 0 {
@@ -174,7 +182,7 @@ fn hash(path: &Path, limit: u64, cancel: &AtomicBool) -> Result<String> {
         total += count as u64;
         ensure!(
             total <= limit,
-            "Bundled Codex file grew beyond its size limit"
+            "Bundled runtime file grew beyond its size limit"
         );
         digest.update(&block[..count]);
     }
@@ -182,14 +190,19 @@ fn hash(path: &Path, limit: u64, cancel: &AtomicBool) -> Result<String> {
 }
 
 fn incomplete_pin(release: &Release, target: &Target) -> bool {
-    release.manifest.version == embedded().manifest.version
-        && embedded().manifest.targets.values().any(|pin| {
-            pin.sha256 == target.sha256
-                && !pin
-                    .helpers
-                    .keys()
-                    .all(|name| target.helpers.contains_key(name))
-        })
+    release.manifest.runtime == Kind::Codex
+        && release.manifest.version == embedded(release.manifest.runtime).manifest.version
+        && embedded(release.manifest.runtime)
+            .manifest
+            .targets
+            .values()
+            .any(|pin| {
+                pin.sha256 == target.sha256
+                    && !pin
+                        .helpers
+                        .keys()
+                        .all(|name| target.helpers.contains_key(name))
+            })
 }
 fn verify(directory: &Path, release: &Release, target: &Target, cancel: &AtomicBool) -> Result<()> {
     ensure!(
@@ -209,36 +222,37 @@ fn verify_files(
     repair: bool,
 ) -> Result<()> {
     rode_host_core::paths::trusted_ancestors(directory)
-        .context("Unsafe Codex bundle directory ancestors")?;
+        .context("Unsafe runtime bundle directory ancestors")?;
     let metadata = fs::symlink_metadata(directory)?;
     ensure!(
         metadata.is_dir() && protected(&metadata),
-        "Codex bundle must be a protected directory, not a symlink"
+        "runtime bundle must be a protected directory, not a symlink"
     );
     let expected: BTreeSet<_> = release
         .manifest
         .notices
         .iter()
         .map(|n| n.file.as_str())
-        .chain(["codex", "manifest.json"])
+        .chain([release.manifest.runtime.program(), "manifest.json"])
         .chain(target.helpers.keys().map(String::as_str))
         .collect();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         ensure!(
             expected.contains(entry.file_name().to_string_lossy().as_ref()),
-            "Unexpected file in the Codex bundle"
+            "Unexpected file in the runtime bundle"
         );
         let metadata = entry.metadata()?;
         ensure!(
             !entry.file_type()?.is_symlink() && metadata.is_file() && protected(&metadata),
-            "Codex bundle contains an unsafe file"
+            "runtime bundle contains an unsafe file"
         );
     }
     if repair {
         let previous = read_release(directory)?;
         ensure!(
-            previous.manifest.version == release.manifest.version
+            previous.manifest.runtime == release.manifest.runtime
+                && previous.manifest.version == release.manifest.version
                 && previous
                     .manifest
                     .targets
@@ -256,20 +270,20 @@ fn verify_files(
                         .iter()
                         .map(|n| (&n.file, &n.sha256))
                         .collect(),
-            "Existing Codex runtime differs from this release; refusing to replace it"
+            "Existing runtime differs from this release; refusing to replace it"
         );
     } else {
         ensure!(
             crate::persistence::read(&directory.join("manifest.json"), release.raw.len())?
                 .as_deref()
                 == Some(release.raw.as_bytes()),
-            "Codex bundle manifest does not match its runtime selector"
+            "runtime bundle manifest does not match its runtime selector"
         );
     }
-    for (name, size, digest) in target.artifacts() {
+    for (name, size, digest) in target.artifacts(release.manifest.runtime) {
         let binary = directory.join(name);
         if repair
-            && name != "codex"
+            && name != release.manifest.runtime.program()
             && fs::symlink_metadata(&binary)
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
@@ -279,23 +293,23 @@ fn verify_files(
             binary
                 .metadata()
                 .with_context(|| format!(
-                    "Missing Codex executable {name}. Click Install Codex to repair the runtime"
+                    "Missing runtime executable {name}. Use the chat panel’s Install action to repair it"
                 ))?
                 .permissions()
                 .mode()
                 & 0o111
                 != 0,
-            "Bundled Codex executable is not executable: {name}"
+            "Bundled runtime executable is not executable: {name}"
         );
         ensure!(
             binary.metadata()?.len() == size && hash(&binary, size, cancel)? == digest,
-            "Bundled Codex failed its pinned size/SHA-256 check: {name}"
+            "Bundled runtime failed its pinned size/SHA-256 check: {name}"
         );
     }
     for notice in &release.manifest.notices {
         ensure!(
             hash(&directory.join(&notice.file), 1024 * 1024, cancel)? == notice.sha256,
-            "Bundled Codex notice failed its SHA-256 check: {}",
+            "Bundled runtime notice failed its SHA-256 check: {}",
             notice.file
         );
     }
@@ -305,7 +319,11 @@ fn verify_files(
 /// Retain portable/source layouts while allowing Cargo-installed or copied editors
 /// to use independently installed runtimes. Ignore relative XDG/HOME values so an
 /// arbitrary working directory cannot become an executable-discovery location.
-fn user_runtime_root(data_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+fn user_runtime_root(
+    runtime: Kind,
+    data_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
     data_home
         .filter(|p| p.is_absolute())
         .map(Path::to_path_buf)
@@ -313,26 +331,35 @@ fn user_runtime_root(data_home: Option<&Path>, home: Option<&Path>) -> Option<Pa
             home.filter(|p| p.is_absolute())
                 .map(|p| p.join(".local/share"))
         })
-        .map(|data| data.join("rode/codex"))
+        .map(|data| data.join("rode").join(runtime.id()))
 }
 
-fn runtime_roots(bin: &Path, data_home: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+fn runtime_roots(
+    runtime: Kind,
+    bin: &Path,
+    data_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
     let mut roots = vec![
-        bin.join("rode-codex"),
-        bin.join("../lib/rode/codex"),
-        bin.join("../codex"),
+        bin.join(format!("rode-{}", runtime.id())),
+        bin.join("../lib/rode").join(runtime.id()),
+        bin.join("..").join(runtime.id()),
     ];
-    if let Some(root) = user_runtime_root(data_home, home) {
+    if let Some(root) = user_runtime_root(runtime, data_home, home) {
         roots.push(root);
     }
-    roots.push(PathBuf::from("/usr/lib/rode/codex"));
+    roots.push(PathBuf::from("/usr/lib/rode").join(runtime.id()));
     roots
 }
 
-fn find(architecture: &str, cancel: &AtomicBool) -> Result<Option<Bundle>> {
-    if let Some(path) = std::env::var_os("RODE_CODEX_BUNDLE") {
+fn find(runtime: Kind, architecture: &str, cancel: &AtomicBool) -> Result<Option<Bundle>> {
+    if let Some(path) = std::env::var_os(runtime.bundle_env()) {
         let directory = PathBuf::from(path);
         let release = read_release(&directory)?;
+        ensure!(
+            release.manifest.runtime == runtime,
+            "Runtime override contains a different agent"
+        );
         let Some(target) = release.manifest.targets.get(architecture) else {
             return Ok(None);
         };
@@ -353,6 +380,7 @@ fn find(architecture: &str, cancel: &AtomicBool) -> Result<Option<Bundle>> {
     let home = std::env::var_os("HOME");
     let mut incomplete = None;
     for base in runtime_roots(
+        runtime,
         bin,
         data_home.as_deref().map(Path::new),
         home.as_deref().map(Path::new),
@@ -360,9 +388,13 @@ fn find(architecture: &str, cancel: &AtomicBool) -> Result<Option<Bundle>> {
         let release = if base.join("manifest.json").try_exists()? {
             read_release(&base)?
         } else {
-            embedded().clone()
+            embedded(runtime).clone()
         };
-        // A missing upstream target affects only Codex. Installed/custom agents
+        ensure!(
+            release.manifest.runtime == runtime,
+            "Runtime selector contains a different agent"
+        );
+        // A missing upstream target affects only this agent. Installed/custom agents
         // and all other editor features remain available on that architecture.
         let Some(target) = release.manifest.targets.get(architecture) else {
             continue;
@@ -393,30 +425,39 @@ fn find(architecture: &str, cancel: &AtomicBool) -> Result<Option<Bundle>> {
     Ok(None)
 }
 
-fn installed() -> Option<PathBuf> {
-    sandbox::find_program("codex").or_else(|| {
-        let path = files::expand_home("~/.local/bin/codex");
-        path.is_file().then_some(path)
+fn installed(runtime: Kind) -> Option<PathBuf> {
+    sandbox::find_program(runtime.program()).or_else(|| {
+        let path = files::expand_home(&format!("~/.local/bin/{}", runtime.program()));
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+            .then_some(path)
     })
 }
 
-fn mounted_program(directory: &Path, plan: &sandbox::Plan) -> Result<(String, Vec<String>)> {
+fn mounted_program(
+    runtime: Kind,
+    directory: &Path,
+    plan: &sandbox::Plan,
+) -> Result<(String, Vec<String>)> {
     let mut prefix = plan.prefix.clone();
     if !plan.active {
-        return Ok((directory.join("codex").to_string_lossy().into(), prefix));
+        return Ok((
+            directory.join(runtime.program()).to_string_lossy().into(),
+            prefix,
+        ));
     }
     ensure!(
         prefix.pop().as_deref() == Some("--"),
         "Invalid sandbox plan"
     );
-    let destination = plan.helper_destination(directory, "/rode-codex");
+    let destination = plan.helper_destination(directory, &format!("/rode-{}", runtime.id()));
     prefix.extend([
         "--ro-bind".into(),
         directory.to_string_lossy().into(),
         destination.clone(),
         "--".into(),
     ]);
-    Ok((format!("{destination}/codex"), prefix))
+    Ok((format!("{destination}/{}", runtime.program()), prefix))
 }
 
 // The complete verified runtime is streamed under pipe backpressure; no archive
@@ -446,12 +487,12 @@ fn remote_call(
 ) -> Result<serde_json::Value> {
     ensure!(
         remote.connected(),
-        "SSH is offline. Reconnect before preparing Codex"
+        "SSH is offline. Reconnect before preparing the agent runtime"
     );
     let data = serde_json::to_string(spec)?;
     ensure!(
         data.len() < 96 * 1024,
-        "Codex deployment metadata exceeds its limit"
+        "the agent runtime deployment metadata exceeds its limit"
     );
     let mut command = Command::new(remote.client_program());
     command.args(remote.channel_args(false)).arg(format!(
@@ -470,15 +511,44 @@ fn remote_call(
         Duration::ZERO,
     )?
     .checked()?;
-    serde_json::from_str(&output).context("Invalid Codex deployment reply")
+    let reply: serde_json::Value =
+        serde_json::from_str(&output).context("Invalid runtime deployment reply")?;
+    if spec["runtime"] == "claude" {
+        ensure!(
+            reply["runtime"] == "claude",
+            "The SSH host helper needs updating for Claude runtime setup; reconnect with the current RODE version"
+        );
+    }
+    Ok(reply)
 }
 
-/// Check runtime availability from a worker without installing or starting Codex.
-pub(crate) fn available(remote: Option<&ssh::Remote>, cancel: &AtomicBool) -> Result<bool> {
+/// Check runtime availability from a worker without installing or starting an agent.
+pub(crate) fn available(
+    runtime: Kind,
+    executable: &str,
+    remote: Option<&ssh::Remote>,
+    cancel: &AtomicBool,
+) -> Result<bool> {
+    if !matches!(executable.trim(), "" | "auto") && executable.trim() != runtime.program() {
+        if let Some(remote) = remote {
+            let host = remote_call(
+                remote,
+                &serde_json::json!({"action":"host", "runtime":runtime, "program":executable.trim()}),
+                std::io::empty(),
+                cancel,
+            )?;
+            return Ok(host["installed"].is_string());
+        }
+        let path = files::expand_home(executable.trim());
+        return Ok(sandbox::find_program(executable.trim()).is_some()
+            || path
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0));
+    }
     if let Some(remote) = remote {
         let host = remote_call(
             remote,
-            &serde_json::json!({"action":"host"}),
+            &serde_json::json!({"action":"host", "runtime":runtime}),
             std::io::empty(),
             cancel,
         )?;
@@ -488,11 +558,11 @@ pub(crate) fn available(remote: Option<&ssh::Remote>, cancel: &AtomicBool) -> Re
         if host["platform"] != "linux" {
             return Ok(host["installed"].is_string());
         }
-        let bundle = find(architecture, cancel)?;
+        let bundle = find(runtime, architecture, cancel)?;
         let release = bundle
             .as_ref()
             .map(|bundle| &bundle.release)
-            .unwrap_or(embedded());
+            .unwrap_or(embedded(runtime));
         if !release.manifest.targets.contains_key(architecture) {
             return Ok(host["installed"].is_string());
         }
@@ -501,11 +571,12 @@ pub(crate) fn available(remote: Option<&ssh::Remote>, cancel: &AtomicBool) -> Re
         let result = remote_call(remote, &spec, std::io::empty(), cancel)?;
         return Ok(bundle.is_some() || result["cached"] == true || result["installed"].is_string());
     }
-    Ok(find(std::env::consts::ARCH, cancel)?.is_some() || installed().is_some())
+    Ok(find(runtime, std::env::consts::ARCH, cancel)?.is_some() || installed(runtime).is_some())
 }
 
 /// Prepare only the selected tool assets. Call exclusively from a process worker.
 pub(crate) fn prepare(
+    runtime: Kind,
     plan: &sandbox::Plan,
     remote: Option<&ssh::Remote>,
     cancel: &AtomicBool,
@@ -513,7 +584,7 @@ pub(crate) fn prepare(
     if let Some(remote) = remote {
         let host = remote_call(
             remote,
-            &serde_json::json!({"action":"host"}),
+            &serde_json::json!({"action":"host", "runtime":runtime}),
             std::io::empty(),
             cancel,
         )?;
@@ -525,19 +596,21 @@ pub(crate) fn prepare(
             if let Some(program) = host["installed"].as_str() {
                 return Ok((program.into(), plan.prefix.clone()));
             }
-            bail!("This SSH host needs a compatible Codex executable configured in Agent settings");
+            bail!(
+                "This SSH host needs a compatible agent runtime executable configured in Agent settings"
+            );
         }
-        let bundle = find(&architecture, cancel)?;
+        let bundle = find(runtime, &architecture, cancel)?;
         let release = bundle
             .as_ref()
             .map(|bundle| &bundle.release)
-            .unwrap_or(embedded());
+            .unwrap_or(embedded(runtime));
         let Some(target) = release.manifest.targets.get(&architecture) else {
             if let Some(program) = host["installed"].as_str() {
                 return Ok((program.into(), plan.prefix.clone()));
             }
             bail!(
-                "No Codex runtime for {architecture}. Configure a compatible executable on the SSH host or select another agent; editing remains available."
+                "No agent runtime for {architecture}. Configure a compatible executable on the SSH host or select another agent; editing remains available."
             );
         };
         let mut spec: serde_json::Value = serde_json::from_str(&release.raw)?;
@@ -545,15 +618,15 @@ pub(crate) fn prepare(
         let result = remote_call(remote, &spec, std::io::empty(), cancel)?;
         let path = result["executable"]
             .as_str()
-            .context("Missing remote Codex path")?
+            .context("Missing remote agent runtime path")?
             .to_owned();
         let suffix = Path::new(&release.manifest.version)
             .join(&architecture)
-            .join(target.cache_key()?)
-            .join("codex");
+            .join(target.cache_key(runtime)?)
+            .join(runtime.program());
         ensure!(
             Path::new(&path).is_absolute() && Path::new(&path).ends_with(suffix),
-            "Invalid remote Codex cache path"
+            "Invalid remote agent runtime cache path"
         );
         if result["cached"] != true {
             let Some(bundle) = &bundle else {
@@ -561,7 +634,8 @@ pub(crate) fn prepare(
                     return Ok((program.into(), plan.prefix.clone()));
                 }
                 bail!(
-                    "No optional Codex runtime for {architecture}. Use Install Codex in the chat panel, install rode-codex, or configure an installed executable on the SSH host."
+                    "No agent runtime for {architecture}. Use Install {} in the chat panel or configure an installed executable on the SSH host.",
+                    runtime.name()
                 );
             };
             spec["action"] = "install".into();
@@ -578,7 +652,7 @@ pub(crate) fn prepare(
                 &spec,
                 RuntimeInput(
                     target
-                        .artifacts()
+                        .artifacts(runtime)
                         .into_iter()
                         .map(|(name, _, _)| {
                             crate::persistence::open_regular(&bundle.directory.join(name), false)
@@ -589,20 +663,22 @@ pub(crate) fn prepare(
             )?;
         }
         return mounted_program(
+            runtime,
             Path::new(&path)
                 .parent()
-                .context("Invalid remote Codex path")?,
+                .context("Invalid remote agent runtime path")?,
             plan,
         );
     }
-    if let Some(bundle) = find(std::env::consts::ARCH, cancel)? {
-        return mounted_program(&bundle.directory, plan);
+    if let Some(bundle) = find(runtime, std::env::consts::ARCH, cancel)? {
+        return mounted_program(runtime, &bundle.directory, plan);
     }
-    if let Some(program) = installed() {
+    if let Some(program) = installed(runtime) {
         return Ok((program.to_string_lossy().into(), plan.prefix.clone()));
     }
     bail!(
-        "Codex is unavailable. Use Install Codex in the chat panel, install the optional rode-codex package, or choose a compatible executable or another agent in Agent settings. Editing remains available."
+        "Agent runtime is unavailable. Use Install {} in the chat panel, or choose a compatible executable or another agent in Agent settings. Editing remains available.",
+        runtime.name()
     )
 }
 
@@ -610,8 +686,8 @@ pub(crate) fn prepare(
 /// Authentication remains owned by Codex and no process starts during editor startup.
 pub fn codex(args: &[String]) -> Result<()> {
     let cancel = AtomicBool::new(false);
-    let program = find(std::env::consts::ARCH, &cancel)?.map(|bundle| bundle.directory.join("codex")).or_else(installed)
-        .context("Codex is unavailable. Use Install Codex in RODE's chat panel, install the optional rode-codex package, or install a compatible Codex executable")?;
+    let program = find(Kind::Codex, std::env::consts::ARCH, &cancel)?.map(|bundle| bundle.directory.join("codex")).or_else(|| installed(Kind::Codex))
+        .context("Codex is unavailable. Use Install Codex in RODE's chat panel or install a compatible Codex executable")?;
     Err(Command::new(program).args(args).exec()).context("Cannot run Codex")
 }
 
@@ -630,8 +706,8 @@ mod tests {
         let old = Release::parse(value.to_string()).unwrap();
         assert!(incomplete_pin(&old, &old.manifest.targets[arch]));
         assert!(!incomplete_pin(
-            embedded(),
-            &embedded().manifest.targets[arch]
+            embedded(Kind::Codex),
+            &embedded(Kind::Codex).manifest.targets[arch]
         ));
         value["targets"][arch]["helpers"] = serde_json::from_str::<serde_json::Value>(PIN).unwrap()
             ["targets"][arch]["helpers"]
@@ -649,7 +725,7 @@ mod tests {
         let bin = Path::new("/cargo/bin");
         let home = Some(Path::new("/home/fixture"));
         assert_eq!(
-            runtime_roots(bin, Some(Path::new("/data")), home),
+            runtime_roots(Kind::Codex, bin, Some(Path::new("/data")), home),
             [
                 "/cargo/bin/rode-codex",
                 "/cargo/bin/../lib/rode/codex",
@@ -661,12 +737,12 @@ mod tests {
         );
         for data_home in [None, Some(Path::new("")), Some(Path::new("relative"))] {
             assert_eq!(
-                runtime_roots(bin, data_home, home)[3],
+                runtime_roots(Kind::Codex, bin, data_home, home)[3],
                 Path::new("/home/fixture/.local/share/rode/codex")
             );
-            assert_eq!(runtime_roots(bin, data_home, None).len(), 4);
+            assert_eq!(runtime_roots(Kind::Codex, bin, data_home, None).len(), 4);
             assert_eq!(
-                runtime_roots(bin, data_home, Some(Path::new("relative"))).len(),
+                runtime_roots(Kind::Codex, bin, data_home, Some(Path::new("relative"))).len(),
                 4
             );
         }
@@ -780,7 +856,7 @@ mod tests {
             return;
         }
         let original = plan.prefix.clone();
-        let (executable, prefix) = mounted_program(&assets, &plan).unwrap();
+        let (executable, prefix) = mounted_program(Kind::Codex, &assets, &plan).unwrap();
         assert_eq!(plan.prefix, original);
         assert_eq!(
             &prefix[..original.len() - 1],

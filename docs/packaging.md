@@ -11,13 +11,13 @@ For a manual build:
 1. Put the workflow on the repository's default branch so GitHub exposes [manual workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 2. Set the repository Actions variable **DEB_MAINTAINER** to your package-maintainer identity, such as `Your Name <you@example.org>`. Alternatively, enter it in the manual run's **maintainer** field; that value takes precedence.
 3. Open **Actions → Package Debian → Run workflow**, select a branch and start the run.
-4. Download **rode-debian-amd64** from the completed run's artifacts or summary link. Optionally download **rode-codex-debian-amd64** for Codex chat. Extract each ZIP separately and verify it with `sha256sum -c SHA256SUMS`.
+4. Download **rode-debian-amd64** from the completed run's artifacts or summary link. Extract the ZIP and verify it with `sha256sum -c SHA256SUMS`.
 
 Pushing a version tag such as `v0.1.0` also triggers packaging. The tag must exactly match `v` plus the version in `Cargo.toml`; this catches accidentally mislabelled packages. Tag builds use **DEB_MAINTAINER**. Set that variable before pushing a version tag. Package versions retain the builder's Debian `-1` revision and prerelease conversion described below.
 
 The workflow uses a fixed **Ubuntu 24.04 amd64** runner, builds the release editor, independent Stocks extension and static terminal helper with the locked Cargo dependencies, and validates metadata, licenses, extracted binaries, a real terminal session and GUI startup before uploading. Each artifact contains the `.deb` and `SHA256SUMS`, with a requested retention of 30 days. Runtime library requirements reflect that build system; see [compatibility and dependencies](#contents-and-dependencies).
 
-The optional Codex job runs after the editor artifact has been published. It builds and validates `rode-codex` separately, checks discovery alongside the extracted editor, and exercises the real agent protocol without an account or model. A missing runtime/download failure does not discard the editor artifact. Manual runs can disable **build_codex**; tags build both components. Package assembly remains release-only.
+The separate Codex compatibility job prepares the managed runtime and exercises the real agent protocol without an account or model. It publishes no package. Manual runs can disable **check_codex**; tag builds run the compatibility check after publishing the editor artifact.
 
 This produces downloadable workflow artifacts. Installing packages or publishing GitHub Releases remains a separate action; the workflow only requests read access to repository contents.
 
@@ -31,7 +31,7 @@ sudo apt install build-essential pkg-config musl-tools dpkg-dev binutils python3
 scripts/build-deb.sh
 ```
 
-The default builder compiles the release editor and Stocks extension, ensures the matching Rust musl target is available and builds the static terminal helper. It never resolves or downloads Codex assets and includes no Codex executable. Cargo/rustup may download build dependencies. Output goes to `target/debian/rode_<version>_<architecture>.deb`, or the corresponding Cargo target directory if configured. For the current version on amd64:
+The builder compiles the release editor and Stocks extension, ensures the matching Rust musl target is available and builds the static terminal helper. It produces only the `rode` package; it does not prepare or download Codex. Cargo/rustup may download build dependencies. Output goes to `target/debian/`, or the corresponding Cargo target directory if configured. The builder prints the completed package path. For the current version on amd64:
 
 ```sh
 sudo apt install ./target/debian/rode_0.1.0-1_amd64.deb
@@ -40,7 +40,7 @@ rode /path/to/project
 
 APT resolves runtime dependencies. Installation is a separate, explicit action; the build script never installs the package. Launch **RODE** from the desktop Development menu, or open a local directory with RODE from a file manager.
 
-The version comes from `Cargo.toml`, with Debian revision `-1`; Cargo prereleases use `~` for Debian ordering. Before redistributing, supply a real maintainer identity in place of the local-build placeholder:
+The version comes from `Cargo.toml`, with Debian revision `-1`; Cargo prereleases use `~` for Debian ordering. Use `--version` to override it. Before redistributing, supply a real maintainer identity in place of the local-build placeholder:
 
 ```sh
 scripts/build-deb.sh --version 0.1.0-2 \
@@ -49,17 +49,23 @@ scripts/build-deb.sh --version 0.1.0-2 \
 
 ### Optional Codex runtime
 
-Build Codex separately when needed:
+After installing RODE, open **Project tools → Chat**, choose Codex and click
+**Install Codex** in the conversation area when no runtime is found. Leave
+**Codex executable** set to `auto`. Installation downloads and
+verifies the pinned runtime into your user data directory without root access.
+RODE does not publish a separate Codex Debian package.
+
+Authenticate locally with:
 
 ```sh
-scripts/build-deb.sh --component codex
-sudo apt install ./target/debian/rode-codex_0.166.0-1_amd64.deb
 rode --codex login
+rode --codex --version
 ```
 
-This component needs Python 3, `dpkg-deb`, `dpkg` and `readelf`, with no Rust compiler or editor build. It prepares the exact upstream asset pinned in `packaging/codex.json`, verifies archive/executable/notice hashes and packages the static runtime. It requires no Node.js/npm. Its version comes from the Codex manifest, independently of `Cargo.toml`; `--version` can override its Debian revision too. Compatible runtime releases require real protocol checks.
-
-The editor lists `rode-codex` only in **Suggests**, so ordinary installation does not pull it in automatically. Users may instead click **Install Codex** in the chat panel for rootless installation in their user data directory, or select an existing compatible executable. A missing upstream architecture affects only this explicitly requested runtime build; it is never consulted by the core package builder. The current native Debian builder remains limited to amd64/arm64; separating Codex does not claim new editor platforms.
+You can also configure an existing compatible executable. Local installation,
+SSH deployment and scripted/offline setup are covered in [agent setup](agent-setup.md).
+Normal editor startup never downloads a runtime. Existing installed runtimes
+remain discoverable; removing package production does not uninstall them.
 
 ## Contents and dependencies
 
@@ -72,15 +78,13 @@ The package installs:
 
 Only these explicit assets are packaged. Local development guides, project files, credentials, preferences and build caches are excluded. Installation/removal does not start a system service, change user preferences, or stop persistent terminal sessions.
 
-The separate `rode-codex` package installs native Codex under `/usr/lib/rode/codex/VERSION/ARCH/`, with its manifest and complete upstream notices. A protected `/usr/lib/rode/codex/manifest.json` selects that package's pinned version without an editor rebuild. Its documentation and assembled `CODEX-NOTICES.gz` live under `/usr/share/doc/rode-codex/`. It owns no editor, launcher, terminal helper or settings files, and has no dependency on `rode`. `rode --codex` forwards CLI commands such as `login` and `--version` when a runtime is available.
-
 Linked-library version requirements come from [`dpkg-shlibdeps`](https://manpages.debian.org/trixie/dpkg-dev/dpkg-shlibdeps.1.en.html). X11, Wayland, keyboard and OpenGL libraries loaded dynamically are declared separately. Git is a recommended package. PDF rendering is bundled in the editor and requires no separate PDF library or tools. OpenSSH, Kerberos runtime/client tools, bubblewrap, Python/venv and process-monitor tools are suggested. The Rust SSH backend loads GSSAPI only for enabled Kerberos authentication; neither the editor nor ordinary SSH requires it at startup. Kerberos realm configuration and tickets remain user-managed, as do individual project toolchains, agents, model servers and Ruff/uv.
 
 Build on the oldest Debian/Ubuntu release you intend to support. Building on a newer system can require newer libc/library versions; the package metadata records those requirements. A `.deb` extension alone does not make a binary compatible with every Debian-derived distribution. The SSH helper is static and does not impose the desktop's glibc requirement on the remote host.
 
 ## Existing binaries and isolated builds
 
-After building release binaries, CI can package without compiling again. `--skip-build` skips Rust compilation and still packages only the editor:
+After building release binaries, CI can package without compiling again. `--skip-build` packages the existing editor, Stocks extension and static helper:
 
 ```sh
 cargo xtask build-helper
@@ -89,7 +93,7 @@ scripts/build-deb.sh --skip-build
 python3 scripts/test-deb.py target/debian/rode_0.1.0-1_amd64.deb
 ```
 
-`--binary PATH`, `--stocks PATH` and `--helper PATH`, used with `--skip-build`, select other existing release outputs. The helper must be static, and all ELF architectures must match the native Debian architecture. The builder also checks the helper's API, protocols and capabilities against the editor, rejecting stale or incompatible builds before assembly. This is a native packager, not a cross-build system.
+`--binary PATH`, `--stocks PATH` and `--helper PATH`, used with `--skip-build`, select other existing release outputs for that package. The helper must be static, and all ELF architectures must match the native Debian architecture. The builder also checks the helper's API, protocols and capabilities against the editor, rejecting stale or incompatible builds before assembly. This is a native packager, not a cross-build system.
 
 Without `--helper`, the expected artifact is `<Cargo target directory>/<architecture>-unknown-linux-musl/release/rode-sessiond-standalone`, produced by `cargo xtask build-helper`. A missing artifact is an error; the packager does not substitute an older `rode-sessiond` build left in that directory.
 
@@ -110,7 +114,7 @@ The override replaces only automatic ELF dependency scanning; the declared displ
 
 ## Validation
 
-`scripts/test-deb.py` inspects metadata, architecture, payload allowlists, ownership/modes, checksums, launcher syntax, notices, the extracted editor CLI, and a real shell started by the extracted native helper. It verifies that the core contains no Codex files and works without a runtime. Add `--gui` under `xvfb-run` to exercise the extracted desktop application too. Use `--codex-package PATH` to additionally inspect the optional component, overlay it and check verified discovery, version and app-server support. Everything runs in temporary directories; no system package is installed or removed. The **Package Debian** workflow runs this validation before uploading release-tag or manually requested packages.
+`scripts/test-deb.py` inspects metadata, architecture, payload allowlists, ownership/modes, checksums, launcher syntax, notices, the extracted editor CLI, and a real shell started by the extracted native helper. It verifies that the core contains no Codex files and works without a runtime. Add `--gui` under `xvfb-run` to exercise the extracted desktop application too. Everything runs in temporary directories; no system package is installed or removed. The **Package Debian** workflow runs this validation before uploading release-tag or manually requested packages.
 
 ## Reverse SSH tunnel support
 
@@ -120,6 +124,6 @@ requires Rust 1.93 and the headless helper requires Rust 1.89; no system SSH
 client or GSSAPI library is needed for
 that key/agent-authenticated outbound connection. The static musl helper retains
 its existing deployment size/ABI checks. The session protocol defined by
-`rode_session::PROTOCOL` must match the editor; rebuild both packages together.
+`rode_session::PROTOCOL` must match the editor; rebuild the editor and helper together.
 Existing daemon generations and their
 jobs are not replaced or migrated during installation.

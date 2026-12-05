@@ -4,11 +4,17 @@ Choose a provider in [Agent chat](agents.md). Its executable and authentication
 belong to the **project host**: your desktop for local projects, the SSH host for
 remote projects. RODE does not copy desktop credentials to remote machines.
 
+Codex and Claude Code both default to **auto**. When the selected executable is
+missing, Chat shows a centred **Install Codex** or **Install Claude Code** button,
+with progress, Cancel and retry in the same place. Opening Chat never downloads
+software or starts an agent. Settings still accept custom executable paths.
+Clicking Install selects automatic discovery for that provider.
+
 ## Codex
 
-Use the optional `rode-codex` package, an existing Codex installation, or the chat
-panel's **Install Codex** action. Leave **Codex executable** set to `auto` for
-managed discovery, or enter a custom executable on the project host.
+Use the chat panel's **Install Codex** action or an existing Codex installation.
+Leave **Codex executable** set to `auto` for managed discovery, or enter a custom
+executable on the project host.
 
 For a local project, authenticate and check discovery from a terminal:
 
@@ -23,7 +29,7 @@ required for the managed native runtime.
 
 ### Install from RODE
 
-**Install Codex**, also available in Agent settings, downloads the version pinned
+**Install Codex** in the conversation area downloads the version pinned
 by this editor and verifies its artifacts. It needs no administrator access.
 **Cancel** stops setup without replacing the previous verified installation.
 Installation prepares executables; it does not sign in or start a conversation.
@@ -33,8 +39,9 @@ The user installation is under `$XDG_DATA_HOME/rode/codex/VERSION/ARCH`
 configuration/authentication directory and survives an editor reinstall.
 Ordinary startup, Model selection, Send and History never download a missing runtime.
 
-An explicit `RODE_CODEX_BUNDLE` or custom executable overrides automatic setup.
-Portable/package runtimes can take precedence over a user installation; clear
+An explicit `RODE_CODEX_BUNDLE` disables managed installation; custom executables
+remain selected until you edit them or explicitly click Install.
+Portable/system runtimes can take precedence over a user installation; clear
 custom overrides when you intend to use the managed installer.
 
 ### SSH projects
@@ -90,28 +97,40 @@ mode. Model-server installation and model downloads are explicit user actions.
 Select **Claude Code · Anthropic**. RODE uses the Claude ACP adapter, with Claude's
 own coding tools, on the captured project host. Codex is not required.
 
-1. Install `claude-agent-acp` on that host. The adapter release used in RODE's
-   integration checks is `@agentclientprotocol/claude-agent-acp@0.100.0`; its npm
-   installation needs Node.js 22+. Standalone adapter distributions can include
-   the Claude CLI without requiring Node; keep their executables together.
-2. Authenticate before using Chat: run `claude-agent-acp --cli` and use `/login`,
-   or supply `ANTHROPIC_API_KEY` through the host environment.
-3. Set **Claude ACP adapter on this host** to the installed command or wrapper.
-   Optional arguments are a JSON array, passed literally.
-4. Choose the Model/Permissions options advertised by that session.
+1. Leave **Claude executable** set to `auto`. If no adapter is found, click
+   **Install Claude Code** in the middle of Chat. The pinned native release is
+   `claude-agent-acp` 0.115.0, including its adjacent Claude Code executable.
+   Linux x86-64 and ARM64 hosts with glibc are supported; no Node.js or npm is needed.
+2. Authenticate on the project host using the installed `claude` executable's
+   normal login flow, or supply `ANTHROPIC_API_KEY` through that host's environment.
+   Installation does not sign in, store credentials or start a conversation.
+3. Send a message. Model and Permissions options come from that session.
 
-For the npm distribution used in the integration checks:
+Local managed files live under `$XDG_DATA_HOME/rode/claude/0.115.0/ARCH`
+(default `~/.local/share/rode/claude/0.115.0/ARCH`). Run the adjacent `claude`
+executable there to sign in. Existing authentication remains separate, normally
+under `~/.claude` and `~/.claude.json`.
 
-```sh
-npm install --global @agentclientprotocol/claude-agent-acp@0.100.0
-```
+For SSH projects, Install prepares the host architecture on the desktop. Model
+discovery, Send or History deploys the verified adapter and CLI together over the
+existing connection into `~/.cache/rode/claude/VERSION/ARCH/RUNTIME_SHA256/`.
+Authenticate using `claude` in that directory on the SSH host. Desktop credentials
+are never copied. Only the verified runtime directory is added read-only to the
+existing sandbox; grant the required Claude configuration/cache paths separately.
 
-The adapter's [release page](https://github.com/agentclientprotocol/claude-agent-acp/releases)
-provides standalone distributions.
+An installed `claude-agent-acp` on PATH or in `~/.local/bin` is also discovered.
+For a custom adapter or wrapper, enter its path in Agent settings. Optional
+arguments are a JSON array, passed literally. `RODE_CLAUDE_BUNDLE` selects an
+explicit prepared bundle and disables managed installation. Keep `claude` and
+`claude-agent-acp` together in standalone distributions.
 
-RODE does not run `npx`, install the adapter, store API keys or perform an
-interactive login in Chat. For sandboxed projects, grant the adapter/runtime and
-required Claude configuration paths, commonly `~/.claude` and `~/.claude.json`.
+The adapter's [pinned release](https://github.com/agentclientprotocol/claude-agent-acp/releases/tag/v0.115.0)
+provides the executables. The adapter is Apache-2.0; Claude Code remains subject to
+[Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance). RODE
+packages contain pins/notices rather than these executables. Downloads happen
+only after the explicit Install action, with size and SHA-256 verification before
+publication. Other platforms can use a compatible custom adapter.
+
 History, image and control availability depend on ACP capabilities. Codex's
 file-only and model-only-network modes are unavailable for ACP providers.
 

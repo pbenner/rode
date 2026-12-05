@@ -70,7 +70,7 @@ Hayro. Native [Word](https://pbenner.github.io/rode/word/) and [PowerPoint](http
 also work without Office, LibreOffice or npm. PowerPoint previews use embedded
 fonts first, then installed desktop fonts and the bundled fallback.
 
-Debian/Ubuntu packages are built for release version tags or manually through **Actions → Package Debian → Run workflow**. Build locally with `scripts/build-deb.sh`; see [packaging and installation](https://pbenner.github.io/rode/packaging/).
+Debian/Ubuntu packages are built for release version tags or manually through **Actions → Package Debian → Run workflow**. Build locally with `scripts/build-deb.sh`. Set up Codex separately with **Install Codex** in Agent chat. See [packaging and installation](https://pbenner.github.io/rode/packaging/).
 
 [Documentation](https://pbenner.github.io/rode/) · [Setup](https://pbenner.github.io/rode/getting-started/) · [Agent setup](https://pbenner.github.io/rode/agent-setup/) · [Development and hooks](https://pbenner.github.io/rode/development/) · [Source architecture](https://pbenner.github.io/rode/architecture/)
 

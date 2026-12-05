@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an upstream Debian binary package without installing into the host."""
+"""Build the RODE Debian package without installing into the host."""
 
 import argparse
 import datetime
@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import re
-import runpy
 import shutil
 import subprocess
 import sys
@@ -303,16 +302,10 @@ def notices(binary):
 
 
 def main():
-    """Validate build/package options and create a rootless archive without installing into the host."""
+    """Validate options and build the editor package without preparing a Codex runtime."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--component",
-        choices=["editor", "codex"],
-        default="editor",
-        help="build the editor (default) or the optional, independently versioned Codex runtime",
-    )
-    parser.add_argument(
-        "--skip-build", action="store_true", help="package existing release binaries"
+        "--skip-build", action="store_true", help="reuse existing editor release binaries"
     )
     parser.add_argument(
         "--stocks", type=Path, help="existing Stocks extension executable (with --skip-build)"
@@ -325,7 +318,8 @@ def main():
         "--output", type=Path, help="output directory (default: Cargo target directory/debian)"
     )
     parser.add_argument(
-        "--version", help="Debian version override, including optional revision/epoch"
+        "--version",
+        help="Debian version override, including optional revision/epoch",
     )
     parser.add_argument(
         "--maintainer",
@@ -336,28 +330,18 @@ def main():
         "--shlibs-depends", help="override dpkg-shlibdeps output for a verified build environment"
     )
     args = parser.parse_args()
-    codex_component = args.component == "codex"
-    if codex_component and (
-        args.binary or args.helper or args.stocks or args.skip_build or args.shlibs_depends
-    ):
-        parser.error("--binary/--helper/--skip-build/--shlibs-depends apply only to the editor")
     if (args.binary or args.helper or args.stocks) and not args.skip_build:
         parser.error("--binary/--helper/--stocks require --skip-build")
-    tools = ["dpkg", "dpkg-deb", "readelf"]
-    if not codex_component:
-        tools.extend([CARGO, "rustc"])
+    tools = ["dpkg", "dpkg-deb", "readelf", CARGO, "rustc"]
     for program in tools:
         if not shutil.which(program):
             raise ValueError(f"Missing build tool: {program}")
-    if not codex_component and not args.shlibs_depends and not shutil.which("dpkg-shlibdeps"):
+    if not args.shlibs_depends and not shutil.which("dpkg-shlibdeps"):
         raise ValueError("Install dpkg-dev to provide dpkg-shlibdeps")
     if not re.fullmatch(r"[^\r\n<>]+ <[^\s<>]+@[^\s<>]+>", args.maintainer):
         raise ValueError("Maintainer must be one line: Name <email>")
     if args.shlibs_depends and ("\n" in args.shlibs_depends or "\r" in args.shlibs_depends):
         raise ValueError("Dependencies must be a single control-field value")
-    if codex_component:
-        package_codex(args)
-        return
     metadata = json.loads(output(CARGO, "metadata", "--locked", "--no-deps", "--format-version=1"))
     package = next(value for value in metadata["packages"] if value["name"] == "rode")
     target = Path(metadata["target_directory"])
@@ -429,53 +413,10 @@ def main():
     )
 
 
-def package_codex(args):
-    """Build only the optional runtime; no Cargo tools, GUI build or core-package dependency."""
-    manifest_path = ROOT / "packaging/codex.json"
-    manifest = json.loads(manifest_path.read_text())
-    architecture = output("dpkg", "--print-architecture")
-    codex_arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(architecture)
-    if codex_arch not in manifest["targets"]:
-        raise ValueError(
-            f"No pinned Codex runtime for {architecture}; build the editor without --component codex"
-        )
-    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-    if not target.is_absolute():
-        target = ROOT / target
-    suffix = Path(manifest["version"]) / codex_arch
-    bundle = runpy.run_path(str(ROOT / "scripts/bundle-codex.py"))["prepare"](
-        codex_arch, target / "codex" / suffix
-    )
-    executables = {"codex"} | set(manifest["targets"][codex_arch].get("helpers", {}))
-    for name in executables:
-        check_elf(bundle / name, architecture, static=True)
-    files = {str(Path("usr/lib/rode/codex") / suffix / p.name): p for p in bundle.iterdir()}
-    # A small selector lets the optional package choose its own pinned version;
-    # the launcher verifies both this manifest and the versioned payload.
-    files["usr/lib/rode/codex/manifest.json"] = manifest_path
-    files["usr/share/doc/rode-codex/copyright"] = bundle / "LICENSE"
-    files["usr/share/doc/rode-codex/README.Debian"] = ROOT / "packaging/debian/README.codex"
-    notices = [f"OpenAI Codex {manifest['version']}\nSource: {manifest['release']}\n"]
-    for notice in manifest["notices"]:
-        notices.extend([f"\n{notice['source']}\n", (bundle / notice["file"]).read_text()])
-    print(
-        write_package(
-            args,
-            "rode-codex",
-            args.version or manifest["version"] + "-1",
-            architecture,
-            args.output or target / "debian",
-            files,
-            {str(Path("usr/lib/rode/codex") / suffix / name) for name in executables},
-            {"CODEX-NOTICES.gz": "".join(notices).encode()},
-        )
-    )
-
-
 def write_package(
     args, name, version, architecture, destination, files, executables, documents, **fields
 ):
-    """Assemble one allowlisted component with normalized metadata and atomic publication."""
+    """Assemble the editor with normalized metadata and atomic publication."""
     subprocess.run(["dpkg", "--validate-version", version], check=True)
     if "/" in version or any(character.isspace() for character in version):
         raise ValueError("Invalid package version")
@@ -502,9 +443,7 @@ def write_package(
         control = stage / "DEBIAN"
         control.mkdir()
         installed_size = sum(path.stat().st_size for path in stage.rglob("*") if path.is_file())
-        template = (
-            ROOT / "packaging/debian" / ("control.in" if name == "rode" else "control.codex.in")
-        ).read_text()
+        template = (ROOT / "packaging/debian/control.in").read_text()
         (control / "control").write_text(
             template.format(
                 version=version,
@@ -546,7 +485,7 @@ def write_package(
 
 
 def hash_file(path, algorithm):
-    """Stream checksums so optional large runtimes never require a whole-file buffer."""
+    """Stream package payload checksums with bounded working memory."""
     result = hashlib.new(algorithm)
     with path.open("rb") as source:
         while block := source.read(1024 * 1024):

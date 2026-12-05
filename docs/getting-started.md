@@ -2,7 +2,7 @@
 
 ## Run
 
-For Debian/Ubuntu, `scripts/build-deb.sh` creates an installable editor package with the desktop launcher and terminal helper. Codex is a separate optional package built with `scripts/build-deb.sh --component codex`. See [package prerequisites and installation](packaging.md).
+For Debian/Ubuntu, `scripts/build-deb.sh` builds the editor package with its desktop launcher and terminal helper. Set up Codex separately using **Install Codex** in Agent chat. See [package prerequisites and installation](packaging.md).
 
 Install Rust (1.93 or newer) with rustup and the native build prerequisites below, including a musl C toolchain (`musl-tools` on Debian/Ubuntu). Then run the source installer on Linux x86_64 or aarch64:
 
@@ -23,7 +23,7 @@ This installs **`rode`, `rode-sessiond` and `rode-sessiond-static`** into Cargo'
 
 Use `cargo xtask install --root /path/to/prefix` for a custom install directory; binaries go in its `bin/` subdirectory. Defaults honor `CARGO_INSTALL_ROOT` and `CARGO_HOME`. Plain `cargo install --locked --path .` remains available, but its ordinary helper requires a compatible remote libc. See [SSH setup](ssh-reference.md#host-service-backends) and [helper setup](terminals.md#remote-helper-and-packaging).
 
-For Codex chat, click **Install Codex** in the chat panel, install the optional `rode-codex` package, or use an existing executable. Authenticate locally with `rode --codex login`, then leave the agent executable set to `auto`; see [agent setup](agent-setup.md). VS Code, Node.js and npm are not needed. Editing and other tools work without Codex.
+For Codex chat, click **Install Codex** in the chat panel or use an existing executable. Authenticate locally with `rode --codex login`, then leave the agent executable set to `auto`; see [agent setup](agent-setup.md). VS Code, Node.js and npm are not needed. Editing and other tools work without Codex.
 
 For development without installing, `cargo build --locked --release` builds `target/release/rode`, `target/release/rode-sessiond` and the independent `target/release/rode-stocks` extension; `cargo run --release -- .` runs only the editor target. Use the release build when evaluating responsiveness or memory use. Linux is the validated platform; the default SSH client is embedded Rust (`russh`), with an optional OpenSSH backend. Remote transport currently requires Unix.
 

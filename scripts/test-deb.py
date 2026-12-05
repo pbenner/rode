@@ -22,7 +22,7 @@ def field(package, name):
 
 
 def checksum(path):
-    """Keep verification memory bounded even for the optional native runtime."""
+    """Keep payload checksum verification memory bounded."""
     result = hashlib.md5()
     with path.open("rb") as source:
         while block := source.read(1024 * 1024):
@@ -30,67 +30,9 @@ def checksum(path):
     return result.hexdigest()
 
 
-def test_codex_package(package, extracted, binary, environment, architecture):
-    """Overlay the optional package and check discovery without installing into the host."""
-    assert field(package, "Package") == "rode-codex"
-    assert field(package, "Architecture") == architecture
-    assert not field(package, "Depends"), "The static runtime must not depend on the editor"
-    with (
-        subprocess.Popen(
-            ["dpkg-deb", "--fsys-tarfile", str(package)], stdout=subprocess.PIPE
-        ) as payload,
-        tarfile.open(fileobj=payload.stdout, mode="r|") as archive,
-    ):
-        for member in archive:
-            assert member.uid == member.gid == 0 and not member.mode & 0o022, member.name
-            assert not member.issym() and not member.islnk(), member.name
-            name = member.name.removeprefix("./")
-            assert member.isdir() or name.startswith(
-                ("usr/lib/rode/codex/", "usr/share/doc/rode-codex/")
-            ), name
-    assert payload.returncode == 0
-    control = extracted.parent / "codex-control"
-    subprocess.run(["dpkg-deb", "--control", str(package), str(control)], check=True)
-    subprocess.run(["dpkg-deb", "--extract", str(package), str(extracted)], check=True)
-    for line in (control / "md5sums").read_text().splitlines():
-        digest, name = line.split("  ", 1)
-        assert checksum(extracted / name) == digest, name
-    manifest = extracted / "usr/lib/rode/codex/manifest.json"
-    pin = json.loads(manifest.read_text())
-    codex_version = subprocess.check_output(
-        [str(binary), "--codex", "--version"], text=True, env=environment
-    )
-    assert pin["version"] in codex_version, codex_version
-    codex_arch = {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
-    directory = manifest.parent / pin["version"] / codex_arch
-    assert (directory / "manifest.json").read_bytes() == manifest.read_bytes()
-    target = pin["targets"][codex_arch]
-    for name, spec in ({"codex": target} | target.get("helpers", {})).items():
-        executable = directory / name
-        assert executable.stat().st_size == spec["size"] and os.access(executable, os.X_OK), name
-        with executable.open("rb") as source:
-            digest = hashlib.file_digest(source, "sha256").hexdigest()
-        assert digest == spec["sha256"], name
-        check_elf(executable, architecture, static=True)
-    assert "--listen" in subprocess.check_output(
-        [str(binary), "--codex", "app-server", "--help"], text=True, env=environment
-    )
-    with gzip.open(extracted / "usr/share/doc/rode-codex/CODEX-NOTICES.gz", "rt") as source:
-        text = source.read()
-        assert "Apache License" in text and "OpenAI Codex" in text
-    print(
-        f"{package.name}: optional payload, independent version, checksums, static runtime and editor discovery passed."
-    )
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
-    parser.add_argument(
-        "--codex-package",
-        type=Path,
-        help="also validate and overlay an optional rode-codex package",
-    )
     parser.add_argument(
         "--gui",
         action="store_true",
@@ -99,8 +41,9 @@ def main():
     args = parser.parse_args()
     package = args.package.resolve()
     assert field(package, "Package") == "rode"
-    assert "rode-codex" in field(package, "Suggests")
-    assert "rode-codex" not in field(package, "Depends") + field(package, "Recommends")
+    assert "rode-codex" not in " ".join(
+        field(package, name) for name in ("Depends", "Recommends", "Suggests")
+    )
     assert (
         field(package, "Architecture")
         == subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
@@ -172,6 +115,7 @@ def main():
         assert "Stocks provider" in subprocess.check_output([str(stocks)], text=True)
         help_text = subprocess.check_output([str(binary), "--help"], text=True)
         assert "native Rust editor" in help_text
+        assert "Install Codex" in help_text and "rode-codex" not in help_text, help_text
         for program in (binary, helper):
             version = subprocess.check_output(
                 [str(program), "--bwrap-launch", "--version"],
@@ -188,9 +132,15 @@ def main():
             [str(binary), "--codex", "--version"],
             text=True,
             capture_output=True,
-            env=dict(codex_environment, HOME=str(codex_home), PATH=""),
+            env=dict(
+                codex_environment,
+                HOME=str(codex_home),
+                XDG_DATA_HOME=str(codex_home / "data"),
+                PATH="",
+            ),
         )
-        assert missing.returncode != 0 and "optional rode-codex" in missing.stderr, missing.stderr
+        assert missing.returncode != 0 and "Install Codex" in missing.stderr, missing.stderr
+        assert "rode-codex" not in missing.stderr, missing.stderr
         if shutil.which("desktop-file-validate"):
             subprocess.run(
                 ["desktop-file-validate", str(extracted / "usr/share/applications/RODE.desktop")],
@@ -288,12 +238,6 @@ def main():
                     timeout=20,
                 )
                 assert gui.returncode == 0, gui.stderr + gui.stdout
-
-            if args.codex_package:
-                optional = args.codex_package.resolve()
-                test_codex_package(
-                    optional, extracted, binary, codex_environment, field(package, "Architecture")
-                )
 
         finally:
             request("end", id=session, policy=policy)

@@ -320,7 +320,7 @@ class SelectionTests(unittest.TestCase):
             "agent-attachments",
             "agent-persistence",
             "agent-history",
-            "codex-install",
+            "agent-install",
             "multiprocess",
             "project",
             "workbench",

@@ -3,16 +3,21 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn default_provider_is_codex_and_claude_uses_only_its_literal_command() {
+fn defaults_discover_both_agents_and_explicit_claude_overrides_stay_literal() {
     let defaults: Config = serde_json::from_str("{}").unwrap();
     assert_eq!(defaults.provider, Provider::Codex);
+    assert_eq!(defaults.codex, "auto");
+    assert_eq!(defaults.claude_program, "auto");
     let mut config = Config {
         provider: Provider::Claude,
         codex: "/missing-codex".into(),
         acp_program: "/different-acp-agent".into(),
         ..defaults
     };
-    assert_eq!(config.argv().unwrap(), [CLAUDE_ACP]);
+    for value in ["", "auto", CLAUDE_ACP] {
+        config.claude_program = value.into();
+        assert_eq!(config.argv().unwrap(), [AUTO_CLAUDE]);
+    }
     config.claude_program = "/tools/Claude adapter".into();
     config.claude_arguments = vec!["literal ; $(not a shell)".into()];
     assert_eq!(
@@ -37,7 +42,7 @@ fn claude_and_custom_acp_agents_keep_their_arguments_and_controls_separate() {
     config
         .acp_options_mut()
         .insert("model".into(), json!("claude-model"));
-    assert_eq!(config.argv().unwrap(), [CLAUDE_ACP, "--claude"]);
+    assert_eq!(config.argv().unwrap(), [AUTO_CLAUDE, "--claude"]);
     assert_eq!(config.acp_options()["model"], "claude-model");
     let before = config.clone();
     config

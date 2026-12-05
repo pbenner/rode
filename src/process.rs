@@ -306,9 +306,13 @@ fn run_session(
     }
     let mut argv = launch.argv.clone();
     let mut launch = launch;
-    if argv[0] == crate::bundled::AUTO_CODEX {
-        let (program, prefix) =
-            crate::bundled::prepare(&launch.plan, launch.remote.as_ref(), control.cancelled())?;
+    if let Some(runtime) = crate::bundled::Kind::from_marker(&argv[0]) {
+        let (program, prefix) = crate::bundled::prepare(
+            runtime,
+            &launch.plan,
+            launch.remote.as_ref(),
+            control.cancelled(),
+        )?;
         argv[0] = program;
         launch.plan.prefix = prefix;
     }

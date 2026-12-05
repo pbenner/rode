@@ -94,9 +94,9 @@ Bundled web/configuration formatters use dprint's TypeScript, JSON and Markdown 
 
 ## Optional Codex runtime
 
-The separate optional `rode-codex` package redistributes the unmodified native Codex executable and its code-mode/execution helpers from the pinned [OpenAI Codex release](https://github.com/openai/codex/releases/tag/rust-v0.166.0), independently of the VS Code extension. The core editor package contains no Codex executable. Its explicit **Install Codex** action can download the same pinned runtime into the user's data directory. Codex's upstream code license is Apache 2.0; RODE's MIT license does not replace it or the terms of its dependencies.
+The explicit **Install Codex** action downloads the unmodified native Codex executable and its code-mode/execution helpers from the pinned [OpenAI Codex release](https://github.com/openai/codex/releases/tag/rust-v0.166.0), independently of the VS Code extension. The core editor package contains no Codex executable. The runtime is installed into the user's data directory. Codex's upstream code license is Apache 2.0; RODE's MIT license does not replace it or the terms of its dependencies.
 
-`packaging/codex.json` records the release, architecture-specific main/helper archive and executable sizes and SHA-256 hashes, and the source/hash of each shipped notice snapshot. `packaging/codex-licenses/` preserves upstream LICENSE, NOTICE and third-party texts, including the Ratatui MIT notice referenced by Codex. Complete texts travel with the runtime and are also assembled into `/usr/share/doc/rode-codex/CODEX-NOTICES.gz`. Runtime preparation checks these pins; upgrades require reviewing and updating the manifest and notices together. RODE does not modify the executable or reuse VS Code artwork/branding.
+`packaging/codex.json` records the release, architecture-specific main/helper archive and executable sizes and SHA-256 hashes, and the source/hash of each shipped notice snapshot. `packaging/codex-licenses/` preserves upstream LICENSE, NOTICE and third-party texts, including the Ratatui MIT notice referenced by Codex. Complete texts travel with the installed or prepared runtime. Runtime preparation checks these pins; upgrades require reviewing and updating the manifest and notices together. RODE does not modify the executable or reuse VS Code artwork/branding.
 
 The editor embeds the pin and these notice snapshots so user installation works without a source checkout; the installer writes complete verified notices beside the downloaded executable. Native HTTP/TLS and archive handling use Rust dependencies covered by the distribution's dependency notices, with no external downloader or extraction command required.
 
@@ -115,3 +115,12 @@ decoration follows the original palette and CSS treatment, with no upstream
 extension code executed. The unchanged copyright/permission notice is embedded
 in `rode --theme-licenses` and included in packaged third-party notices. See
 [the source and adaptation record](../themes/syntax/README.md).
+
+## Optional Claude runtime
+
+The explicit **Install Claude Code** action downloads the pinned upstream native
+ACP adapter and adjacent Claude Code executable. RODE packages carry only the
+release metadata and notice snapshots under `packaging/claude-licenses/`.
+The adapter is Apache-2.0; Claude Code has separate Anthropic terms. See
+[agent setup](agent-setup.md#claude-code-anthropic) for provenance, installation
+paths and authentication. The verified runtime carries both LICENSE and NOTICE.
