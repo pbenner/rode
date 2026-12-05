@@ -33,6 +33,8 @@ def run():
         project.mkdir()
         source = project / "edited.txt"
         source.write_text("before\n")
+        (project / "second.txt").write_text("second before\n")
+        (project / "unchanged.txt").write_text("keep\n")
         (project / "continue").touch()
         (project / "record-inputs").touch()
         shutil.copy2(ROOT / "tests/fixtures/persistent_agent.py", project / "agent.py")
@@ -51,7 +53,7 @@ def run():
 
                 def send():
                     ui.click("agent-composer")
-                    ui.fill("agent-composer", "undo-edit")
+                    ui.fill("agent-composer", "undo-multiple-edits")
                     before = ui.layout()["pass"]
                     key("Return")
                     ui.control("agent-composer-empty", after_pass=before)
@@ -76,6 +78,8 @@ def run():
                 assert controls["agent-model-menu"][2] < controls["agent-access-menu"][0]
                 assert controls["agent-access-menu"][2] < controls["agent-persistence"][0]
                 assert source.read_text() == "after 1\n"
+                assert (project / "second.txt").read_text() == "second 1\n"
+                assert (project / "created.txt").read_text() == "created 1\n"
                 # An open clean document must reload after the host acknowledges
                 # Undo, without discarding a separately edited buffer.
                 ui.open_file("edited.txt")
@@ -97,6 +101,9 @@ def run():
                 ui.value("agent-undo-revision", "1", enabled=False)
                 ui.control("agent-idle")
                 assert source.read_text() == "before\n"
+                assert (project / "second.txt").read_text() == "second before\n"
+                assert (project / "unchanged.txt").read_text() == "keep\n"
+                assert not (project / "created.txt").exists()
                 ui.project_editor()
                 ui.source("before\n")
                 ui.command("Agent: Chat")
@@ -108,6 +115,8 @@ def run():
                 ui.value("agent-undo-revision", "2")
                 ui.control("agent-idle")
                 assert source.read_text() == "my later changes\n"
+                assert (project / "second.txt").read_text() == "second 2\n"
+                assert (project / "created.txt").read_text() == "created 2\n"
                 calls = read_json_lines(project / "backend-rpc.jsonl")
                 assert len([call for call in calls if call.get("method") == "turn/start"]) == 2
                 assert not (project / ".git").exists()

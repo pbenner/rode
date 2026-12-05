@@ -28,6 +28,7 @@ impl EditorApp {
             Command::NewNotebook
             | Command::NotebookRun
             | Command::NotebookRunAll
+            | Command::NotebookRestart
             | Command::NotebookSource => Feature::Notebooks,
             Command::MarpNew | Command::MarpSlides | Command::MarpExport(_) => Feature::Marp,
             Command::LatexPreview | Command::LatexPdf => {
@@ -178,6 +179,7 @@ mod tests {
                 vec![
                     Command::NewNotebook,
                     Command::NotebookRun,
+                    Command::NotebookRestart,
                     Command::NotebookSource,
                 ],
             ),

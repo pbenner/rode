@@ -272,11 +272,46 @@ def execution(ui, source, original, label):
     ui.command("Notebook: Run cell and select next")
     completed(ui, before, [1])
     ui.control(f"notebook-cell:{cells[2]['uid']}", focused=True)
-    save(
+    retained = save(
         ui,
         source,
         lambda book: "counter = 41" in book["cells"][1]["source"],
         "Cell edit / Shift+Enter was not saved",
+    )
+    # A new ready runtime, rather than a fixed delay, acknowledges the restart.
+    previous_runtime = {
+        control["name"]
+        for control in ui.layout()["buttons"]
+        if control["name"].startswith("notebook-kernel-runtime:")
+    }
+    assert previous_runtime, "Executed notebook has no host runtime identity"
+    before = notebook(ui)
+    ui.resize(850, 560)
+    ui.click("notebook-restart")
+    restarted = ui.layout(
+        lambda state: (
+            any(
+                control["name"].startswith("notebook-kernel-runtime:")
+                and control["name"] not in previous_runtime
+                for control in state["buttons"]
+            )
+            and any(control["name"] == "notebook-kernel-ready" for control in state["buttons"])
+        ),
+        "Restart did not create a fresh ready kernel",
+        timeout=45,
+    )
+    assert restarted["notebook"]["cells"] == before["cells"], "Restart changed notebook cells"
+    screenshot(ui.window, label + "-kernel-restarted.png")
+    ui.resize(1380, 900)
+    save(ui, source, lambda book: book == retained, "Restart discarded notebook contents or output")
+    # The result cell is selected; its old variable must be absent in the new kernel.
+    ui.command("Notebook: Run cell and select next")
+    completed(ui, before, [2])
+    save(
+        ui,
+        source,
+        lambda book: any(o.get("ename") == "NameError" for o in book["cells"][2]["outputs"]),
+        "Restart retained variables from the old kernel",
     )
     run_all(ui)
     save(

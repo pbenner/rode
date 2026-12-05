@@ -43,6 +43,9 @@ impl Journal {
             self.invalid = Some("The prompt's file changes exceed the undo limit");
             self.aggregate = None;
         } else {
+            // Codex sends the complete net diff since this prompt began.
+            // Replace the previous snapshot: appending would apply earlier
+            // edits twice and retaining removed paths would undo reverted work.
             self.aggregate = Some(diff.into());
         }
     }

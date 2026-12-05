@@ -265,7 +265,12 @@ impl EditorApp {
                             self.open_sessions(ctx);
                         }
                         if view.kernel.is_none() {
-                            let reattach = crate::keyboard::button(ui, "Reattach kernel");
+                            let reattach = ui
+                                .add_enabled(
+                                    !view.lifetime_pending(),
+                                    crate::keyboard::Button::new("Reattach kernel"),
+                                )
+                                .on_disabled_hover_text("Wait for the kernel restart to finish.");
                             ui_probe::button(ui, "notebook-reattach", &reattach);
                             if reattach.clicked() {
                                 if let Some(path) = &self.documents[index].path {

@@ -95,11 +95,17 @@ fn native_edit_journal_undo_child() {
     let launch = fixture(
         root,
         json!([
-            {"params":{"tool":"rode_write_file","arguments":{"path":"updated.txt","text":"changed\n",
+            {"params":{"tool":"rode_write_file","arguments":{"path":"updated.txt","text":"intermediate\n",
                 "revision":rode_host_core::files::digest(b"original\n")}}},
-            {"params":{"tool":"rode_write_file","arguments":{"path":"created.txt","text":"new\n","revision":null}}},
+            {"params":{"tool":"rode_write_file","arguments":{"path":"updated.txt","text":"changed\n",
+                "revision":rode_host_core::files::digest(b"intermediate\n")}}},
+            {"params":{"tool":"rode_write_file","arguments":{"path":"created.txt","text":"temporary\n","revision":null}}},
+            {"params":{"tool":"rode_write_file","arguments":{"path":"created.txt","text":"new\n",
+                "revision":rode_host_core::files::digest(b"temporary\n")}}},
+            {"params":{"tool":"rode_write_file","arguments":{"path":"deleted.txt","text":"changed before deletion\n",
+                "revision":rode_host_core::files::digest(b"restore me\n")}}},
             {"params":{"tool":"rode_delete_file","arguments":{"path":"deleted.txt",
-                "revision":rode_host_core::files::digest(b"restore me\n")}}}
+                "revision":rode_host_core::files::digest(b"changed before deletion\n")}}}
         ]),
     );
     let mut chat = Chat::default();
@@ -120,7 +126,10 @@ fn native_edit_journal_undo_child() {
         "changed\n"
     );
     assert!(!root.join("deleted.txt").exists());
-    assert!(root.join("created.txt").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("created.txt")).unwrap(),
+        "new\n"
+    );
     assert!(
         !fs::read_to_string(root.join("file-agent-rpc.jsonl"))
             .unwrap()

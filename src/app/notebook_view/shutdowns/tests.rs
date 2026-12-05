@@ -24,6 +24,9 @@ fn notebook_shutdown_ownership_survives_view_replacement_and_reports_failures() 
         "reparse",
         "close_tab",
         "shutdown_failure",
+        "restart",
+        "restart_failure",
+        "restart_closed",
         "reload_persistent",
         "reload_foreground",
         "leave_workspace",
@@ -235,6 +238,139 @@ fn notebook_shutdown_probe() {
     )
     .unwrap();
     prepared.recv_timeout(Duration::from_secs(5)).unwrap();
+    if case.starts_with("restart") {
+        let until = Instant::now() + Duration::from_secs(10);
+        while kernel.pending() {
+            kernel.poll();
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let python = kernel.python_selection().to_owned();
+        let name = kernel.name.clone();
+        let persistent = kernel.persistent();
+        app.workspace.set_fixture(Some(crate::app::Workspace {
+            root: host.plan.root.clone(),
+            remote: None,
+            connected: true,
+            ready: true,
+            plan: host.plan.clone(),
+            sandbox_options: Default::default(),
+        }));
+        let doc = &mut app.documents[0];
+        let path = root
+            .path()
+            .join("demo.ipynb")
+            .to_string_lossy()
+            .into_owned();
+        std::fs::write(&path, &doc.text).unwrap();
+        doc.acknowledge_save(
+            path,
+            doc.text.clone(),
+            crate::files::digest(doc.text.as_bytes()),
+        );
+        let view = doc.notebook_mut().unwrap();
+        view.kernel = Some(kernel);
+        // An attached kernel can differ from this view's initial kernel selector.
+        view.kernel_name = "stale-view-kernel".into();
+        let cell = &mut view.book.cells[0];
+        cell.set_source("keep_this_source = 7".into());
+        let (uid, version) = (cell.uid, cell.version);
+        view.book
+            .apply_output(
+                uid,
+                version,
+                Some(json!({
+                    "output_type": "stream", "name": "stdout", "text": "Keep this output\n"
+                })),
+                Some(7),
+                true,
+            )
+            .unwrap();
+        let source = view.book.serialize().unwrap();
+        let failure = case == "restart_failure";
+        let blocked = BlockedHelper::new(primary.parent().unwrap(), failure);
+        app.restart_notebook(&ctx);
+        blocked.wait();
+        app.poll_notebooks(&ctx);
+        assert!(app.documents[0].notebook().unwrap().kernel.is_none());
+        assert!(app.runtime_work_pending());
+        let state_path = root.path().join("restart-layout.json");
+        ui_probe::install_at(&ctx, state_path.clone());
+        app.documents[0].notebook_mut().unwrap().settings_open = true;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100., 900.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.notebook_ui(ui, ctx));
+            },
+        );
+        let state: Value = serde_json::from_slice(&std::fs::read(state_path).unwrap()).unwrap();
+        let reattach = state["buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|button| button["name"] == "notebook-reattach")
+            .unwrap();
+        assert_eq!(reattach["enabled"], false);
+        assert!(!app.submit_notebook(true, &ctx));
+        let info = host
+            .infos()
+            .into_iter()
+            .find(|info| info.id == host.id)
+            .unwrap();
+        let error = app.attach_notebook_runtime(0, info, &ctx).unwrap_err();
+        assert!(error.to_string().contains("pending lifetime changes"));
+        assert!(app.documents[0].notebook().unwrap().restarting.is_some());
+        if case == "restart_closed" {
+            app.documents.clear();
+        }
+        blocked.release();
+        while app.notebook_shutdowns.pending() {
+            app.poll_notebooks(&ctx);
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if case == "restart_closed" {
+            assert!(app.documents.is_empty());
+            assert!(
+                host.infos().is_empty(),
+                "Closing the tab revived its kernel"
+            );
+        } else {
+            let view = app.documents[0].notebook_mut().unwrap();
+            assert_eq!(view.book.serialize().unwrap(), source);
+            assert!(view.restarting.is_none());
+            if failure {
+                assert!(
+                    view.kernel.is_none(),
+                    "Failed shutdown started a second kernel"
+                );
+                assert!(view.error.starts_with("Kernel restart failed:"));
+                assert!(host.infos().iter().any(|info| info.id == host.id));
+            } else {
+                assert!(
+                    view.kernel.is_some(),
+                    "Acknowledged shutdown did not start a kernel"
+                );
+                assert_eq!(view.kernel.as_ref().unwrap().python_selection(), python);
+                assert_eq!(view.kernel_name, name);
+                assert_eq!(view.persistent, persistent);
+                assert!(!host.infos().iter().any(|info| info.id == host.id));
+                view.stop("Restart test finished");
+                while app.notebook_shutdowns.pending() {
+                    app.poll_notebooks(&ctx);
+                    assert!(Instant::now() < until);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        return;
+    }
     if case.starts_with("close_vault") {
         let until = Instant::now() + Duration::from_secs(10);
         while kernel.pending() {

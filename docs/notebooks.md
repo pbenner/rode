@@ -58,7 +58,11 @@ executable. **Refresh kernels** only repeats discovery.
 | Shift+Enter | Runs code or renders Markdown, then focuses the next cell's source; the last cell stays selected |
 | Run all | Executes code in order; an execution error stops the remaining queue |
 | Interrupt | Interrupts current work and clears queued cells; the kernel remains reusable |
+| Restart kernel | Stops current and queued work, then starts a fresh kernel with the same settings; variables are cleared, cell contents and outputs are kept |
 | Notebook… → Shut down kernel | Ends that kernel; the next Run starts a fresh one |
+
+Restart is also available as **Notebook: Restart kernel** in the command palette.
+It leaves the selected Slurm allocation running and executes no cells automatically.
 
 Rejected submissions keep the current cell selected. Editing queued source
 invalidates that queued snapshot; changed/deleted source does not receive stale

@@ -89,8 +89,10 @@ paused prompts still need your input.
 
 ## Undo last edits
 
-After a prompt finishes, **Undo last edits** reverses its recorded text-file
+After a prompt finishes, **Undo last edits** reverses all its recorded text-file
 changes on the original project host, including supported created/deleted files.
+Repeated edits to a file are undone together, restoring its contents before that
+prompt; changes from earlier prompts remain.
 Save or discard unsaved buffers first. If an affected file has changed since the
 record was prepared, Undo refuses to overwrite the later edits.
 

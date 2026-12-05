@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Deterministic agent work that requires no model, account or external service."""
 
+import difflib
 import json
 import os
 import sys
@@ -37,6 +38,68 @@ def reply(message, result):
 
 def notify(method, params):
     send(dict(jsonrpc="2.0", method=method, params=params))
+
+
+def multiple_edits(number):
+    """Publish several edits per prompt, including repeated writes and a reverted edit."""
+    baselines = {}
+    unchanged = (root / "unchanged.txt").read_text()
+    edits = [
+        ("edited.txt", f"intermediate {number}\n"),
+        ("second.txt", f"second {number}\n"),
+        ("edited.txt", f"another intermediate {number}\n"),
+        ("created.txt", f"temporary creation {number}\n"),
+        ("unchanged.txt", "temporary change\n"),
+        ("created.txt", f"created {number}\n"),
+        ("unchanged.txt", unchanged),
+        ("edited.txt", f"after {number}\n"),
+    ]
+    for step, (name, after) in enumerate(edits):
+        path = root / name
+        before = path.read_text() if path.exists() else None
+        baselines.setdefault(name, before)
+        path.write_text(after)
+        if acp:
+            call = f"edit-{number}-{step}"
+            for status, content in [
+                ("in_progress", [dict(type="diff", path=str(path), oldText=before, newText=after)]),
+                ("completed", []),
+            ]:
+                notify(
+                    "session/update",
+                    dict(
+                        sessionId="native-thread",
+                        update=dict(
+                            sessionUpdate="tool_call_update",
+                            toolCallId=call,
+                            status=status,
+                            content=content,
+                        ),
+                    ),
+                )
+        else:
+            # Codex publishes a cumulative turn snapshot, not another patch
+            # to append to the preceding snapshot.
+            patch = []
+            for file, original in baselines.items():
+                current = (root / file).read_text()
+                if current == original:
+                    continue
+                patch.append(f"diff --git a/{file} b/{file}\n")
+                if original is None:
+                    patch.append("new file mode 100644\n")
+                patch.extend(
+                    difflib.unified_diff(
+                        (original or "").splitlines(keepends=True),
+                        current.splitlines(keepends=True),
+                        fromfile="/dev/null" if original is None else f"a/{file}",
+                        tofile=f"b/{file}",
+                    )
+                )
+            notify(
+                "turn/diff/updated",
+                dict(threadId="native-thread", turnId=str(number), diff="".join(patch)),
+            )
 
 
 def work(message, number, prompt):
@@ -95,6 +158,8 @@ def work(message, number, prompt):
             return
     if cancelled.is_set():
         return
+    if prompt == "undo-multiple-edits":
+        multiple_edits(number)
     if prompt == "undo-edit":
         path = root / "edited.txt"
         before = path.read_text()

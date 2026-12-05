@@ -187,6 +187,29 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             result = json.loads(marker.read_text())
             assert result == dict(job="4242", gpu="0,1", counter=2), result
             screenshot(window, "reattached-kernel.png")
+            # Restart a persistent compute kernel without releasing its allocation.
+            save_completed(ui, root / "demo.ipynb")
+            marker.unlink()
+            previous = next(i for i in rpc("runtimes") if i["alive"])
+            command("Notebook: Restart kernel")
+            restarted = ui.wait(
+                lambda: next(
+                    (i for i in rpc("runtimes") if i["alive"] and i["id"] != previous["id"]),
+                    None,
+                ),
+                "Restart did not replace the compute kernel",
+                timeout=30,
+            )
+            ui.control("notebook-kernel-ready", timeout=30)
+            restarted = next(i for i in rpc("runtimes") if i["id"] == restarted["id"])
+            assert restarted["target"] == previous["target"], restarted
+            assert restarted["python"] == previous["python"], restarted
+            assert restarted["persistent"], restarted
+            assert not marker.exists(), "Restart executed a cell automatically"
+            assert any(info["id"] == owner["id"] for info in rpc("list"))
+            command("Notebook: Run all cells")
+            ui.wait(marker.exists, "Restarted compute kernel did not execute", timeout=30)
+            assert json.loads(marker.read_text()) == dict(job="4242", gpu="0,1", counter=1)
             # Changing to the host stops the old kernel and resets its live variables.
             marker.unlink()
             ui.click("notebook-target")

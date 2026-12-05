@@ -27,6 +27,8 @@ pub struct Kernel {
     pub status: String,
     /// Actual runtime interpreter.
     pub python: String,
+    /// Captured launch setting, kept separate from the kernel's resolved executable.
+    python_selection: String,
     /// Installed kernelspec.
     pub name: String,
     /// Actual host/allocation.
@@ -38,6 +40,7 @@ impl Kernel {
             output_budget: Default::default(),
             status: inner.status.clone(),
             python: inner.python.clone(),
+            python_selection: inner.python.clone(),
             name: inner.name.clone(),
             execution: inner.execution.clone(),
             backend: Backend::Direct(Box::new(inner)),
@@ -175,6 +178,7 @@ impl Kernel {
             submitted: false,
             retain_sent: false,
             status: "Connecting to host kernel…".into(),
+            python_selection: python.clone(),
             python,
             name,
             execution: "Connecting…".into(),
@@ -361,6 +365,10 @@ impl Kernel {
                 anyhow::bail!("Shut down this foreground kernel before enabling persistence")
             }
         }
+    }
+    /// Captured launch setting for restart, independent of global UI changes.
+    pub fn python_selection(&self) -> &str {
+        &self.python_selection
     }
     /// Native identity for discovery.
     pub fn native_id(&self) -> Option<&str> {

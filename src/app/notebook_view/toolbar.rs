@@ -24,7 +24,8 @@ impl EditorApp {
                     }
                     return;
                 }
-                let busy = view.kernel.as_ref().is_some_and(Kernel::busy);
+                let restarting = view.restarting.is_some();
+                let busy = restarting || view.kernel.as_ref().is_some_and(Kernel::busy);
                 if ui
                     .add_enabled(!busy, IconButton::new(Icon::Play, "Run cell"))
                     .clicked()
@@ -45,6 +46,31 @@ impl EditorApp {
                     .clicked()
                 {
                     action = Some(Action::Interrupt);
+                }
+                let restart = ui
+                    .add_enabled(
+                        view.kernel.is_some() && !view.lifetime_pending(),
+                        crate::keyboard::named(
+                            "Restart kernel",
+                            crate::keyboard::Button::new(if ui.max_rect().width() < 500. {
+                                "Restart"
+                            } else {
+                                "Restart kernel"
+                            }),
+                        ),
+                    )
+                    .on_hover_text("Restart kernel: stop all queued work and start fresh. Variables are lost; cell contents and outputs are kept.");
+                ui_probe::button(ui, "notebook-restart", &restart);
+                if let Some(kernel) = &view.kernel {
+                    if let Some(id) = kernel.native_id() {
+                        ui_probe::value(ui, "notebook-kernel-runtime", &restart, id);
+                    }
+                    if !kernel.busy() {
+                        ui_probe::button(ui, "notebook-kernel-ready", &restart);
+                    }
+                }
+                if restart.clicked() {
+                    action = Some(Action::Restart);
                 }
                 let insert = crate::keyboard::menu_button(ui, "Insert…", |ui| {
                     let insert_at = view
@@ -98,7 +124,7 @@ impl EditorApp {
                     .kernel
                     .as_ref()
                     .map(|k| k.status.as_str())
-                    .unwrap_or("Not started");
+                    .unwrap_or(if restarting { "Restarting kernel…" } else { "Not started" });
                 let execution = view
                     .kernel
                     .as_ref()

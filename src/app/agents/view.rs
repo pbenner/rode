@@ -169,7 +169,7 @@ impl Agents {
                     let enabled = !undo.files.is_empty() && !agents.chat.busy && !offline && !modal && unsaved == 0 && !read_only && !agents.history_open && !agents.chat.queue_pending();
                     let reason = if unsaved > 0 { "Save or discard editor changes before undoing agent edits." } else if agents.chat.busy { "Wait for the agent to finish." } else { &undo.reason };
                     let button = ui.add_enabled(enabled, crate::keyboard::Button::new("Undo last edits"))
-                        .on_hover_text(format!("Restore the last prompt's recorded file edits. Later edits are protected.\n{}", undo.files.join("\n")))
+                        .on_hover_text(format!("Undo all recorded file edits from the last prompt, including repeated edits. Later edits are protected. Unreported changes, including some shell-command edits, are not covered.\n{}", undo.files.join("\n")))
                         .on_disabled_hover_text(reason);
                     ui_probe::button(ui, "agent-undo", &button);
                     ui_probe::value(ui, "agent-undo-revision", &button, &undo.revision.to_string());

@@ -285,6 +285,79 @@ fn last_prompt_undo_survives_reattachment_and_refuses_later_edits_for_each_backe
 }
 
 #[test]
+fn one_undo_restores_every_edit_since_the_latest_prompt_for_each_backend() {
+    for provider in [
+        Provider::Codex,
+        Provider::Local,
+        Provider::Claude,
+        Provider::Acp,
+    ] {
+        let fixture = Fixture::new();
+        fs::write(fixture.root.join("enable-undo"), "yes").unwrap();
+        fs::write(fixture.root.join("continue"), "yes").unwrap();
+        for (name, text) in [
+            ("edited.txt", "before\n"),
+            ("second.txt", "second before\n"),
+            ("unchanged.txt", "keep\n"),
+        ] {
+            fs::write(fixture.root.join(name), text).unwrap();
+        }
+        let info = fixture.create(provider, Persistence::On, "undo-multiple-edits");
+        let mut view = fixture.attach(&info);
+        let first = view.until(|s| !s.chat.busy && s.chat.completed > 0);
+        let undo = first.chat.undo.as_ref().unwrap();
+        assert_eq!(undo.files.len(), 3, "{provider:?}: {}", undo.reason);
+        for (name, expected) in [
+            ("edited.txt", "after 1\n"),
+            ("second.txt", "second 1\n"),
+            ("created.txt", "created 1\n"),
+            ("unchanged.txt", "keep\n"),
+        ] {
+            assert_eq!(
+                fs::read_to_string(fixture.root.join(name)).unwrap(),
+                expected
+            );
+        }
+        view.send(Action::Submit {
+            text: "undo-multiple-edits".into(),
+            attachments: vec![],
+            config: Box::new(first.chat.config),
+        });
+        let second = view.until(|s| s.chat.completed > first.chat.completed && !s.chat.busy);
+        let undo = second.chat.undo.as_ref().unwrap();
+        assert_eq!(undo.files.len(), 3, "{provider:?}: {}", undo.reason);
+        assert_eq!(
+            fs::read_to_string(fixture.root.join("edited.txt")).unwrap(),
+            "after 2\n"
+        );
+        view.send(Action::Undo {
+            turn: second.chat.completed,
+        });
+        view.until(|s| {
+            s.chat
+                .undo
+                .as_ref()
+                .is_some_and(|u| u.files.is_empty() && u.revision == 1)
+        });
+        // Restore the state before prompt two, retaining prompt one's edits
+        // and the file it created. Intermediate edits must never survive.
+        for (name, expected) in [
+            ("edited.txt", "after 1\n"),
+            ("second.txt", "second 1\n"),
+            ("created.txt", "created 1\n"),
+            ("unchanged.txt", "keep\n"),
+        ] {
+            assert_eq!(
+                fs::read_to_string(fixture.root.join(name)).unwrap(),
+                expected,
+                "{provider:?}: {name}"
+            );
+        }
+        assert!(!fixture.root.join(".git").exists());
+    }
+}
+
+#[test]
 fn orphaned_agent_bridges_expire_without_an_outer_supervisor() {
     std::thread::scope(|scope| {
         for (persistent, busy) in [

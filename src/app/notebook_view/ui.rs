@@ -406,7 +406,7 @@ impl EditorApp {
         ui_probe::notebook(
             ctx,
             &view.book,
-            view.kernel.as_ref().is_some_and(Kernel::busy),
+            view.restarting.is_some() || view.kernel.as_ref().is_some_and(Kernel::busy),
             source,
             !self.documents[index].dirty() && !self.documents[index].saving,
         );
@@ -421,6 +421,7 @@ impl EditorApp {
         match action {
             Some(Action::Run(all)) => self.run_notebook(all, ctx),
             Some(Action::RunNext) => self.run_notebook_next(ctx),
+            Some(Action::Restart) => self.restart_notebook(ctx),
             Some(Action::Source) => self.toggle_notebook_source(ctx),
             _ => {}
         }

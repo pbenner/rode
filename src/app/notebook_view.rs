@@ -80,6 +80,13 @@ impl Default for CellUi {
     }
 }
 
+/// A pending restart retains the captured interpreter, including reattached runtimes
+/// whose captured interpreter differs from the current environment selector.
+struct Restart {
+    completed: mpsc::Receiver<Result<(), String>>,
+    python: String,
+}
+
 /// One notebook's structured model, kernel attachment and versioned render caches.
 /// The shared shutdown registry outlives this view when a kernel still needs host cleanup.
 pub(super) struct View {
@@ -90,6 +97,9 @@ pub(super) struct View {
     focus: Option<u64>,
     selection: Option<(u64, usize, usize)>,
     kernel: Option<Kernel>,
+    /// A restart belongs to this view; dropping it cancels startup, while shutdown
+    /// remains owned by the window until the host acknowledges it.
+    restarting: Option<Restart>,
     shutdowns: Shutdowns,
     execution_target: Option<crate::slurm::Target>,
     pending_target: Option<Option<crate::slurm::Target>>,
@@ -129,6 +139,7 @@ impl View {
             source_mode: false,
             settings_open: false,
             kernel: None,
+            restarting: None,
             shutdowns,
             execution_target: None,
             pending_target: None,
@@ -170,7 +181,7 @@ impl View {
     }
     /// Report an unacknowledged kernel lifetime operation that normal exit must drain.
     pub(in crate::app) fn lifetime_pending(&self) -> bool {
-        self.kernel.as_ref().is_some_and(Kernel::pending)
+        self.restarting.is_some() || self.kernel.as_ref().is_some_and(Kernel::pending)
     }
     /// Expose the host runtime identity once kernel creation or attachment has established it.
     pub(in crate::app) fn native_id(&self) -> Option<&str> {
@@ -187,6 +198,7 @@ impl View {
     }
     /// Transfer kernel shutdown ownership to the window registry and clear display-update bindings.
     fn stop(&mut self, reason: &str) {
+        self.restarting = None;
         if let Some(kernel) = self.kernel.take() {
             self.shutdowns.stop(kernel);
             self.status = reason.into();
@@ -197,6 +209,7 @@ impl View {
     /// Release this attachment, retaining persistent host computation; nonpersistent kernels
     /// are handed to the shutdown registry until termination is acknowledged.
     fn detach(&mut self, reason: &str) {
+        self.restarting = None;
         if let Some(kernel) = self.kernel.take() {
             if !kernel.persistent() {
                 self.shutdowns.stop(kernel);
@@ -333,6 +346,7 @@ enum Action {
     Run(bool),
     RunNext,
     Interrupt,
+    Restart,
     Shutdown,
     Kernel,
     Source,
@@ -348,6 +362,13 @@ impl EditorApp {
         info: rode_runtime_core::service::Info,
         ctx: &egui::Context,
     ) -> anyhow::Result<()> {
+        let view = self.documents[index]
+            .notebook()
+            .ok_or_else(|| anyhow::anyhow!("Open the notebook in Cells view before attaching"))?;
+        anyhow::ensure!(
+            !view.lifetime_pending(),
+            "Wait for the kernel's pending lifetime changes before attaching"
+        );
         let workspace = self
             .workspace
             .as_ref()
@@ -368,9 +389,7 @@ impl EditorApp {
             info,
             Arc::new(move || repaint.request_repaint()),
         )?;
-        let view = self.documents[index]
-            .notebook_mut()
-            .ok_or_else(|| anyhow::anyhow!("Open the notebook in Cells view before attaching"))?;
+        let view = self.documents[index].notebook_mut().unwrap();
         view.detach("Switching kernel attachment");
         view.environment = environment;
         view.persistent = persistent;
@@ -498,6 +517,121 @@ impl EditorApp {
             ctx.request_repaint();
         }
     }
+    /// Start a fresh kernel without executing cells. Runs and explicit restarts share
+    /// the same interpreter, target, persistence and host validation.
+    fn start_notebook_kernel(
+        &mut self,
+        index: usize,
+        python: Option<String>,
+        ctx: &egui::Context,
+    ) -> bool {
+        let environment = self.terminal_python_selection();
+        let python = python.unwrap_or_else(|| environment.clone());
+        let ready = self.feature(crate::extensions::Feature::Notebooks)
+            && !self.workspace.preparing()
+            && self
+                .workspace
+                .as_ref()
+                .is_none_or(|w| w.ready && w.connected);
+        let doc = &mut self.documents[index];
+        let recovery = doc.is_recovery();
+        let path = doc.path.clone();
+        let Some(view) = doc.notebook_mut() else {
+            return false;
+        };
+        if !ready || recovery || view.source_mode || view.restarting.is_some() {
+            view.error = "Reconnect to a ready project and open the notebook cells before starting its kernel.".into();
+            return false;
+        }
+        if view.kernel.is_some() {
+            return true;
+        }
+        let (plan, remote) = self
+            .workspace
+            .as_ref()
+            .map(|w| (w.plan.clone(), w.remote.clone()))
+            .unwrap_or_else(|| {
+                let root = path
+                    .as_ref()
+                    .and_then(|p| {
+                        PathBuf::from(p)
+                            .parent()
+                            .map(|p| p.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_else(|| {
+                        std::env::current_dir()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into()
+                    });
+                (
+                    sandbox::Plan {
+                        root,
+                        ..Default::default()
+                    },
+                    None,
+                )
+            });
+        let context = ctx.clone();
+        if view.persistent && path.is_none() {
+            view.error = "Save this notebook before enabling persistent execution".into();
+            return false;
+        }
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || context.request_repaint());
+        let started = Kernel::start_managed(
+            plan,
+            remote,
+            python,
+            view.kernel_name.clone(),
+            view.execution_target.clone(),
+            path.unwrap_or_default(),
+            view.persistent,
+            wake,
+        );
+        match started {
+            Ok(kernel) => {
+                view.kernel = Some(kernel);
+                view.environment = environment;
+            }
+            Err(error) => {
+                view.error = format!("{error:#}");
+                return false;
+            }
+        }
+        view.error.clear();
+        true
+    }
+    /// Cancel queued execution and wait for acknowledged shutdown before starting
+    /// an empty kernel. Cell sources and outputs remain intact.
+    pub(super) fn restart_notebook(&mut self, ctx: &egui::Context) {
+        if !self.feature(crate::extensions::Feature::Notebooks) {
+            return;
+        }
+        let Some(view) = self
+            .documents
+            .active_mut()
+            .and_then(|doc| doc.notebook_mut())
+        else {
+            return;
+        };
+        if view.source_mode || view.lifetime_pending() {
+            return;
+        }
+        if let Some(kernel) = view.kernel.take() {
+            let python = kernel.python_selection().to_owned();
+            view.kernel_name = kernel.name.clone();
+            view.persistent = kernel.persistent();
+            view.restarting = Some(Restart {
+                completed: view.shutdowns.stop(kernel),
+                python,
+            });
+            view.display_ids.clear();
+            view.pending_clear.clear();
+            view.error.clear();
+            view.status = "Restarting kernel…".into();
+            ctx.request_repaint();
+        }
+    }
     /// Return whether the selected run/render was admitted by the existing guards.
     fn submit_notebook(&mut self, all: bool, ctx: &egui::Context) -> bool {
         if !self.feature(crate::extensions::Feature::Notebooks) {
@@ -512,7 +646,6 @@ impl EditorApp {
             self.notify("Wait for the project host and sandbox to be ready.", false);
             return false;
         }
-        let python = self.terminal_python_selection();
         let output_budget = self.workbench.notebook_output_budget();
         let Some(doc) = self.documents.active_mut() else {
             return false;
@@ -525,7 +658,6 @@ impl EditorApp {
             return false;
         }
         let document_id = doc.id;
-        let path = doc.path.clone();
         let Some(view) = doc.notebook_mut() else {
             self.notify("Open a Jupyter notebook first.", false);
             return false;
@@ -598,60 +730,15 @@ impl EditorApp {
             view.error = "A notebook run is already in progress.".into();
             return false;
         }
-        if view.kernel.is_none() {
-            let (plan, remote) = self
-                .workspace
-                .as_ref()
-                .map(|w| (w.plan.clone(), w.remote.clone()))
-                .unwrap_or_else(|| {
-                    let root = path
-                        .as_ref()
-                        .and_then(|p| {
-                            PathBuf::from(p)
-                                .parent()
-                                .map(|p| p.to_string_lossy().into_owned())
-                        })
-                        .unwrap_or_else(|| {
-                            std::env::current_dir()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into()
-                        });
-                    (
-                        sandbox::Plan {
-                            root,
-                            ..Default::default()
-                        },
-                        None,
-                    )
-                });
-            let context = ctx.clone();
-            if view.persistent && path.is_none() {
-                view.error = "Save this notebook before enabling persistent execution".into();
-                return false;
-            }
-            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || context.request_repaint());
-            let started = Kernel::start_managed(
-                plan,
-                remote,
-                python.clone(),
-                view.kernel_name.clone(),
-                view.execution_target.clone(),
-                path.clone().unwrap_or_default(),
-                view.persistent,
-                wake,
-            );
-            match started {
-                Ok(kernel) => {
-                    view.kernel = Some(kernel);
-                    view.environment = python;
-                }
-                Err(error) => {
-                    view.error = format!("{error:#}");
-                    return false;
-                }
-            }
+        if view.restarting.is_some() {
+            view.error = "Wait for the kernel restart to finish.".into();
+            return false;
         }
+        let index = self.documents.active_index();
+        if !self.start_notebook_kernel(index, None, ctx) {
+            return false;
+        }
+        let view = self.documents[index].notebook_mut().unwrap();
         match view
             .kernel
             .as_mut()
@@ -686,6 +773,7 @@ impl EditorApp {
         let enabled = self.feature(crate::extensions::Feature::Notebooks);
         let offline = self.workspace.as_ref().is_some_and(|w| !w.connected);
         let mut failure = None;
+        let mut restarts = Vec::new();
         for doc in &mut self.documents {
             let Some(mut view) = doc.take_notebook() else {
                 continue;
@@ -697,6 +785,25 @@ impl EditorApp {
                 } else {
                     "Notebook environment changed"
                 });
+            }
+            if let Some(restarting) = &view.restarting {
+                match restarting.completed.try_recv() {
+                    Ok(result) => {
+                        let restarting = view.restarting.take().unwrap();
+                        match result {
+                            Ok(()) => restarts.push((doc.id, restarting.python)),
+                            Err(error) => view.error = format!("Kernel restart failed: {error}"),
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        view.restarting = None;
+                        view.error =
+                            "Kernel restart failed: shutdown acknowledgement was lost.".into();
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        ctx.request_repaint_after(Duration::from_millis(100))
+                    }
+                }
             }
             if let Some(kernel) = &mut view.kernel {
                 if let Some(path) = &doc.path {
@@ -932,6 +1039,11 @@ impl EditorApp {
                 failure = Some(view.error.clone());
             }
             doc.replace_notebook(view);
+        }
+        for (id, python) in restarts {
+            if let Some(index) = self.documents.iter().position(|doc| doc.id == id) {
+                self.start_notebook_kernel(index, Some(python), ctx);
+            }
         }
         self.report_runtime_failure(failure, ctx);
     }
