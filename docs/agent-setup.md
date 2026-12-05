@@ -10,13 +10,31 @@ with progress, Cancel and retry in the same place. Opening Chat never downloads
 software or starts an agent. Settings still accept custom executable paths.
 Clicking Install selects automatic discovery for that provider.
 
+Installation and authentication are separate. Once the executable is available,
+Chat shows **Sign in to Codex** or **Sign in to Claude Code**. The action opens a
+temporary login terminal in Chat on the current project host. Follow the provider's
+prompts and open or copy its browser URL. **Cancel sign-in** ends only this login;
+your project terminal and conversation are retained. RODE does not read tokens
+into its preferences or transcript, and never resends a failed message automatically.
+When the command finishes, check its output, return to Chat and retry or choose
+**Recover agent**. A finished command alone is not proof of successful authentication.
+
+Existing accounts and API-key configurations can be used without clicking Sign in.
+Authentication errors keep the sign-in action above the transcript so diagnostic
+output cannot scroll it out of view. Custom executables must support their provider's
+normal login arguments; other ACP providers retain their own setup procedure.
+
 ## Codex
 
 Use the chat panel's **Install Codex** action or an existing Codex installation.
 Leave **Codex executable** set to `auto` for managed discovery, or enter a custom
 executable on the project host.
 
-For a local project, authenticate and check discovery from a terminal:
+For a local project, **Sign in to Codex** uses browser login. **Use device code**
+provides an alternative when a local browser callback is unsuitable. Device-code
+authentication may need enabling in your ChatGPT account or workspace security
+settings; see [Codex authentication](https://developers.openai.com/codex/auth).
+You can also authenticate and check discovery from a terminal:
 
 ```sh
 rode --codex login
@@ -48,8 +66,10 @@ custom overrides when you intend to use the managed installer.
 
 Model discovery, Send or History may deploy an already prepared, verified runtime
 over the existing SSH connection. The remote cache is
-`~/.cache/rode/codex/VERSION/ARCH/RUNTIME_SHA256/`. Authenticate there using its
-`codex` executable, for example with `login --device-auth`.
+`~/.cache/rode/codex/VERSION/ARCH/RUNTIME_SHA256/`. **Sign in to Codex** deploys the
+same runtime when needed and runs `login --device-auth` on the SSH host. Use the
+displayed URL and code in your desktop browser. You can also run the cached
+`codex login --device-auth` there yourself.
 
 The runtime must match the remote CPU architecture. **Install Codex** can prepare
 that architecture on the desktop before transfer. A custom remote installation
@@ -101,8 +121,9 @@ own coding tools, on the captured project host. Codex is not required.
    **Install Claude Code** in the middle of Chat. The pinned native release is
    `claude-agent-acp` 0.115.0, including its adjacent Claude Code executable.
    Linux x86-64 and ARM64 hosts with glibc are supported; no Node.js or npm is needed.
-2. Authenticate on the project host using the installed `claude` executable's
-   normal login flow, or supply `ANTHROPIC_API_KEY` through that host's environment.
+2. Click **Sign in to Claude Code** in Chat. It invokes the adapter's adjacent
+   Claude CLI through `--cli auth login` on the project host. Complete its browser
+   or pasted-code prompts, or supply `ANTHROPIC_API_KEY` through that host's environment.
    Installation does not sign in, store credentials or start a conversation.
 3. Send a message. Model and Permissions options come from that session.
 
@@ -114,7 +135,7 @@ under `~/.claude` and `~/.claude.json`.
 For SSH projects, Install prepares the host architecture on the desktop. Model
 discovery, Send or History deploys the verified adapter and CLI together over the
 existing connection into `~/.cache/rode/claude/VERSION/ARCH/RUNTIME_SHA256/`.
-Authenticate using `claude` in that directory on the SSH host. Desktop credentials
+The Chat sign-in action uses that same SSH host. Desktop credentials
 are never copied. Only the verified runtime directory is added read-only to the
 existing sandbox; grant the required Claude configuration/cache paths separately.
 
@@ -133,6 +154,25 @@ publication. Other platforms can use a compatible custom adapter.
 
 History, image and control availability depend on ACP capabilities. Codex's
 file-only and model-only-network modes are unavailable for ACP providers.
+
+## Authentication inside a sandbox
+
+Login uses the captured project sandbox and environment. It never silently adds
+grants or switches to normal mode. Network access must be enabled for the login;
+Codex's explicitly selected Model connection only mode retains its controller
+network exception. Credential directories must have persistent **Read + write**
+access: normally `~/.codex` (or `CODEX_HOME`) for Codex, and `~/.claude` plus
+`~/.claude.json` for Claude. Create missing paths on the project host and apply
+the required Sandbox settings before retrying. Without persistent access, a
+login written into a sandbox's temporary home would disappear on exit.
+
+Claude can keep its configuration together under an explicitly configured
+`CLAUDE_CONFIG_DIR`. Set it to an absolute directory on the project host and
+grant that directory Read + write access; the same project environment must be
+used for sign-in and Chat. This also allows atomic replacement of Claude's
+account file, which may fail when only `~/.claude.json` is individually mounted.
+Changing this variable selects a different account store; RODE does not migrate
+existing credentials. See [Claude's configuration directory](https://code.claude.com/docs/en/claude-directory).
 
 ## Other agents
 

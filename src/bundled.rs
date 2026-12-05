@@ -479,7 +479,7 @@ impl Read for RuntimeInput {
     }
 }
 
-fn remote_call(
+pub(crate) fn remote_call(
     remote: &ssh::Remote,
     spec: &serde_json::Value,
     input: impl Read + Send + 'static,

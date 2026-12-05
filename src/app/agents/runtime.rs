@@ -225,7 +225,7 @@ impl Runtime {
                 if cancel.clicked() && let Some(job) = &self.job { job.cancel(); }
             } else {
                 ui.add_space(6.);
-                ui.weak("Downloads only when clicked. Sign in separately on the project host.");
+                ui.weak("Downloads only when clicked. Sign in here after installation.");
             }
             ui.add_space(8.);
             match state {

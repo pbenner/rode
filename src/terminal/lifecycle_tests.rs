@@ -3,6 +3,68 @@ use super::*;
 use std::sync::atomic::AtomicUsize;
 
 #[test]
+fn login_terminal_input_does_not_reach_a_visible_project_terminal() {
+    let ctx = egui::Context::default();
+    let (project_tx, project_rx) = mpsc::channel();
+    let (login_tx, login_rx) = mpsc::channel();
+    let (mut project, _project_stream) = Terminal::stream(&ctx, "Project".into(), move |event| {
+        if let StreamControl::Input(bytes) = event {
+            project_tx.send(bytes).unwrap();
+        }
+    });
+    let (mut login, _login_stream) = Terminal::stream(&ctx, "Login".into(), move |event| {
+        if let StreamControl::Input(bytes) = event {
+            login_tx.send(bytes).unwrap();
+        }
+    });
+    let mut frame = |events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900., 600.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                Terminal::prepare_input(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.columns(2, |columns| {
+                        project.ui(&mut columns[0], 14., Palette::default());
+                        login.ui_with_id(
+                            &mut columns[1],
+                            14.,
+                            Palette::default(),
+                            Terminal::login_id(),
+                        );
+                    });
+                });
+            },
+        );
+    };
+    frame(vec![]);
+    ctx.memory_mut(|m| m.request_focus(Terminal::login_id()));
+    frame(vec![]);
+    assert!(Terminal::focused(&ctx));
+    assert!(!Terminal::project_focused(&ctx));
+    frame(vec![egui::Event::Text("login answer".into())]);
+    assert_eq!(
+        login_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        b"login answer"
+    );
+    assert!(project_rx.try_recv().is_err());
+    Terminal::focus(&ctx);
+    frame(vec![]);
+    frame(vec![egui::Event::Text("project command".into())]);
+    assert_eq!(
+        project_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        b"project command"
+    );
+    assert!(login_rx.try_recv().is_err());
+}
+
+#[test]
 fn process_backends_keep_input_and_resize_on_their_selected_wire_protocol() {
     for protocol in [Protocol::Raw, Protocol::framed(true)] {
         let native = protocol.is_native();

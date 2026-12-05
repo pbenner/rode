@@ -779,7 +779,9 @@ impl EditorApp {
                     && ctx.layer_id_at(point) == Some(ui.layer_id())
             });
             if ctx.input(|input| input.focused)
-                && (inside || (pane == Pane::Terminal && Terminal::focused(&ctx)) || clicked)
+                && (inside
+                    || (pane == Pane::Terminal && Terminal::project_focused(&ctx))
+                    || clicked)
             {
                 self.navigation.active = pane;
                 if inside {

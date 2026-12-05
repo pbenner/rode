@@ -36,6 +36,8 @@ struct Reply {
     runtime: Kind,
     architecture: &'static str,
     platform: &'static str,
+    home: Option<String>,
+    config_directory: Option<String>,
     installed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     executable: Option<String>,
@@ -167,6 +169,12 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
         runtime: runtime_kind,
         architecture: std::env::consts::ARCH,
         platform: std::env::consts::OS,
+        home: std::env::var("HOME").ok(),
+        config_directory: std::env::var(match runtime_kind {
+            Kind::Codex => "CODEX_HOME",
+            Kind::Claude => "CLAUDE_CONFIG_DIR",
+        })
+        .ok(),
         installed: crate::sandbox::find_program(program)
             .or_else(|| {
                 let candidate = if spec.program.is_empty() {

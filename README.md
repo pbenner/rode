@@ -32,6 +32,10 @@ rode --ssh user@host --remote-path '~/project'
 
 Open **Project tools** in the left activity bar for Chat, Terminal, Git, Problems, Tasks, Shared folders and Settings. Close it to restore the full editor canvas; **Detach** and **Detach tab** move tools to separate windows while retaining their sessions. Explorer and Connections sit above it; file transfers and monitoring follow below. Click the RODE logo to show Welcome without closing your project.
 
+Chat offers **Install** and **Sign in** actions for Codex and Claude Code. Login runs
+in a separate terminal on the project host under its current sandbox; follow the
+provider's browser prompts before sending a message. See [agent setup](https://pbenner.github.io/rode/agent-setup/).
+
 Use **Project: Settings and sandbox access** in the command palette for categorised [project settings](https://pbenner.github.io/rode/configuration/#project-settings): code tools, environments, sandbox access, LaTeX and presentations. Each category saves its own changes.
 
 Use **File → New editor window** for another native editor window with its own tabs.

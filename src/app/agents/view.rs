@@ -86,6 +86,15 @@ impl Agents {
         if !rect.is_positive() {
             return None;
         }
+        if self.authentication.open {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                if modal {
+                    ui.disable();
+                }
+                self.authentication.ui(ui, palette);
+            });
+            return Some(Actions::default());
+        }
         // Hover/focus frames extend beyond widget bounds. Keep that paint space
         // inside the panel instead of clipping it at the header or composer.
         let paint_margin = ui.visuals().clip_rect_margin;
@@ -144,7 +153,9 @@ impl Agents {
             Provider::Acp => None,
         };
         let mut install_requested = None;
+        let mut sign_in = None;
         let install_enabled = !offline
+            && !agents.authentication.pending()
             && !modal
             && !agents.chat.busy
             && !agents.chat.queue_pending()
@@ -232,7 +243,7 @@ impl Agents {
                             if !agents.argument_error.is_empty() { ui.colored_label(palette.error,&agents.argument_error); }
                             ui.label(palette.tag("Agent must provide its own file and command tools."));
                             if claude {
-                                ui.add(egui::Label::new("Use Install Claude Code in Chat, or choose an existing ACP adapter. Sign in on the project host; Claude uses your login or ANTHROPIC_API_KEY.").wrap());
+                                ui.add(egui::Label::new("Use Install Claude Code and Sign in to Claude Code in Chat, or choose an existing ACP adapter. Claude uses your project-host login or ANTHROPIC_API_KEY.").wrap());
                                 let setup = ui.hyperlink_to("Claude adapter setup", "https://github.com/agentclientprotocol/claude-agent-acp");
                                 crate::keyboard::target(ui, "Claude adapter setup", &setup);
                             }
@@ -244,7 +255,7 @@ impl Agents {
                             }
                         } else {
                             ui.label("Codex executable (auto: discover)");
-                            let executable = ui.add(crate::keyboard::named("Codex executable", egui::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex in Chat or an installed executable. Sign in locally with rode --codex login. SSH projects use Codex and credentials on that host.");
+                            let executable = ui.add(crate::keyboard::named("Codex executable", egui::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex and Sign in to Codex in Chat, or choose an installed executable. SSH projects use Codex and credentials on that host.");
                             ui_probe::button(ui, "agent-codex-executable", &executable);
                             ui_probe::value(ui, "agent-codex-executable-value", &executable, &agents.config.codex);
                             if agents.config.provider == Provider::Local {
@@ -313,6 +324,17 @@ impl Agents {
                     });
                 });
             }
+            // Keep account recovery outside the scrolling transcript: backend
+            // diagnostics must not push the action offscreen.
+            if runtime_available == Some(true)
+                && (agents.chat.messages.is_empty() || agents.chat.recoverable()
+                    || (!agents.chat.busy && !agents.chat.last_turn_succeeded)) {
+                sign_in = authentication::buttons(ui, agents.config.provider,
+                    !offline && !modal && !installing && !agents.chat.busy
+                        && !agents.chat.stopping() && !agents.chat.queue_pending()
+                        && agents.queue.next().is_none() && !agents.queue.waiting_for_reply()
+                        && !agents.authentication.pending(), remote.is_some());
+            }
             let transcript_height = ui.available_height().max(1.);
             egui::ScrollArea::vertical().id_salt("agent-transcript").stick_to_bottom(true).auto_shrink([false,false]).max_height(transcript_height).show(ui,|ui| {
                 let setup = runtime_kind.filter(|_| runtime_available != Some(true) || agents.runtime.installing());
@@ -326,8 +348,8 @@ impl Agents {
                     ui.label(RichText::new("Work on this project with an agent").strong());
                     ui.add(egui::Label::new("Ask a question, request a change, or investigate an issue. The agent works in the folder above.").wrap());
                     if agents.config.provider == Provider::Local { ui.add(egui::Label::new("Start Ollama or a compatible local server and select an installed model in settings.").wrap()); }
-                    else if agents.config.provider == Provider::Codex { ui.add(egui::Label::new("Authenticate Codex on the project host before sending a message.").wrap()); }
-                    else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Authenticate Claude on this host, then send a message. Model, effort and permission choices come from Claude.").wrap()); }
+                    else if agents.config.provider == Provider::Codex { ui.add(egui::Label::new("Use Sign in to Codex if needed, then send a message.").wrap()); }
+                    else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Use Sign in to Claude Code if needed, then send a message. Model, effort and permission choices come from Claude.").wrap()); }
                     else { ui.add(egui::Label::new("Install and authenticate your agent on this host before sending a message.").wrap()); }
                 }
                 transcript::show(ui, &agents.chat.messages, agents.chat.busy, agents.show_completed_tools, palette);
@@ -497,6 +519,7 @@ impl Agents {
         if agents.config != before {
             if !before.same_process(&agents.config) {
                 agents.runtime.reset();
+                agents.authentication.reset();
                 agents.release_chat();
                 agents.completed = 0;
             }
@@ -525,6 +548,10 @@ impl Agents {
         }
         if let Some(kind) = install_requested {
             agents.runtime.start(kind, remote, ui.ctx());
+        }
+        if let Some(device_code) = sign_in {
+            let launch = agents.launch(environment);
+            agents.authentication.start(launch, device_code, ui.ctx());
         }
         let refresh = stop && agents.chat.stopping() && agents.chat.busy;
         if new_chat {
