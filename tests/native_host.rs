@@ -760,6 +760,99 @@ impl Drop for Gateway {
 }
 
 #[test]
+fn slurm_host_queries_and_releases_work_without_a_project_context() {
+    let Some(helper) = helper() else { return };
+    let mut gateway = Gateway::start(&helper);
+    let root = tempfile::tempdir().unwrap();
+    let queue = root.path().join("squeue");
+    let cancel = root.path().join("scancel");
+    let cancelled = root.path().join("cancelled");
+    let name = rode::slurm::owner_name("s-0123456789abcdef0123456789abcdef");
+    let record = format!("4242|RUNNING|7:51|7:52:09|gpu-test|cpu=1,mem=300G|{name}");
+    executable(
+        &queue,
+        &format!(
+            "#!/usr/bin/python3\nimport os,sys\nassert '--local' in sys.argv\nassert sys.argv[sys.argv.index('--user')+1] == str(os.geteuid())\nprint({record:?})\n"
+        ),
+    );
+    executable(
+        &cancel,
+        &format!(
+            "#!/usr/bin/python3\nimport os,sys\nfrom pathlib import Path\nassert sys.argv[1:] == ['--user',str(os.geteuid()),'--','4242']\nPath({:?}).write_text('4242')\n",
+            cancelled.to_str().unwrap(),
+        ),
+    );
+    let request = |cancel_id: Option<&str>| FileRequest::Tool {
+        request: project::Request::Slurm {
+            root: root.path().to_string_lossy().into(),
+            queue: queue.to_string_lossy().into(),
+            cancel_program: cancel.to_string_lossy().into(),
+            cancel: cancel_id.map(str::to_owned),
+        },
+    };
+    let Response::Completed { response } = gateway
+        .call(Operation::Run {
+            context: None,
+            request: request(None),
+        })
+        .unwrap()
+    else {
+        panic!("Expected Slurm snapshot")
+    };
+    let Some(project::Response::Slurm(snapshot)) = response.tool else {
+        panic!("Expected Slurm snapshot")
+    };
+    assert_eq!(snapshot.jobs.len(), 1);
+    assert_eq!(snapshot.jobs[0].id, "4242");
+    assert_eq!(snapshot.jobs[0].state, "RUNNING");
+    assert_eq!(snapshot.jobs[0].name, name);
+    assert_eq!(snapshot.jobs[0].gpus, Some(0));
+
+    // The host path retains fresh ownership checks before invoking cancellation.
+    assert!(
+        gateway
+            .call(Operation::Run {
+                context: None,
+                request: request(Some("123")),
+            })
+            .unwrap_err()
+            .contains("no longer in your jobs")
+    );
+    assert!(!cancelled.exists());
+    let Response::Completed { response } = gateway
+        .call(Operation::Run {
+            context: None,
+            request: request(Some("4242")),
+        })
+        .unwrap()
+    else {
+        panic!("Expected confirmed release result")
+    };
+    assert!(matches!(response.tool, Some(project::Response::Command(output)) if output.success()));
+    assert_eq!(fs::read_to_string(cancelled).unwrap(), "4242");
+
+    // Scheduler administration does not expand the project's file interface.
+    assert!(
+        gateway
+            .call(Operation::Run {
+                context: None,
+                request: FileRequest::Read {
+                    path: queue.to_string_lossy().into()
+                },
+            })
+            .is_err()
+    );
+    let plan = gateway.prepare(root.path(), Default::default());
+    assert!(
+        gateway
+            .run(&plan, request(None))
+            .unwrap_err()
+            .contains("host administration")
+    );
+    gateway.close();
+}
+
+#[test]
 fn native_files_keep_revision_guards_large_payloads_and_connection_identity() {
     let Some(helper) = helper() else { return };
     let mut gateway = Gateway::start(&helper);

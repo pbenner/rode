@@ -20,6 +20,8 @@ pub const CAPABILITIES: &[&str] = &[
     "git_memory_auth",
     "contexts",
     "sessions",
+    // Scheduler discovery and confirmed release are host administration, outside project contexts.
+    "host_slurm",
     "native_landlock",
     // Resolver targets, login profiles and command lookup defaults must match
     // the desktop's path controls, even when an older helper is preinstalled.
@@ -200,6 +202,17 @@ impl Installed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn helpers_without_host_scoped_slurm_require_an_upgrade() {
+        let mut info = Info::current("test", 32);
+        info.capabilities.retain(|cap| cap != "host_slurm");
+        assert!(
+            info.validate(std::env::consts::OS, std::env::consts::ARCH, 32)
+                .unwrap_err()
+                .contains("host_slurm")
+        );
+    }
+
     #[test]
     fn helpers_without_custom_notebook_allowances_require_an_upgrade() {
         let mut info = Info::current("test", 32);

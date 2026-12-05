@@ -58,6 +58,11 @@ pub(super) enum Confirm {
     },
     Temporary(String),
     Release(slurm::Job),
+    CancelAllocation {
+        id: String,
+        policy: String,
+        name: String,
+    },
 }
 #[derive(Default)]
 /// Window terminal views, host discovery caches and serialized lifetime mutations.
@@ -567,6 +572,14 @@ impl EditorApp {
             self.sessions.update_info(&mut self.terminal, info);
         }
         if let Some(id) = effects.ended {
+            if self
+                .sessions
+                .available
+                .iter()
+                .any(|info| info.id == id && slurm_view::is_owner(info))
+            {
+                self.slurm.last = None;
+            }
             self.sessions.finish_end(&mut self.terminal, &id);
         }
         let created_policy = if let Job::Create { policy, .. } = &job {
@@ -746,6 +759,9 @@ impl EditorApp {
             Confirm::Temporary(_) => {
                 "Close this temporary terminal? Its running commands will stop.".into()
             }
+            Confirm::CancelAllocation { name, .. } => format!(
+                "Cancel Slurm allocation '{name}'? This stops the allocation and all terminals, notebook kernels and other work using it."
+            ),
             Confirm::Release(job) => {
                 let scope = if job.id.contains('+') {
                     "Slurm cancels this heterogeneous component and its steps, or the entire job for component zero. Pending component cancellation may be refused."
@@ -757,7 +773,7 @@ impl EditorApp {
                 let action = if job.state == "PENDING" {
                     "Cancel queued"
                 } else {
-                    "Release"
+                    "Cancel"
                 };
                 format!(
                     "{action} Slurm allocation {} ({})? {scope} This also stops affected work started outside RODE.",
@@ -787,7 +803,8 @@ impl EditorApp {
                 && let Some(confirm) = self.sessions.confirm.take()
             {
                 match confirm {
-                    Confirm::End { id, policy, .. } => self.session_request(
+                    Confirm::End { id, policy, .. }
+                    | Confirm::CancelAllocation { id, policy, .. } => self.session_request(
                         service::Operation::End {
                             id: id.clone(),
                             policy,

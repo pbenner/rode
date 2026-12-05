@@ -1,11 +1,27 @@
-//! Allocation resource summaries and explicit, UID-checked release actions.
+//! Allocation summaries and confirmed scheduler or native-owner cancellation.
 use super::*;
 
 impl EditorApp {
+    /// Cancel the exact native owner even when no scheduler query is available.
+    fn confirm_allocation_owner_cancel(
+        &mut self,
+        info: &rode_session::Info,
+        job: Option<&slurm::Job>,
+    ) {
+        self.sessions.confirm = Some(Confirm::CancelAllocation {
+            id: info.id.clone(),
+            policy: info.policy.clone(),
+            name: job.map_or_else(
+                || info.name.clone(),
+                |job| format!("{} (job {})", info.name, job.id),
+            ),
+        });
+    }
+
     pub(super) fn slurm_allocations_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
         if !self.slurm.error.is_empty() {
-            ui.colored_label(palette.muted, &self.slurm.error);
+            ui.colored_label(palette.error, &self.slurm.error);
         }
         let snapshot = self.slurm.snapshot.clone().unwrap_or_default();
         let names: Vec<_> = snapshot.jobs.iter().map(|job| job.name.clone()).collect();
@@ -37,6 +53,12 @@ impl EditorApp {
             ui.colored_label(palette.muted, snapshot.warning);
         }
         for job in snapshot.jobs {
+            let owner = self
+                .sessions
+                .available
+                .iter()
+                .find(|info| is_owner(info) && info.allocation.as_ref() == Some(&job.name))
+                .cloned();
             layout::card(ui, palette, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("Job {} · {}", job.id, job.state));
@@ -54,20 +76,28 @@ impl EditorApp {
                     let action = if job.state == "PENDING" {
                         "Cancel queued allocation"
                     } else {
-                        "Release allocation"
+                        "Cancel allocation"
                     };
-                    let release =
-                        ui.add_enabled(!self.slurm.busy, crate::keyboard::Button::outlined(action));
-                    super::ui_probe::button(ui, action, &release);
-                    if release.clicked() {
-                        self.sessions.confirm = Some(Confirm::Release(job.clone()));
+                    let ready = if owner.is_some() {
+                        !self.session_busy()
+                    } else {
+                        !self.slurm.busy
+                    };
+                    let cancel = ui.add_enabled(ready, crate::keyboard::Button::outlined(action));
+                    super::ui_probe::button(ui, action, &cancel);
+                    if let Some(owner) = &owner {
+                        ui_probe::button(ui, &format!("slurm-owner-cancel:{}", owner.id), &cancel);
+                    }
+                    if cancel.clicked() {
+                        if let Some(owner) = &owner {
+                            self.confirm_allocation_owner_cancel(owner, Some(&job));
+                        } else {
+                            self.sessions.confirm = Some(Confirm::Release(job.clone()));
+                        }
                     }
                 });
-                let name = self
-                    .sessions
-                    .available
-                    .iter()
-                    .find(|info| is_owner(info) && info.allocation.as_ref() == Some(&job.name))
+                let name = owner
+                    .as_ref()
                     .map_or(job.name.as_str(), |info| info.name.as_str());
                 ui.label(format!(
                     "{name} · {} · {} elapsed · {} left",
@@ -93,8 +123,24 @@ impl EditorApp {
             .collect();
         for info in pending {
             layout::card(ui, palette, |ui| {
-                ui.strong(&info.name);
-                ui.label("Waiting for scheduler status…");
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(&info.name);
+                    let cancel = ui.add_enabled(
+                        info.alive && !self.session_busy(),
+                        crate::keyboard::Button::outlined("Cancel allocation"),
+                    );
+                    ui_probe::button(ui, &format!("slurm-owner-cancel:{}", info.id), &cancel);
+                    if cancel.clicked() {
+                        self.confirm_allocation_owner_cancel(&info, None);
+                    }
+                });
+                ui.label(if !self.slurm.error.is_empty() {
+                    "Scheduler status unavailable. See the error above."
+                } else if self.slurm.busy || self.slurm.snapshot.is_none() {
+                    "Waiting for scheduler status…"
+                } else {
+                    "Not present in the latest scheduler query."
+                });
                 self.allocation_owner_ui(ui, ctx, info.allocation.as_ref().unwrap());
             });
         }

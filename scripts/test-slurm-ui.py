@@ -232,16 +232,25 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             command("Slurm: Manage allocations")
             screenshot(window, "release.png")
             assert not (state / "cancelled").exists()
-            ui.hint("Release allocation")
+            ui.hint("Cancel allocation")
             key("Return")
             ui.control("session-confirm")
             screenshot(window, "release-confirmation.png")
-            assert not (state / "cancelled").exists(), "Clicking Release skipped confirmation"
+            assert (state / "job.json").exists(), "Clicking Cancel skipped confirmation"
             key("Return", ("Alt_L",))
             ui.wait(
-                lambda: (state / "cancelled").exists(),
-                "Confirmed allocation release did not run",
+                lambda: (
+                    not (state / "job.json").exists()
+                    and not any(
+                        i.get("allocation") == info["allocation"] and i["alive"]
+                        for i in rpc("list")
+                    )
+                ),
+                "Confirmed allocation cancellation did not stop its owner and consumers",
                 timeout=18,
+            )
+            assert not (state / "cancelled").exists(), (
+                "Owned allocation cancellation invoked scancel"
             )
             ui.layout(
                 lambda layout: (
@@ -250,9 +259,52 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
                 "Released allocation stayed listed",
             )
             screenshot(window, "released.png")
+
+            # The owner remains cancellable when squeue fails and supplies no
+            # job ID. Cancellation must still require confirmation, then end
+            # the exact native owner without calling scancel by an invented ID.
+            (state / "ended").unlink(missing_ok=True)
+            (state / "cancelled").unlink(missing_ok=True)
+            (state / "queue-error").touch()
+            ui.click("slurm-new")
+            ui.click("slurm-create")
+            ui.wait(
+                lambda: any(i.get("allocation") and i["id"] != info["id"] for i in rpc("list")),
+                "No allocation owner during scheduler outage",
+                timeout=18,
+            )
+            unavailable = next(
+                i for i in rpc("list") if i.get("allocation") and i["id"] != info["id"]
+            )
+            cancel = "slurm-owner-cancel:" + unavailable["id"]
+            ui.control(cancel)
+            ui.wait(lambda: (state / "job.json").exists(), "No unreported allocation", timeout=18)
+            screenshot(window, "scheduler-unavailable.png")
+            ui.click(cancel)
+            ui.control("session-confirm")
+            ui.hint("Cancel")
+            key("Return")
+            ui.absent("session-confirm")
+            assert (state / "job.json").exists(), "Dismissing confirmation cancelled the allocation"
+            assert any(i["id"] == unavailable["id"] and i["alive"] for i in rpc("list"))
+            ui.click(cancel)
+            ui.click("session-confirm")
+            ui.wait(
+                lambda: (
+                    not (state / "job.json").exists()
+                    and not any(i["id"] == unavailable["id"] and i["alive"] for i in rpc("list"))
+                ),
+                "Confirmed cancellation did not stop the unreported allocation",
+                timeout=18,
+            )
+            assert not (state / "cancelled").exists(), (
+                "Unreported owner cancellation invoked scancel"
+            )
+            ui.absent(cancel)
+            screenshot(window, "scheduler-cancelled.png")
             close_window(window, process)
             print(
-                "Shared Slurm allocations, shell steps, scheduler environment, independent lifetimes, persistence and confirmed release passed."
+                "Shared Slurm allocations, shell steps, scheduler environment, independent lifetimes, persistence and confirmed cancellation with and without scheduler status passed."
             )
         except Exception:
             if process and process.poll() is None and window:

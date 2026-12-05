@@ -11,6 +11,146 @@ fn info(id: &str, root: &str) -> rode_session::Info {
 }
 
 #[test]
+fn unmatched_owners_distinguish_initial_loading_failed_queries_and_absent_jobs() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.sessions.available.push(info("s-owner", "/project"));
+    for (snapshot, error, busy, expected) in [
+        (None, "", false, "Waiting for scheduler status…"),
+        (
+            None,
+            "Cannot query scheduler",
+            false,
+            "Scheduler status unavailable. See the error above.",
+        ),
+        (
+            Some(slurm::Snapshot::default()),
+            "",
+            false,
+            "Not present in the latest scheduler query.",
+        ),
+        (
+            Some(slurm::Snapshot::default()),
+            "",
+            true,
+            "Waiting for scheduler status…",
+        ),
+    ] {
+        app.slurm.snapshot = snapshot;
+        app.slurm.error = error.into();
+        app.slurm.busy = busy;
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.slurm_allocations_ui(ui, ctx));
+        });
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&expected), "Missing {expected}: {labels:?}");
+        if expected != "Waiting for scheduler status…" {
+            assert!(!labels.contains(&"Waiting for scheduler status…"));
+        }
+    }
+}
+
+#[test]
+fn owned_allocations_offer_confirmed_cancellation_while_the_queue_is_busy() {
+    for reported in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("slurm-ui.json");
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        app.sessions.available.push(info("s-owner", "/project"));
+        if reported {
+            app.slurm.snapshot = Some(slurm::Snapshot {
+                jobs: vec![slurm::Job {
+                    id: "4242".into(),
+                    state: "RUNNING".into(),
+                    elapsed: "1:00".into(),
+                    remaining: "1:00:00".into(),
+                    nodes: "gpu-test".into(),
+                    tres: "cpu=1".into(),
+                    name: slurm::owner_name("s-owner"),
+                    gpus: Some(0),
+                }],
+                warning: String::new(),
+            });
+        }
+        app.slurm.busy = true;
+        app.slurm.error = "Scheduler unavailable".into();
+        ui_probe::install_at(&ctx, path.clone());
+        let render = |app: &mut EditorApp, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        app.session_confirmation(ui, ctx);
+                        app.slurm_allocations_ui(ui, ctx);
+                    });
+                },
+            );
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        render(&mut app, vec![]);
+        let state = render(&mut app, vec![]);
+        let cancel = state["buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|button| button["name"] == "slurm-owner-cancel:s-owner")
+            .unwrap();
+        assert_eq!(cancel["enabled"], true);
+        let r = &cancel["rect"];
+        let pos = egui::pos2(
+            (r[0].as_f64().unwrap() + r[2].as_f64().unwrap()) as f32 * 0.5,
+            (r[1].as_f64().unwrap() + r[3].as_f64().unwrap()) as f32 * 0.5,
+        );
+        for pressed in [true, false] {
+            render(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(matches!(&app.sessions.confirm,
+            Some(Confirm::CancelAllocation { id, policy, name })
+                if id == "s-owner" && policy == "policy"
+                    && name == if reported { "Resources (job 4242)" } else { "Resources" }
+        ));
+        assert!(
+            !app.session_busy(),
+            "Opening confirmation must not end the owner"
+        );
+        assert_eq!(app.sessions.available.len(), 1);
+        let state = render(&mut app, vec![]);
+        assert!(
+            state["buttons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|button| button["name"] == "session-confirm" && button["enabled"] == true),
+            "A scheduler query must not block owner cancellation"
+        );
+    }
+}
+
+#[test]
 fn reservation_identity_does_not_confuse_steps_or_renamed_sessions() {
     let mut owner = info("s-owner", "/project");
     assert!(is_owner(&owner));

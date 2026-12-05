@@ -2,6 +2,46 @@
 use super::*;
 
 #[test]
+fn a_refused_session_end_keeps_the_allocation_available_for_retry() {
+    let plan = sandbox::Plan::default();
+    let mut sessions = Sessions::default();
+    let info: rode_session::Info = serde_json::from_value(serde_json::json!({
+        "id": "owner", "name": "Allocation", "root": plan.root,
+        "policy": "policy", "mode": "NORMAL MODE", "alive": true,
+        "clients": 1, "created": 0, "exit_code": null, "persistent": true
+    }))
+    .unwrap();
+    sessions.available.push(info);
+    let reply = |response| {
+        Ok(project::Response::Sessions(service::Reply {
+            response,
+            executable: "fixture-helper".into(),
+            prefix: vec![],
+        }))
+    };
+    let failed = sessions
+        .complete(
+            &Job::End("owner".into()),
+            reply(rode_session::Response::Error("End refused".into())),
+            &plan,
+        )
+        .unwrap();
+    assert_eq!(failed.notice.as_deref(), Some("End refused"));
+    assert!(failed.ended.is_none());
+    assert_eq!(sessions.available.len(), 1);
+    let accepted = sessions
+        .complete(
+            &Job::End("owner".into()),
+            reply(rode_session::Response::Ok),
+            &plan,
+        )
+        .unwrap();
+    assert_eq!(accepted.ended.as_deref(), Some("owner"));
+    sessions.finish_end(&mut None, "owner");
+    assert!(sessions.available.is_empty());
+}
+
+#[test]
 fn discovery_does_not_block_mutations_or_overwrite_newer_session_state() {
     for discovery_first in [false, true] {
         for stale_error in [false, true] {

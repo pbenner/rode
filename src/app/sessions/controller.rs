@@ -361,14 +361,15 @@ impl Sessions {
                         }
                         effects.info = Some(info);
                     }
-                    rode_session::Response::Ok => {}
+                    rode_session::Response::Ok => {
+                        if let Job::End(id) = job {
+                            effects.ended = Some(id.clone());
+                        }
+                    }
                     rode_session::Response::Error(error) => effects.notice = Some(error),
                     _ => {
                         effects.notice = Some("Unexpected agent reply in terminal controls".into())
                     }
-                }
-                if let Job::End(id) = job {
-                    effects.ended = Some(id.clone());
                 }
             }
             _ => effects.notice = Some("Unexpected session response".into()),

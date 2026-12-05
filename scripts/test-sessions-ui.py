@@ -333,7 +333,7 @@ def run():
                 )
                 command("Slurm: Manage allocations")
                 screenshot(window, "before-release.png")
-                click_control("Release allocation")
+                click_control("Cancel allocation")
                 control("session-confirm")
                 assert not released.exists(), "Release ran without confirmation"
                 screenshot(window, "release-confirmation.png")
