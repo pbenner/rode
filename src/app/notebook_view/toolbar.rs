@@ -24,8 +24,8 @@ impl EditorApp {
                     }
                     return;
                 }
-                let restarting = view.restarting.is_some();
-                let busy = restarting || view.kernel.as_ref().is_some_and(Kernel::busy);
+                let kernel_change = view.kernel_change.is_some();
+                let busy = kernel_change || view.kernel.as_ref().is_some_and(Kernel::busy);
                 if ui
                     .add_enabled(!busy, IconButton::new(Icon::Play, "Run cell"))
                     .clicked()
@@ -92,18 +92,18 @@ impl EditorApp {
                     }
                 });
                 ui_probe::button(ui, "notebook-insert", &insert.response);
-                crate::keyboard::menu_button(ui, "Notebook…", |ui| {
+                let menu = crate::keyboard::menu_button(ui, "Notebook…", |ui| {
                     if crate::keyboard::button(ui, "Clear all outputs").clicked() {
                         action = Some(Action::Clear(None));
                         ui.close();
                     }
-                    if ui
+                    let shutdown = ui
                         .add_enabled(
                             view.kernel.is_some(),
                             crate::keyboard::Button::new("Shut down kernel"),
-                        )
-                        .clicked()
-                    {
+                        );
+                    ui_probe::button(ui, "notebook-shutdown", &shutdown);
+                    if shutdown.clicked() {
                         action = Some(Action::Shutdown);
                         ui.close();
                     }
@@ -113,6 +113,7 @@ impl EditorApp {
                         ui.close();
                     }
                 });
+                ui_probe::button(ui, "notebook-menu", &menu.response);
                 let settings = ui.add(
                     crate::keyboard::Button::new("Kernel settings").selected(view.settings_open),
                 );
@@ -124,7 +125,7 @@ impl EditorApp {
                     .kernel
                     .as_ref()
                     .map(|k| k.status.as_str())
-                    .unwrap_or(if restarting { "Restarting kernel…" } else { "Not started" });
+                    .unwrap_or_else(|| view.kernel_change.as_ref().map_or("Not started", |change| if change.restart_python.is_some() { "Restarting kernel…" } else { "Stopping kernel…" }));
                 let execution = view
                     .kernel
                     .as_ref()
@@ -143,10 +144,16 @@ impl EditorApp {
                     .as_ref()
                     .map(|t| format!("Slurm {}", t.id))
                     .unwrap_or_else(|| "Project host".into());
-                ui.add(egui::Label::new(palette.tag(format!("{status} · {target}"))).truncate())
+                let mode = if view.execution(&self.session_plan()).sandboxed { "Sandboxed" } else { "Outside sandbox" };
+                let summary = if ui.max_rect().width() < 650. {
+                    format!("{status} · {target}")
+                } else {
+                    format!("{status} · {target} · {mode}")
+                };
+                ui.add(egui::Label::new(palette.tag(summary)).truncate())
                     .on_hover_text(format!(
-                        "{}\n{} · {}\n{}",
-                        status, view.kernel_name, execution, view.status
+                        "{status}\n{} · {execution} · {mode}\n{}",
+                        view.kernel_name, view.status
                     ));
             });
             if !view.source_mode {

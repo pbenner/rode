@@ -14,6 +14,74 @@ use std::{fs, io::Write, path::Path, process::Stdio};
 const DEVICE_PROBE: &str = include_str!("fixtures/sandbox_device.py");
 
 #[test]
+fn sysfs_is_read_only_by_default_and_can_be_hidden_on_both_hosts_and_backends() {
+    let path = Path::new("/sys/devices/system/cpu/online");
+    if fs::read(path).is_err() {
+        native_peer::capabilities::skip(
+            "sysfs",
+            "CPU metadata is unavailable on the execution host",
+        );
+        return;
+    }
+    let project = tempfile::tempdir().unwrap();
+    for backend in [sandbox::Backend::Bwrap, sandbox::Backend::Landlock] {
+        for hidden in [false, true] {
+            let mut options = Options {
+                enabled: true,
+                backend,
+                ..Default::default()
+            };
+            if hidden {
+                options
+                    .overrides
+                    .insert("/sys".into(), sandbox::Access::Hidden);
+            }
+            let request = Request::Prepare {
+                path: project.path().to_string_lossy().into(),
+                sandbox: options.clone(),
+            };
+            for plan in [
+                native_peer::prepare(project.path().to_str().unwrap(), &options).unwrap(),
+                headless(&request, None).unwrap().project.unwrap(),
+            ] {
+                if !plan.active {
+                    native_peer::capabilities::skip(
+                        if backend == sandbox::Backend::Bwrap {
+                            "bwrap"
+                        } else {
+                            "landlock"
+                        },
+                        &plan.reason,
+                    );
+                    continue;
+                }
+                let code = if hidden {
+                    "import sys\ntry: open(sys.argv[1]).read()\nexcept (PermissionError,FileNotFoundError): pass\nelse: raise AssertionError('Hidden sysfs remained readable')"
+                } else {
+                    "import os,sys\nassert open(sys.argv[1]).read().strip()\nif sys.argv[2] == 'bwrap': assert os.statvfs('/sys').f_flag & os.ST_RDONLY, 'sysfs mount is writable'"
+                };
+                let output = rode_host_core::command::from_argv(&plan.prefix)
+                    .unwrap()
+                    .args(["/usr/bin/python3", "-I", "-c", code])
+                    .arg(path)
+                    .arg(if backend == sandbox::Backend::Bwrap {
+                        "bwrap"
+                    } else {
+                        "landlock"
+                    })
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{backend:?}, hidden={hidden}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn device_probe_checks_allowed_access_and_rejects_false_positives() {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("missing");

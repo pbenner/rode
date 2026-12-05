@@ -518,6 +518,11 @@ pub fn arguments(
                 .canonicalize()
                 .with_context(|| format!("Additional sandbox path is unavailable: {path}"))?;
             validate_project_root(&path, home)?;
+            anyhow::ensure!(
+                options.overrides.get(path.to_string_lossy().as_ref()) != Some(&Access::Hidden),
+                "Additional sandbox grant conflicts with the hidden built-in path {}; remove the additional grant or change its built-in rule",
+                path.display()
+            );
             if !seen.insert(path.clone()) {
                 bail!(
                     "Duplicate sandbox grant. Use the project access checkbox for its root, and one rule per additional path."
@@ -677,6 +682,65 @@ mod private_tmp_tests {
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()
             .unwrap()
+    }
+
+    #[test]
+    fn default_sysfs_is_read_only_and_can_be_explicitly_hidden_on_either_backend() {
+        assert!(default_mounts().contains(&("/sys".into(), Access::ReadOnly)));
+        let home = private_home();
+        let project = tempfile::tempdir().unwrap();
+        for backend in [Backend::Bwrap, Backend::Landlock] {
+            let mut options = Options {
+                enabled: true,
+                backend,
+                ..Default::default()
+            };
+            let launcher = std::env::current_exe().unwrap();
+            let args = arguments(&launcher, project.path(), home.path(), &options).unwrap();
+            assert!(
+                args.windows(3)
+                    .any(|args| args == ["--ro-bind", "/sys", "/sys"])
+            );
+            assert!(
+                !args
+                    .windows(3)
+                    .any(|args| args == ["--bind", "/sys", "/sys"])
+            );
+            // Existing explicit sysfs rules remain valid after becoming a default.
+            options.read_only.push("/sys".into());
+            options.validate().unwrap();
+            arguments(&launcher, project.path(), home.path(), &options).unwrap();
+            options.read_only.clear();
+            options.overrides.insert("/sys".into(), Access::Hidden);
+            options.validate().unwrap();
+            // A saved additional rule must not silently undo the new Hidden control.
+            for writable in [false, true] {
+                let extra = if writable {
+                    &mut options.read_write
+                } else {
+                    &mut options.read_only
+                };
+                extra.push("/sys/../sys".into());
+                let error =
+                    arguments(&launcher, project.path(), home.path(), &options).unwrap_err();
+                assert!(
+                    error.to_string().contains("hidden built-in path /sys"),
+                    "{error}"
+                );
+                options.read_only.clear();
+                options.read_write.clear();
+            }
+            let args = arguments(&launcher, project.path(), home.path(), &options).unwrap();
+            assert!(
+                !args
+                    .windows(3)
+                    .any(|args| args[1] == "/sys" && args[2] == "/sys")
+            );
+            assert_eq!(
+                args.windows(2).any(|args| args == ["--rode-deny", "/sys"]),
+                backend == Backend::Landlock
+            );
+        }
     }
 
     #[test]

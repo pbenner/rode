@@ -7,23 +7,67 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/notebook-ui")
+from test_capabilities import skip
 from ui_fixture import native_session, project_args
 from ui_harness import (
     ARTIFACTS,
+    BINARY,
     fixture_directory,
     fixture_environment,
     key,
     screenshot,
     text,
+    wait_for_effect,
 )
 
 PYTHON = Path(
     os.environ.get("RODE_TEST_JUPYTER", ROOT / "target/notebook-env/bin/python")
 ).absolute()
+SANDBOX_BACKEND = os.environ.get("RODE_TEST_SANDBOX_BACKEND", "bwrap")
+
+
+def stop_fixture_kernels(environment, project):
+    """Clean up only this project's runtimes, including after a persistence assertion fails.
+
+    RODE forwards the fixture's explicit service directory to the local SSH
+    peer. Use that captured directory for both transports, never a user service.
+    """
+    runtime = environment.get("RODE_SESSION_DIR")
+    if not runtime or not Path(runtime).resolve().is_relative_to(project.parent.resolve()):
+        raise ValueError("Kernel cleanup requires a service under the private fixture root")
+    if not Path(runtime).exists():
+        return
+
+    def request(action, **values):
+        reply = subprocess.run(
+            [str(BINARY), "--session-service", "request"],
+            input=json.dumps(dict(action=action, **values)).encode(),
+            env=environment,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        result = json.loads(reply.stdout)
+        if result["kind"] == "error" and action == "end_runtime":
+            # Foreground work may finish between discovery and the end request.
+            assert all(i["id"] != values["id"] for i in request("runtimes")), result
+            return []
+        assert result["kind"] != "error", result
+        return result.get("data", [])
+
+    for runtime in request("runtimes"):
+        if runtime["root"] == str(project):
+            request("end_runtime", id=runtime["id"], policy=runtime["policy"])
+    wait_for_effect(
+        lambda: not any(i["root"] == str(project) for i in request("runtimes")),
+        "Notebook fixture kernels did not finish shutting down",
+        timeout=15,
+    )
 
 
 def notebook(ui):
@@ -97,6 +141,7 @@ def execution(ui, source, original, label):
     screenshot(ui.window, label + "-opened.png")
     ui.click("notebook-settings")
     ui.resize(850, 560)
+    ui.scroll_to_control("notebook-output-budget", over="notebook-target")
     ui.value("notebook-output-budget-value", "256")
     ui.click("notebook-output-budget")
     ui.click("notebook-output-budget-64")
@@ -322,6 +367,112 @@ def execution(ui, source, original, label):
     )
 
 
+def execution_modes(ui, source, secret, label):
+    """Check real filesystem authority and confirmed mode changes through native input."""
+    ui.open_file(source.name)
+    notebook(ui)
+    ui.click("notebook-settings")
+    ui.click("notebook-mode")
+    ui.control("notebook-mode-outside")
+    choices = ui.layout()["buttons"]
+    sandboxed = next(c["enabled"] for c in choices if c["name"] == "notebook-mode-sandbox")
+    if not sandboxed:
+        skip(
+            SANDBOX_BACKEND,
+            "Project sandbox unavailable; checking normal-mode notebook only",
+            test=label,
+        )
+    key("Escape")
+    initial = "sandbox" if sandboxed else "outside"
+    ui.value("notebook-mode-value", initial)
+    marker = ui.project_root / "mode-result.json"
+
+    def run(counter, access):
+        marker.unlink(missing_ok=True)
+        ui.command("Notebook: Run all cells")
+        ui.wait(marker.exists, "Kernel did not publish its execution mode", timeout=30)
+        ui.control("notebook-kernel-ready", timeout=30)
+        result = json.loads(marker.read_text())
+        assert result == {"counter": counter, "access": access}, result
+        return save(
+            ui, source, lambda book: bool(book["cells"][0]["outputs"]), "Mode output not saved"
+        )
+
+    def stopped():
+        ui.layout(
+            lambda state: (
+                not any(c["name"].startswith("notebook-kernel-runtime:") for c in state["buttons"])
+            ),
+            "Kernel did not stop",
+        )
+
+    def runtime():
+        return next(
+            c["name"]
+            for c in ui.layout()["buttons"]
+            if c["name"].startswith("notebook-kernel-runtime:")
+        )
+
+    before = run(1, "blocked" if sandboxed else secret.read_text())
+    if sandboxed:
+        previous = runtime()
+        ui.click("notebook-mode")
+        ui.click("notebook-mode-outside")
+        ui.value("notebook-mode-value", "sandbox")
+        ui.click("notebook-execution-cancel")
+        assert runtime() == previous, "Cancelling replaced the kernel"
+        run(2, "blocked")
+        retained_cells = notebook(ui)["cells"]
+        ui.click("notebook-mode")
+        ui.click("notebook-mode-outside")
+        ui.click("notebook-execution-confirm")
+        ui.value("notebook-mode-value", "outside")
+        stopped()
+        assert notebook(ui)["cells"] == retained_cells, (
+            "Changing execution mode discarded cell contents or output"
+        )
+        assert json.loads(source.read_text())["cells"][0]["source"] == before["cells"][0]["source"]
+        run(1, secret.read_text())
+        assert runtime() != previous, "Mode change reused the old kernel"
+    # Persistence is independent of the project's sandbox, and reattachment
+    # must recover exactly the selected outside mode rather than the project default.
+    ui.scroll_to_control("notebook-persistence", over="notebook-mode")
+    ui.click("notebook-persistence")
+    ui.layout(lambda state: not state["notebook"]["busy"], "Persistence change did not finish")
+    ui.click("notebook-detach")
+    stopped()
+    ui.click("notebook-reattach")
+    ui.control("notebook-kernel-ready", timeout=30)
+    run(2, secret.read_text())
+    # Restart must retain outside mode even when the project remains sandboxed.
+    previous = runtime()
+    ui.click("notebook-restart")
+    ui.layout(
+        lambda state: any(
+            c["name"].startswith("notebook-kernel-runtime:") and c["name"] != previous
+            for c in state["buttons"]
+        ),
+        "Mode restart did not replace the kernel",
+        timeout=30,
+    )
+    ui.control("notebook-kernel-ready", timeout=30)
+    run(1, secret.read_text())
+    screenshot(ui.window, label + "-outside-kernel.png")
+    # Stop explicitly so this regression leaves no persistent host state.
+    ui.click("notebook-menu")
+    ui.click("notebook-shutdown")
+    stopped()
+    if sandboxed:
+        ui.scroll_to_control("notebook-mode", over="notebook-persistence", direction="up")
+        ui.click("notebook-mode")
+        ui.click("notebook-mode-sandbox")
+        ui.value("notebook-mode-value", "sandbox")
+        run(1, "blocked")
+        ui.click("notebook-menu")
+        ui.click("notebook-shutdown")
+        stopped()
+
+
 def protected_saves(ui, source, label):
     external = json.loads(source.read_text())
     external["metadata"]["external"] = True
@@ -438,37 +589,80 @@ def run(remote=False):
         )
         source.write_text(json.dumps(original))
         (project / "notes.txt").write_text("preserve text\n")
-        environment = fixture_environment(base)
-        if remote:
-            policy = {
-                "enabled": True,
-                "share_network": False,
-                "read_only": sorted(
-                    {str(PYTHON.parent.parent), str(PYTHON.resolve().parent.parent)}
-                ),
-            }
-            host = ["rode-test", "", "", os.environ["RODE_TEST_SSH_CONFIG"], ""]
-            context = json.dumps([host, str(project)], separators=(",", ":"))
-            config = base / "data/rode"
-            config.mkdir()
-            (config / "app.ron").write_text(
-                json.dumps(
-                    {
-                        "sandbox_defaults": json.dumps(policy),
-                        "project_preferences": json.dumps({context: {"sandbox": policy}}),
-                    }
-                )
+        secret = base / "outside-project"
+        secret.write_text("outside-project-data")
+        mode_source = project / "modes.ipynb"
+        mode_book = json.loads((ROOT / "tests/fixtures/notebook.ipynb").read_text())
+        mode_book["cells"] = [
+            dict(
+                cell_type="code",
+                metadata={},
+                outputs=[],
+                execution_count=None,
+                source="import json\nfrom pathlib import Path\n"
+                "counter = globals().get('counter', 0) + 1\n"
+                "try:\n"
+                f"    access = Path({str(secret)!r}).read_text()\n"
+                "except (PermissionError, FileNotFoundError):\n    access = 'blocked'\n"
+                "pending = Path('mode-result.pending')\n"
+                "pending.write_text(json.dumps(dict(counter=counter, access=access)))\n"
+                "pending.replace('mode-result.json')\nprint(counter, access)\n",
             )
+        ]
+        mode_source.write_text(json.dumps(mode_book))
+        environment = fixture_environment(base)
+        # IPython writes its profile on the execution host. Grant that fixture
+        # directory explicitly while keeping the sibling access probe hidden.
+        host_home = Path(os.environ["RODE_TEST_SSH_HOME"] if remote else environment["HOME"])
+        profile = host_home / ".ipython"
+        profile.mkdir(exist_ok=True)
+        font_caches = {
+            host_home / ".cache/fontconfig",
+            Path(environment["XDG_CACHE_HOME"]) / "fontconfig",
+        }
+        for cache in font_caches:
+            cache.mkdir(parents=True, exist_ok=True)
+        policy = {
+            "enabled": True,
+            "backend": SANDBOX_BACKEND,
+            "read_write": sorted(str(path) for path in [profile, *font_caches]),
+            # Landlock's no-network filter also blocks Jupyter's IPC bind().
+            # This fixture tests filesystem authority; bwrap keeps network off.
+            "share_network": SANDBOX_BACKEND == "landlock",
+            "read_only": sorted({str(PYTHON.parent.parent), str(PYTHON.resolve().parent.parent)}),
+        }
+        host = ["rode-test", "", "", os.environ["RODE_TEST_SSH_CONFIG"], ""] if remote else None
+        context = json.dumps([host, str(project)], separators=(",", ":"))
+        config = base / "data/rode"
+        config.mkdir()
+        (config / "app.ron").write_text(
+            json.dumps(
+                {
+                    "sandbox_defaults": json.dumps(policy),
+                    "project_preferences": json.dumps({context: {"sandbox": policy}}),
+                }
+            )
+        )
         try:
-            with native_session(
-                project_args(project, remote=remote, sandbox=remote), environment, project, label
-            ) as ui:
+            args = project_args(project, remote=remote, sandbox=True)
+            if remote and (backend := os.environ.get("RODE_NOTEBOOK_UI_SSH_BACKEND")):
+                args += ["--ssh-backend", backend]
+            with native_session(args, environment, project, label) as ui:
                 execution(ui, source, original, label)
                 protected_saves(ui, source, label)
                 insertion(ui, label)
+                execution_modes(ui, mode_source, secret, label)
         except BaseException:
             shutil.copyfile(source, ARTIFACTS / (label + "-failure.ipynb"))
             raise
+        finally:
+            failed = sys.exc_info()[0] is not None
+            try:
+                stop_fixture_kernels(environment, project)
+            except Exception as error:
+                if not failed:
+                    raise
+                print(f"Could not clean up notebook fixture kernels: {error}", file=sys.stderr)
     print(label + ": notebook execution, protected saves and cell editing passed")
 
 

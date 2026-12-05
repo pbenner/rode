@@ -3,6 +3,51 @@
 use super::*;
 
 #[test]
+fn kernel_mode_defaults_to_actual_project_policy_and_explicit_sandbox_never_falls_back() {
+    let mut view = View::new(
+        Notebook::default(),
+        Arc::new(markdown::Images::default()),
+        Shutdowns::default(),
+    );
+    let mut project = sandbox::Plan {
+        root: "/project".into(),
+        active: true,
+        requested: true,
+        project_read_only: true,
+        host_context: Some("sandbox-context".into()),
+        prefix: vec!["sandbox-launcher".into(), "--".into()],
+        ..Default::default()
+    };
+    assert!(view.execution_plan(&project).unwrap().active);
+    view.set_execution(Execution {
+        target: None,
+        sandboxed: false,
+    });
+    let outside = view.execution_plan(&project).unwrap();
+    assert!(!outside.active && !outside.project_read_only);
+    assert!(outside.prefix.is_empty() && outside.host_context.is_none());
+    assert_eq!(outside.root, project.root);
+    assert!(project.active && project.project_read_only);
+    view.set_execution(Execution {
+        target: None,
+        sandboxed: true,
+    });
+    assert_eq!(
+        view.execution_plan(&project).unwrap().prefix,
+        project.prefix
+    );
+    project.active = false;
+    assert!(
+        view.execution_plan(&project)
+            .unwrap_err()
+            .to_string()
+            .contains("Enable the project sandbox")
+    );
+    view.sandboxed = None;
+    assert!(!view.execution_plan(&project).unwrap().active);
+}
+
+#[test]
 fn next_cell_focus_survives_old_output_shrinking_before_it_is_rendered() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -657,7 +702,10 @@ fn missing_slurm_target_preserves_outputs_and_never_starts_a_host_kernel() {
         queue: queue.to_string_lossy().into(),
         runner: "/bin/false".into(),
     };
-    view.set_execution_target(Some(target.clone()));
+    view.set_execution(Execution {
+        target: Some(target.clone()),
+        sandboxed: false,
+    });
     app.documents[0].replace_notebook(view);
     app.workspace.set_fixture(Some(Workspace {
         root: root.path().to_string_lossy().into(),
@@ -697,7 +745,10 @@ fn missing_slurm_target_preserves_outputs_and_never_starts_a_host_kernel() {
         "{}",
         view.error
     );
-    view.set_execution_target(None);
+    view.set_execution(Execution {
+        target: None,
+        sandboxed: false,
+    });
     assert!(view.error.is_empty());
     assert!(!view.uses_slurm());
     assert_eq!(app.documents[0].text, text);
@@ -832,19 +883,21 @@ fn toolbar_is_compact_and_expanded_settings_leave_a_separated_cell_viewport() {
                                     serde_json::from_slice(&std::fs::read(&state_path).unwrap())
                                         .unwrap();
                                 let controls = state["buttons"].as_array().unwrap();
-                                let fields: Vec<[f32; 4]> =
-                                    ["notebook-target", "notebook-python", "notebook-kernel"]
-                                        .into_iter()
-                                        .map(|name| {
-                                            let field = controls
-                                                .iter()
-                                                .find(|field| field["name"] == name)
-                                                .unwrap_or_else(|| {
-                                                    panic!("Missing {name}: {state}")
-                                                });
-                                            serde_json::from_value(field["rect"].clone()).unwrap()
-                                        })
-                                        .collect();
+                                let fields: Vec<[f32; 4]> = [
+                                    "notebook-target",
+                                    "notebook-mode",
+                                    "notebook-python",
+                                    "notebook-kernel",
+                                ]
+                                .into_iter()
+                                .map(|name| {
+                                    let field = controls
+                                        .iter()
+                                        .find(|field| field["name"] == name)
+                                        .unwrap_or_else(|| panic!("Missing {name}: {state}"));
+                                    serde_json::from_value(field["rect"].clone()).unwrap()
+                                })
+                                .collect();
                                 for field in &fields {
                                     assert!(
                                         (field[0] - fields[0][0]).abs() < 1.
@@ -857,8 +910,8 @@ fn toolbar_is_compact_and_expanded_settings_leave_a_separated_cell_viewport() {
                                     );
                                 }
                                 assert!(
-                                    fields[0][3] <= fields[1][1] && fields[1][3] <= fields[2][1],
-                                    "Execution fields must follow target, environment, kernel order"
+                                    fields.windows(2).all(|pair| pair[0][3] <= pair[1][1]),
+                                    "Execution fields must follow target, mode, environment, kernel order"
                                 );
                             }
                         }

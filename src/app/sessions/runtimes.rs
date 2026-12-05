@@ -12,7 +12,7 @@ pub(super) struct Browser {
     confirm: Option<ending::Request>,
     endings: Option<ending::Queue>,
     attaching: Option<Info>,
-    document: Option<String>,
+    document: Option<(String, String)>,
     debugger: bool,
 }
 impl Browser {
@@ -34,9 +34,14 @@ impl EditorApp {
         self.sessions.runtimes.debugger = true;
         self.refresh_background_runtimes(ctx);
     }
-    /// Discover detached kernels for a captured notebook path and current project policy.
-    pub(in crate::app) fn find_notebook_runtime(&mut self, path: String, ctx: &egui::Context) {
-        self.sessions.runtimes.document = Some(path);
+    /// Discover detached kernels for the notebook's captured path and selected execution mode.
+    pub(in crate::app) fn find_notebook_runtime(
+        &mut self,
+        path: String,
+        policy: String,
+        ctx: &egui::Context,
+    ) {
+        self.sessions.runtimes.document = Some((path, policy));
         self.refresh_background_runtimes(ctx);
     }
     /// Queue read-only metadata discovery without creating a notebook kernel or debugger.
@@ -112,8 +117,8 @@ impl EditorApp {
                             }
                         }
                     }
-                    if let Some(path) = self.sessions.runtimes.document.take() {
-                        let policy = service::fingerprint(&self.session_plan());
+                    if let Some((path, policy)) = self.sessions.runtimes.document.take() {
+                        let plan = self.session_plan();
                         let found: Vec<_> = self
                             .sessions
                             .runtimes
@@ -122,6 +127,7 @@ impl EditorApp {
                             .filter(|i| {
                                 i.kind == Kind::Notebook
                                     && i.document == path
+                                    && i.root == plan.root
                                     && i.policy == policy
                                     && !i.attached
                             })
@@ -133,7 +139,7 @@ impl EditorApp {
                             self.set_dialog(Dialog::Sessions);
                             if found.is_empty() {
                                 self.sessions.runtimes.error =
-                                    "No detached kernel matches this notebook and project policy"
+                                    "No detached kernel matches this notebook and execution mode"
                                         .into();
                             }
                         }
@@ -176,7 +182,7 @@ impl EditorApp {
     /// Render cached retained runtimes and capture explicit attachment/confirmed-end requests.
     pub(super) fn runtimes_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
-        ui.label("Persistent runtimes retain variables, queued cells, outputs and debugger state on this host. Attach from the original project and sandbox. End stops the runtime and discards its retained state.");
+        ui.label("Persistent runtimes retain variables, queued cells, outputs and debugger state on this host. Attach from the original project and execution policy. End stops the runtime and discards its retained state.");
         if ui
             .add_enabled(
                 self.sessions.runtimes.pending.is_none(),
@@ -236,7 +242,11 @@ impl EditorApp {
                         Kind::Debugger => self.debugger.client.as_ref().and_then(|c| c.native_id())
                             == Some(info.id.as_str()),
                     };
-                    let compatible = info.root == plan.root && info.policy == policy;
+                    let compatible = if info.kind == Kind::Notebook {
+                        execution::matching_plan(&plan, &info.root, &info.policy).is_some()
+                    } else {
+                        info.root == plan.root && info.policy == policy
+                    };
                     let ending = self.sessions.runtimes.endings.as_ref().is_some_and(|q| q.contains(&info.id));
                     if ui.add_enabled(
                         !ending && compatible && (!info.attached || current),

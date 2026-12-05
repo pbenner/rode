@@ -386,7 +386,9 @@ impl EditorApp {
                             view.error = e.to_string();
                         }
                     }
-                    Action::Shutdown => view.stop("Kernel shut down · Run to restart"),
+                    Action::Shutdown => {
+                        view.stop("Kernel shut down · Run to restart");
+                    }
                     Action::Advance(at) => {
                         view.active = view.book.cells[at].uid;
                         if view.book.cells[at].kind() == "markdown" {
@@ -406,7 +408,7 @@ impl EditorApp {
         ui_probe::notebook(
             ctx,
             &view.book,
-            view.restarting.is_some() || view.kernel.as_ref().is_some_and(Kernel::busy),
+            view.kernel_change.is_some() || view.kernel.as_ref().is_some_and(Kernel::busy),
             source,
             !self.documents[index].dirty() && !self.documents[index].saving,
         );

@@ -105,6 +105,9 @@ impl EditorApp {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 let fields = Fields::new(ui);
+                let project = self.session_plan();
+                let before = view.execution(&project);
+                let mut selected = before.clone();
                 ui.label(
                     RichText::new("Execution")
                         .small()
@@ -116,7 +119,7 @@ impl EditorApp {
                     ("notebook-execution-fields", id, fields.stacked),
                     |ui| {
                         fields.row(ui, "Execution target", |ui| {
-                            fields.value(ui, |ui, _| self.notebook_execution_target(ui, id, view));
+                            fields.value(ui, |ui, _| self.notebook_execution_target(ui, id, &mut selected.target, !view.lifetime_pending()));
                             let refresh = ui
                                 .add_enabled(
                                     !self.slurm.busy,
@@ -134,14 +137,35 @@ impl EditorApp {
                                 self.reveal_panel(Panel::Slurm, ctx);
                             }
                         });
+                        fields.row(ui, "Execution mode", |ui| {
+                            fields.value(ui, |ui, width| {
+                                let mode = ui.add_enabled_ui(!view.lifetime_pending(), |ui| {
+                                    crate::keyboard::ComboBox::new(("notebook-mode", id), "Kernel execution mode")
+                                        .width(width).truncate()
+                                        .selected_text(if selected.sandboxed { "Sandboxed" } else { "Outside sandbox" })
+                                        .show_ui(ui, |ui| {
+                                            for (sandboxed, title) in [(true, "Sandboxed"), (false, "Outside sandbox")] {
+                                                let choice = ui.add_enabled(
+                                                    !sandboxed || project.active,
+                                                    crate::keyboard::Button::selectable(selected.sandboxed == sandboxed, title),
+                                                ).on_disabled_hover_text("Enable the project sandbox in Settings first.");
+                                                ui_probe::button(ui, if sandboxed { "notebook-mode-sandbox" } else { "notebook-mode-outside" }, &choice);
+                                                if choice.clicked() { selected.sandboxed = sandboxed; ui.close(); }
+                                            }
+                                        }).response
+                                }).inner;
+                                ui_probe::button(ui, "notebook-mode", &mode);
+                                ui_probe::value(ui, "notebook-mode-value", &mode, if before.sandboxed { "sandbox" } else { "outside" });
+                            });
+                        });
                         fields.row(ui, "Python environment", |ui| {
                             let previous = self.terminal_python_selection();
-                            let response = fields.value(ui, |ui, _| {
+                            let response = ui.add_enabled_ui(!view.lifetime_pending(), |ui| fields.value(ui, |ui, _| {
                                 ui.push_id(("notebook-python", id), |ui| {
                                     self.python_environment_picker(ui, ctx)
                                 })
                                 .inner
-                            });
+                            })).inner;
                             ui_probe::button(ui, "notebook-python", &response);
                             if previous != self.terminal_python_selection() {
                                 view.detach("Notebook environment changed");
@@ -162,7 +186,7 @@ impl EditorApp {
                                         .map(|k| k.display_name.clone())
                                         .unwrap_or_else(|| view.kernel_name.clone())
                                 };
-                                let response = crate::keyboard::ComboBox::new(
+                                let response = ui.add_enabled_ui(!view.lifetime_pending(), |ui| crate::keyboard::ComboBox::new(
                                     ("notebook-kernel", id),
                                     "Notebook kernel",
                                 )
@@ -192,7 +216,7 @@ impl EditorApp {
                                         }
                                     }
                                 })
-                                .response
+                                .response).inner
                                 .on_hover_text(title);
                                 ui_probe::button(ui, "notebook-kernel", &response);
                             });
@@ -214,26 +238,35 @@ impl EditorApp {
                         });
                     },
                 );
-                if let Some(target) = view.pending_target.clone() {
-                    let destination = target
+                if selected != before {
+                    if view.kernel.is_some() {
+                        view.pending_execution = Some(selected);
+                    } else {
+                        view.set_execution(selected);
+                    }
+                }
+                if let Some(choice) = view.pending_execution.clone() {
+                    let destination = choice.target
                         .as_ref()
                         .map(|t| format!("Slurm {}", t.id))
                         .unwrap_or_else(|| "Project host".into());
                     ui.label(format!(
-                        "Switch to {destination}? This stops the kernel and clears its variables."
+                        "Switch to {} on {destination}? This stops the kernel and clears its variables.",
+                        if choice.sandboxed { "Sandboxed" } else { "Outside sandbox" }
                     ));
                     ui.horizontal_wrapped(|ui| {
                         let confirm = ui.add_enabled(
                             !view.lifetime_pending(),
-                            crate::keyboard::Button::new("Stop kernel and change target"),
+                            crate::keyboard::Button::new("Stop kernel and apply"),
                         );
-                        ui_probe::button(ui, "notebook-target-confirm", &confirm);
+                        ui_probe::button(ui, "notebook-execution-confirm", &confirm);
                         if confirm.clicked() {
-                            view.set_execution_target(target);
-                            view.pending_target = None;
+                            view.set_execution(choice);
                         }
-                        if crate::keyboard::button(ui, "Cancel target change").clicked() {
-                            view.pending_target = None;
+                        let cancel = crate::keyboard::button(ui, "Keep current kernel");
+                        ui_probe::button(ui, "notebook-execution-cancel", &cancel);
+                        if cancel.clicked() {
+                            view.pending_execution = None;
                         }
                     });
                 }
@@ -270,26 +303,29 @@ impl EditorApp {
                                     !view.lifetime_pending(),
                                     crate::keyboard::Button::new("Reattach kernel"),
                                 )
-                                .on_disabled_hover_text("Wait for the kernel restart to finish.");
+                                .on_disabled_hover_text("Wait for the kernel's pending changes to finish.");
                             ui_probe::button(ui, "notebook-reattach", &reattach);
                             if reattach.clicked() {
                                 if let Some(path) = &self.documents[index].path {
-                                    self.find_notebook_runtime(path.clone(), ctx);
+                                    match view.execution_plan(&project) {
+                                        Ok(plan) => self.find_notebook_runtime(path.clone(), crate::sessions::fingerprint(&plan), ctx),
+                                        Err(error) => view.error = error.to_string(),
+                                    }
                                 } else {
                                     view.error =
                                         "Save this notebook before reattaching a kernel".into();
                                 }
                             }
                         }
-                        if view.kernel.as_ref().is_some_and(Kernel::persistent)
-                            && ui
-                                .add_enabled(
+                        if view.kernel.as_ref().is_some_and(Kernel::persistent) {
+                            let detach = ui.add_enabled(
                                     !view.lifetime_pending(),
                                     crate::keyboard::Button::new("Detach kernel"),
-                                )
-                                .clicked()
-                        {
-                            view.detach("Kernel detached · Reattach from Sessions");
+                                );
+                            ui_probe::button(ui, "notebook-detach", &detach);
+                            if detach.clicked() {
+                                view.detach("Kernel detached · Reattach from Sessions");
+                            }
                         }
                     });
                     fields.row(ui, "Output RAM budget", |ui| {
@@ -303,29 +339,25 @@ impl EditorApp {
         action
     }
 
-    fn notebook_execution_target(&mut self, ui: &mut egui::Ui, id: u64, view: &mut View) {
-        let mut selected = view.execution_target.clone();
+    fn notebook_execution_target(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: u64,
+        selected: &mut Option<crate::slurm::Target>,
+        enabled: bool,
+    ) {
         let (queue, _) = self.slurm_programs();
         let runner = self.workbench.slurm_allocation().runner.clone();
-        let changed = ui
-            .add_enabled_ui(!view.lifetime_pending(), |ui| {
-                super::super::slurm_view::target_picker(
-                    ui,
-                    ("notebook-execution-target", id),
-                    &mut selected,
-                    self.slurm.snapshot.as_ref(),
-                    (&queue, &runner),
-                    "notebook-target",
-                )
-            })
-            .inner;
-        if changed {
-            if view.kernel.is_some() {
-                view.pending_target = Some(selected);
-            } else {
-                view.set_execution_target(selected);
-            }
-        }
+        ui.add_enabled_ui(enabled, |ui| {
+            super::super::slurm_view::target_picker(
+                ui,
+                ("notebook-execution-target", id),
+                selected,
+                self.slurm.snapshot.as_ref(),
+                (&queue, &runner),
+                "notebook-target",
+            )
+        });
     }
 
     fn notebook_persistence(&mut self, ui: &mut egui::Ui, index: usize, view: &mut View) {
@@ -334,7 +366,7 @@ impl EditorApp {
             .as_ref()
             .map_or(view.persistent, Kernel::persistent);
         let response = ui.add_enabled(!view.lifetime_pending(), crate::keyboard::Button::new(if on { "Persist kernel: on" } else { "Persist kernel: off" }).selected(on).min_size(egui::vec2(ui.available_width(), layout::control_height(ui))))
-            .on_hover_text("Keep the kernel, queued cells and outputs on the project host after closing this notebook, exiting RODE or losing SSH. Reattach from Sessions with the same project and sandbox.");
+            .on_hover_text("Keep the kernel, queued cells and outputs on the project host after closing this notebook, exiting RODE or losing SSH. Reattach from Sessions with the same project and execution mode.");
         ui_probe::button(ui, "notebook-persistence", &response);
         if response.clicked() {
             if !on && self.documents[index].path.is_none() {

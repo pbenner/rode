@@ -100,9 +100,7 @@ impl Sessions {
 
     /// Compatibility admits only the project policy or its explicit normal-mode terminal variant.
     pub(super) fn compatible(info: &rode_session::Info, project: &sandbox::Plan) -> bool {
-        info.root == project.root
-            && (info.policy == service::fingerprint(project)
-                || info.policy == service::fingerprint(&execution::outside_sandbox(project)))
+        execution::matching_plan(project, &info.root, &info.policy).is_some()
     }
 
     /// A live view must match the queued command's exact policy before receiving input.

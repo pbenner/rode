@@ -27,6 +27,10 @@ fn notebook_shutdown_ownership_survives_view_replacement_and_reports_failures() 
         "restart",
         "restart_failure",
         "restart_closed",
+        "execution_change",
+        "execution_change_failure",
+        "execution_change_closed",
+        "attach_outside",
         "reload_persistent",
         "reload_foreground",
         "leave_workspace",
@@ -238,7 +242,10 @@ fn notebook_shutdown_probe() {
     )
     .unwrap();
     prepared.recv_timeout(Duration::from_secs(5)).unwrap();
-    if case.starts_with("restart") {
+    if case.starts_with("restart")
+        || case.starts_with("execution_change")
+        || case == "attach_outside"
+    {
         let until = Instant::now() + Duration::from_secs(10);
         while kernel.pending() {
             kernel.poll();
@@ -248,12 +255,16 @@ fn notebook_shutdown_probe() {
         let python = kernel.python_selection().to_owned();
         let name = kernel.name.clone();
         let persistent = kernel.persistent();
+        let mut project = host.plan.clone();
+        project.active = true;
+        project.requested = true;
+        project.prefix = vec!["/bin/false".into()];
         app.workspace.set_fixture(Some(crate::app::Workspace {
             root: host.plan.root.clone(),
             remote: None,
             connected: true,
             ready: true,
-            plan: host.plan.clone(),
+            plan: project,
             sandbox_options: Default::default(),
         }));
         let doc = &mut app.documents[0];
@@ -268,8 +279,30 @@ fn notebook_shutdown_probe() {
             doc.text.clone(),
             crate::files::digest(doc.text.as_bytes()),
         );
-        let view = doc.notebook_mut().unwrap();
+        let environment = app.terminal_python_selection();
+        let view = app.documents[0].notebook_mut().unwrap();
         view.kernel = Some(kernel);
+        view.sandboxed = Some(false);
+        view.environment = environment;
+        if case == "attach_outside" {
+            let view = app.documents[0].notebook_mut().unwrap();
+            view.detach("Test detached outside kernel");
+            while host.infos().iter().any(|info| info.attached) {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let info = host
+                .infos()
+                .into_iter()
+                .find(|info| info.id == host.id)
+                .unwrap();
+            app.attach_notebook_runtime(0, info, &ctx).unwrap();
+            let view = app.documents[0].notebook().unwrap();
+            assert_eq!(view.sandboxed, Some(false));
+            assert_eq!(view.native_id(), Some(host.id.as_str()));
+            return;
+        }
+        let view = app.documents[0].notebook_mut().unwrap();
         // An attached kernel can differ from this view's initial kernel selector.
         view.kernel_name = "stale-view-kernel".into();
         let cell = &mut view.book.cells[0];
@@ -287,9 +320,18 @@ fn notebook_shutdown_probe() {
             )
             .unwrap();
         let source = view.book.serialize().unwrap();
-        let failure = case == "restart_failure";
+        let restart = case.starts_with("restart");
+        let closed = case.ends_with("closed");
+        let failure = case.ends_with("failure");
         let blocked = BlockedHelper::new(primary.parent().unwrap(), failure);
-        app.restart_notebook(&ctx);
+        if restart {
+            app.restart_notebook(&ctx);
+        } else {
+            view.set_execution(Execution {
+                target: None,
+                sandboxed: true,
+            });
+        }
         blocked.wait();
         app.poll_notebooks(&ctx);
         assert!(app.documents[0].notebook().unwrap().kernel.is_none());
@@ -310,13 +352,24 @@ fn notebook_shutdown_probe() {
             },
         );
         let state: Value = serde_json::from_slice(&std::fs::read(state_path).unwrap()).unwrap();
-        let reattach = state["buttons"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|button| button["name"] == "notebook-reattach")
-            .unwrap();
-        assert_eq!(reattach["enabled"], false);
+        for name in [
+            "notebook-reattach",
+            "notebook-target",
+            "notebook-mode",
+            "notebook-python",
+            "notebook-kernel",
+        ] {
+            let control = state["buttons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|button| button["name"] == name)
+                .unwrap();
+            assert_eq!(
+                control["enabled"], false,
+                "{name} bypassed pending shutdown"
+            );
+        }
         assert!(!app.submit_notebook(true, &ctx));
         let info = host
             .infos()
@@ -325,8 +378,8 @@ fn notebook_shutdown_probe() {
             .unwrap();
         let error = app.attach_notebook_runtime(0, info, &ctx).unwrap_err();
         assert!(error.to_string().contains("pending lifetime changes"));
-        assert!(app.documents[0].notebook().unwrap().restarting.is_some());
-        if case == "restart_closed" {
+        assert!(app.documents[0].notebook().unwrap().kernel_change.is_some());
+        if closed {
             app.documents.clear();
         }
         blocked.release();
@@ -335,7 +388,7 @@ fn notebook_shutdown_probe() {
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(5));
         }
-        if case == "restart_closed" {
+        if closed {
             assert!(app.documents.is_empty());
             assert!(
                 host.infos().is_empty(),
@@ -344,15 +397,19 @@ fn notebook_shutdown_probe() {
         } else {
             let view = app.documents[0].notebook_mut().unwrap();
             assert_eq!(view.book.serialize().unwrap(), source);
-            assert!(view.restarting.is_none());
+            assert!(view.kernel_change.is_none());
             if failure {
                 assert!(
                     view.kernel.is_none(),
                     "Failed shutdown started a second kernel"
                 );
-                assert!(view.error.starts_with("Kernel restart failed:"));
+                assert!(view.error.starts_with(if restart {
+                    "Kernel restart failed:"
+                } else {
+                    "Kernel shutdown failed:"
+                }));
                 assert!(host.infos().iter().any(|info| info.id == host.id));
-            } else {
+            } else if restart {
                 assert!(
                     view.kernel.is_some(),
                     "Acknowledged shutdown did not start a kernel"
@@ -360,6 +417,7 @@ fn notebook_shutdown_probe() {
                 assert_eq!(view.kernel.as_ref().unwrap().python_selection(), python);
                 assert_eq!(view.kernel_name, name);
                 assert_eq!(view.persistent, persistent);
+                assert_eq!(view.sandboxed, Some(false));
                 assert!(!host.infos().iter().any(|info| info.id == host.id));
                 view.stop("Restart test finished");
                 while app.notebook_shutdowns.pending() {
@@ -367,6 +425,14 @@ fn notebook_shutdown_probe() {
                     assert!(Instant::now() < until);
                     std::thread::sleep(Duration::from_millis(5));
                 }
+            } else {
+                assert!(
+                    view.kernel.is_none(),
+                    "Changing execution settings started work automatically"
+                );
+                assert_eq!(view.sandboxed, Some(true));
+                assert_eq!(view.persistent, persistent);
+                assert!(host.infos().is_empty());
             }
         }
         return;

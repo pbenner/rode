@@ -68,7 +68,15 @@ Rejected submissions keep the current cell selected. Editing queued source
 invalidates that queued snapshot; changed/deleted source does not receive stale
 outputs. Startup errors preserve previous saved outputs.
 
-Execution uses the project root and actual sandbox on its host. The interpreter,
+**Kernel settings → Execution mode** selects **Sandboxed** or **Outside sandbox**
+for this notebook, initially following the project's actual mode. Sandboxed requires
+an active project sandbox; Outside sandbox uses normal host permissions. This
+choice applies on the project host or selected Slurm node and does not change the
+project policy for agents or other tools. Changing a running kernel's mode requires
+confirmation, stops it and clears its variables. Cell source and outputs are kept;
+the next Run starts a fresh kernel. Restart preserves the selected mode.
+
+Execution uses the project root on its host. The interpreter,
 kernel and libraries must be installed and accessible there. Kernel channels use
 private IPC; no Jupyter HTTP server or forwarded ports are required. Remote failure
 never falls back to local execution. Interactive `input()`, external Jupyter
@@ -82,12 +90,13 @@ queued work and outputs should remain in the host service. Save an untitled
 notebook first so discovery can identify it by path.
 
 Use **Detach kernel** to leave persistent work. Reopen the same host/project with
-the same policy and choose **Reattach kernel**. **Running kernels…** / **Sessions →
+the same execution mode (and sandbox policy when sandboxed), then choose
+**Reattach kernel**. **Running kernels…** / **Sessions →
 Notebook kernels & debuggers** chooses among matches. Reattachment executes no
 cells and permits one controlling window. Save any assigned cell IDs before
 closing so output replay can match them later.
 
-Explicit Shut down, kernelspec/target changes and JSON-source switching end this
+Explicit Shut down, kernelspec/target/mode changes and JSON-source switching end this
 kernel. **End runtime** also removes retained state. These actions leave other
 kernels and its allocation independent. Clearing output does not clear variables.
 Persistence cannot survive service termination, host reboot or scheduler expiry.

@@ -1,4 +1,4 @@
-//! Explicit execution choices for user-operated Git and terminal surfaces.
+//! Explicit execution choices for user-operated tools and notebook kernels.
 //! These plans never replace the workspace policy used by agents and file tools.
 use super::*;
 use crate::sandbox::PlanExt as _;
@@ -117,8 +117,8 @@ impl EditorApp {
 }
 
 /// Retain the project host, environment and executable lease, without its sandbox.
-/// SSH requests need a separately prepared host context; the restricted context
-/// must not be reused with an altered desktop-side label.
+/// Project-scoped SSH requests need a separately prepared host context. Host-owned
+/// terminals and notebook runtimes instead launch from this plan's captured policy.
 pub(super) fn outside_sandbox(project: &sandbox::Plan) -> sandbox::Plan {
     sandbox::Plan {
         root: project.root.clone(),
@@ -127,6 +127,23 @@ pub(super) fn outside_sandbox(project: &sandbox::Plan) -> sandbox::Plan {
         helper: project.helper.clone(),
         ..Default::default()
     }
+}
+
+/// Recover only the current project policy or its explicit outside-sandbox variant.
+/// Runtime labels are presentation; the captured fingerprint establishes authority.
+pub(super) fn matching_plan(
+    project: &sandbox::Plan,
+    root: &str,
+    policy: &str,
+) -> Option<sandbox::Plan> {
+    if root != project.root {
+        return None;
+    }
+    if policy == crate::sessions::fingerprint(project) {
+        return Some(project.clone());
+    }
+    let outside = outside_sandbox(project);
+    (policy == crate::sessions::fingerprint(&outside)).then_some(outside)
 }
 
 /// One separate normal-mode SSH context per open project, prepared on a worker.
@@ -197,5 +214,18 @@ mod tests {
         assert!(project.active && project.requested && project.project_read_only);
         assert_eq!(project.host_context.as_deref(), Some("restricted-context"));
         assert_eq!(project.prefix, ["sandbox", "--"]);
+        let project_policy = crate::sessions::fingerprint(&project);
+        let host_policy = crate::sessions::fingerprint(&host);
+        assert_ne!(project_policy, host_policy);
+        assert!(
+            matching_plan(&project, &project.root, &project_policy)
+                .unwrap()
+                .active
+        );
+        let recovered = matching_plan(&project, &project.root, &host_policy).unwrap();
+        assert!(!recovered.active && recovered.prefix.is_empty());
+        assert_eq!(recovered.environment, project.environment);
+        assert!(matching_plan(&project, "/other-project", &host_policy).is_none());
+        assert!(matching_plan(&project, &project.root, "unrelated-policy").is_none());
     }
 }

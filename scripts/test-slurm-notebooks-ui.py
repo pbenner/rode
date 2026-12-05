@@ -215,7 +215,7 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
             ui.click("notebook-target")
             ui.click("notebook-target:host")
             ui.value("notebook-target-value", "4242")
-            ui.click("notebook-target-confirm")
+            ui.click("notebook-execution-confirm")
             ui.value("notebook-target-value", "host")
             command("Notebook: Run all cells")
             ui.wait(marker.exists, "Host kernel did not start after changing target", timeout=30)

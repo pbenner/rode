@@ -213,8 +213,9 @@ running allocation. Ending a consumer leaves the reservation available.
 Allocation **Keep after disconnect** defaults to off and is independent of
 consumer persistence; retaining compute work requires both lifetimes to permit it.
 
-Allocation creation has no sandbox selector. Terminal steps choose their mode;
-notebook/debugger launches capture the project policy. Native launch revalidates
+Allocation creation has no sandbox selector. Terminals and notebook kernels choose
+Sandboxed or Outside sandbox; debugger launches capture the project policy.
+Native launch revalidates
 the job and applies that policy on the compute node. The project, tools and helper
 must be available there; per-node helper staging is not implemented. See [Slurm](slurm.md).
 

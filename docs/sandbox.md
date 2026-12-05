@@ -55,7 +55,7 @@ their [persistence rules](agents.md#background-agents), not a silent policy migr
 | Resource | Default access |
 | --- | --- |
 | Project | Read + write, unless made read-only |
-| System tools/configuration | Read-only system paths including `/usr`, `/etc`, `/opt`, resolver data and optional `/run/munge` |
+| System tools/configuration | Read-only system paths including `/usr`, `/etc`, `/opt`, `/sys` hardware metadata, resolver data and optional `/run/munge` |
 | Standard shell/tool configuration | Read-only `~/.local`, `~/.rustup`, Bash/profile files and Git configuration |
 | Shared writable tool state | `~/.cargo`, `~/.cache/uv`, `~/.codex` when present |
 | Process/devices | Private `/proc` and minimal `/dev`; extra devices require explicit grants |
@@ -145,9 +145,16 @@ bubblewrap. No vendor runtime or container toolkit is installed automatically.
 
 A device-directory grant exposes all its contents. Prefer specific nodes/narrow
 directories; whole `/dev`, wildcards, traversal and descriptor aliases are refused.
-Driver libraries and metadata must also be readable. Add required sysfs paths
-such as `/sys/devices` or `/sys/module` read-only when the driver needs them;
-there is no universal device/library list.
+Driver libraries and metadata must also be readable. `/sys` is shared read-only
+by default for hardware discovery, including CUDA initialization. You can set it
+to **Hidden** in the built-in paths. Granting only `/sys/devices` or `/sys/dev`
+can be insufficient for NVIDIA CUDA. Device access still requires explicit
+grants; a working `nvidia-smi` does not prove PyTorch can initialize CUDA.
+
+If CUDA works in an **Outside sandbox** terminal but fails in a sandboxed
+notebook, compare the kernel's mode and driver metadata grants. Restore `/sys`
+to **Read only** if hidden, add any other required driver paths, apply the sandbox
+settings and restart the kernel before testing `torch.cuda.is_available()` again.
 
 Paths are checked on each actual execution host, including Slurm compute nodes.
 Absent device paths are skipped; other access errors remain errors. Scheduler GPU

@@ -80,11 +80,17 @@ impl Default for CellUi {
     }
 }
 
-/// A pending restart retains the captured interpreter, including reattached runtimes
-/// whose captured interpreter differs from the current environment selector.
-struct Restart {
+/// A pending kernel change retains shutdown ownership through its acknowledgement.
+/// Only Restart starts a replacement automatically, using the captured interpreter.
+struct KernelChange {
     completed: mpsc::Receiver<Result<(), String>>,
-    python: String,
+    restart_python: Option<String>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Execution {
+    target: Option<crate::slurm::Target>,
+    sandboxed: bool,
 }
 
 /// One notebook's structured model, kernel attachment and versioned render caches.
@@ -97,12 +103,14 @@ pub(super) struct View {
     focus: Option<u64>,
     selection: Option<(u64, usize, usize)>,
     kernel: Option<Kernel>,
-    /// A restart belongs to this view; dropping it cancels startup, while shutdown
+    /// A kernel change belongs to this view; dropping it cancels startup, while shutdown
     /// remains owned by the window until the host acknowledges it.
-    restarting: Option<Restart>,
+    kernel_change: Option<KernelChange>,
     shutdowns: Shutdowns,
     execution_target: Option<crate::slurm::Target>,
-    pending_target: Option<Option<crate::slurm::Target>>,
+    /// Unselected notebooks follow the project's actual mode until their first launch.
+    sandboxed: Option<bool>,
+    pending_execution: Option<Execution>,
     persistent: bool,
     environment: String,
     kernel_name: String,
@@ -139,10 +147,11 @@ impl View {
             source_mode: false,
             settings_open: false,
             kernel: None,
-            restarting: None,
+            kernel_change: None,
             shutdowns,
             execution_target: None,
-            pending_target: None,
+            sandboxed: None,
+            pending_execution: None,
             persistent: false,
             environment: String::new(),
             kernel_name,
@@ -181,35 +190,62 @@ impl View {
     }
     /// Report an unacknowledged kernel lifetime operation that normal exit must drain.
     pub(in crate::app) fn lifetime_pending(&self) -> bool {
-        self.restarting.is_some() || self.kernel.as_ref().is_some_and(Kernel::pending)
+        self.kernel_change.is_some() || self.kernel.as_ref().is_some_and(Kernel::pending)
     }
     /// Expose the host runtime identity once kernel creation or attachment has established it.
     pub(in crate::app) fn native_id(&self) -> Option<&str> {
         self.kernel.as_ref().and_then(Kernel::native_id)
     }
-    /// Stop the current kernel before changing its captured local/Slurm execution target.
-    fn set_execution_target(&mut self, target: Option<crate::slurm::Target>) {
-        if self.execution_target != target {
-            self.stop("Execution target changed");
-            self.execution_target = target;
-            self.status = "Execution target changed · Run a cell to start a new kernel".into();
-            self.error.clear();
+    fn execution(&self, project: &sandbox::Plan) -> Execution {
+        Execution {
+            target: self.execution_target.clone(),
+            sandboxed: self.sandboxed.unwrap_or(project.active),
         }
     }
-    /// Transfer kernel shutdown ownership to the window registry and clear display-update bindings.
-    fn stop(&mut self, reason: &str) {
-        self.restarting = None;
-        if let Some(kernel) = self.kernel.take() {
-            self.shutdowns.stop(kernel);
-            self.status = reason.into();
+    /// Keep a selected sandbox mandatory; unavailability never launches outside it.
+    fn execution_plan(&self, project: &sandbox::Plan) -> anyhow::Result<sandbox::Plan> {
+        if self.execution(project).sandboxed {
+            anyhow::ensure!(
+                project.active,
+                "Enable the project sandbox in Settings, or choose Outside sandbox for this notebook."
+            );
+            Ok(project.clone())
+        } else {
+            Ok(execution::outside_sandbox(project))
         }
+    }
+    /// Stop the old kernel before admitting work with a different target or mode.
+    fn set_execution(&mut self, choice: Execution) {
+        if let Some(kernel) = &self.kernel {
+            self.persistent = kernel.persistent();
+        }
+        self.kernel_change =
+            self.stop("Execution settings changed")
+                .map(|completed| KernelChange {
+                    completed,
+                    restart_python: None,
+                });
+        self.execution_target = choice.target;
+        self.sandboxed = Some(choice.sandboxed);
+        self.pending_execution = None;
+        self.status = "Execution settings changed · Run a cell to start a new kernel".into();
+        self.error.clear();
+    }
+    /// Transfer kernel shutdown ownership to the window registry and clear display-update bindings.
+    fn stop(&mut self, reason: &str) -> Option<mpsc::Receiver<Result<(), String>>> {
+        self.kernel_change = None;
+        self.pending_execution = None;
+        let completed = self.kernel.take().map(|kernel| self.shutdowns.stop(kernel));
+        self.status = reason.into();
         self.display_ids.clear();
         self.pending_clear.clear();
+        completed
     }
     /// Release this attachment, retaining persistent host computation; nonpersistent kernels
     /// are handed to the shutdown registry until termination is acknowledged.
     fn detach(&mut self, reason: &str) {
-        self.restarting = None;
+        self.kernel_change = None;
+        self.pending_execution = None;
         if let Some(kernel) = self.kernel.take() {
             if !kernel.persistent() {
                 self.shutdowns.stop(kernel);
@@ -354,7 +390,7 @@ enum Action {
 }
 
 impl EditorApp {
-    /// Attach an existing host kernel to an open notebook using its original project policy.
+    /// Attach an existing host kernel using its captured project and execution mode.
     /// Retain the host's captured interpreter and detach the previous view according to persistence.
     pub(in crate::app) fn attach_notebook_runtime(
         &mut self,
@@ -373,6 +409,14 @@ impl EditorApp {
             .workspace
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Open the runtime's original project"))?;
+        let plan = execution::matching_plan(&workspace.plan, &info.root, &info.policy).ok_or_else(
+            || {
+                anyhow::anyhow!(
+                    "Open the runtime's original project and execution policy before attaching"
+                )
+            },
+        )?;
+        let sandboxed = plan.active;
         let target = info
             .target
             .clone()
@@ -384,7 +428,7 @@ impl EditorApp {
         let persistent = info.persistent;
         let repaint = ctx.clone();
         let kernel = Kernel::attach(
-            workspace.plan.clone(),
+            plan,
             workspace.remote.clone(),
             info,
             Arc::new(move || repaint.request_repaint()),
@@ -394,6 +438,8 @@ impl EditorApp {
         view.environment = environment;
         view.persistent = persistent;
         view.execution_target = target;
+        view.sandboxed = Some(sandboxed);
+        view.kernel_name = kernel.name.clone();
         view.kernel = Some(kernel);
         view.error.clear();
         self.focus_document(self.documents[index].id, ctx);
@@ -539,7 +585,7 @@ impl EditorApp {
         let Some(view) = doc.notebook_mut() else {
             return false;
         };
-        if !ready || recovery || view.source_mode || view.restarting.is_some() {
+        if !ready || recovery || view.source_mode || view.kernel_change.is_some() {
             view.error = "Reconnect to a ready project and open the notebook cells before starting its kernel.".into();
             return false;
         }
@@ -572,6 +618,14 @@ impl EditorApp {
                     None,
                 )
             });
+        let plan = match view.execution_plan(&plan) {
+            Ok(plan) => plan,
+            Err(error) => {
+                view.error = error.to_string();
+                return false;
+            }
+        };
+        let sandboxed = plan.active;
         let context = ctx.clone();
         if view.persistent && path.is_none() {
             view.error = "Save this notebook before enabling persistent execution".into();
@@ -592,6 +646,7 @@ impl EditorApp {
             Ok(kernel) => {
                 view.kernel = Some(kernel);
                 view.environment = environment;
+                view.sandboxed = Some(sandboxed);
             }
             Err(error) => {
                 view.error = format!("{error:#}");
@@ -617,16 +672,16 @@ impl EditorApp {
         if view.source_mode || view.lifetime_pending() {
             return;
         }
-        if let Some(kernel) = view.kernel.take() {
+        if let Some(kernel) = &view.kernel {
             let python = kernel.python_selection().to_owned();
             view.kernel_name = kernel.name.clone();
             view.persistent = kernel.persistent();
-            view.restarting = Some(Restart {
-                completed: view.shutdowns.stop(kernel),
-                python,
-            });
-            view.display_ids.clear();
-            view.pending_clear.clear();
+            view.kernel_change = view
+                .stop("Restarting kernel…")
+                .map(|completed| KernelChange {
+                    completed,
+                    restart_python: Some(python),
+                });
             view.error.clear();
             view.status = "Restarting kernel…".into();
             ctx.request_repaint();
@@ -730,8 +785,8 @@ impl EditorApp {
             view.error = "A notebook run is already in progress.".into();
             return false;
         }
-        if view.restarting.is_some() {
-            view.error = "Wait for the kernel restart to finish.".into();
+        if view.kernel_change.is_some() {
+            view.error = "Wait for the kernel's pending changes to finish.".into();
             return false;
         }
         let index = self.documents.active_index();
@@ -786,19 +841,32 @@ impl EditorApp {
                     "Notebook environment changed"
                 });
             }
-            if let Some(restarting) = &view.restarting {
-                match restarting.completed.try_recv() {
+            if let Some(kernel_change) = &view.kernel_change {
+                match kernel_change.completed.try_recv() {
                     Ok(result) => {
-                        let restarting = view.restarting.take().unwrap();
+                        let kernel_change = view.kernel_change.take().unwrap();
                         match result {
-                            Ok(()) => restarts.push((doc.id, restarting.python)),
-                            Err(error) => view.error = format!("Kernel restart failed: {error}"),
+                            Ok(()) => {
+                                if let Some(python) = kernel_change.restart_python {
+                                    restarts.push((doc.id, python));
+                                }
+                            }
+                            Err(error) => {
+                                view.error = format!(
+                                    "Kernel {} failed: {error}",
+                                    if kernel_change.restart_python.is_some() {
+                                        "restart"
+                                    } else {
+                                        "shutdown"
+                                    }
+                                )
+                            }
                         }
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        view.restarting = None;
+                        view.kernel_change = None;
                         view.error =
-                            "Kernel restart failed: shutdown acknowledgement was lost.".into();
+                            "Kernel change failed: shutdown acknowledgement was lost.".into();
                     }
                     Err(mpsc::TryRecvError::Empty) => {
                         ctx.request_repaint_after(Duration::from_millis(100))
