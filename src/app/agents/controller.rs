@@ -24,6 +24,10 @@ pub(super) struct Effects {
 }
 
 impl Agents {
+    pub(in crate::app) fn login_open(&self) -> bool {
+        self.authentication.open
+    }
+
     /// Build a launch from captured host authority and the currently selected agent configuration.
     pub(super) fn launch(&self, environment: &Environment) -> Launch {
         Launch {
@@ -49,6 +53,7 @@ impl Agents {
         self.catalog = None;
         self.queue.clear();
         self.runtime.reset();
+        self.authentication.reset();
         self.browser = None;
         self.history_open = false;
         if self.chat.connected() || self.chat.busy {
@@ -96,6 +101,7 @@ impl Agents {
     pub(super) fn leave_project(&mut self) {
         self.catalog = None;
         self.runtime.reset();
+        self.authentication.reset();
         self.browser = None;
         self.history_open = false;
         self.replace_chat();
@@ -105,6 +111,7 @@ impl Agents {
     pub(super) fn cancel_installation(&mut self) {
         self.catalog = None;
         self.runtime.cancel_all();
+        self.authentication.reset();
         self.chat.cancel_startup_for_exit();
         for chat in &self.retired {
             chat.cancel_startup_for_exit();
@@ -115,6 +122,7 @@ impl Agents {
     /// work when deciding whether normal application exit must wait.
     pub(super) fn installation_pending(&self) -> bool {
         self.runtime.pending()
+            || self.authentication.pending()
             || self.running.mutating
             || self.chat.work_pending()
             || self.retired.iter().any(Chat::work_pending)
@@ -155,6 +163,8 @@ impl Agents {
             return;
         }
         if self.files.pending
+            || self.authentication.open
+            || self.authentication.pending()
             || self.attaching
             || self
                 .prompt_reader
@@ -211,6 +221,8 @@ impl Agents {
             || self.history_open
             || self.browser.is_some()
             || self.runtime.installing()
+            || self.authentication.open
+            || self.authentication.pending()
             || !allowed
         {
             return;
@@ -273,9 +285,11 @@ impl Agents {
     ) -> Effects {
         let mut effects = Effects::default();
         self.runtime.poll();
+        self.authentication.poll(visible);
         let key = &environment.key;
         if self.key != *key {
             self.runtime.reset();
+            self.authentication.reset();
             self.browser = None;
             self.history_open = false;
             self.history_filter.clear();

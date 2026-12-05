@@ -1,0 +1,52 @@
+{
+  "runtime": "claude",
+  "version": "0.115.0",
+  "targets": {
+    "x86_64": {
+      "size": 112789680,
+      "sha256": "e0e2f09e20b1da34f97e981e6bdc3a4c4b2a14f9d7a0475b2f1dd1d230fe9139",
+      "member": "claude-agent-acp",
+      "url": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.0/claude-agent-acp-linux-x64.tar.gz",
+      "archive_size": 240836909,
+      "archive_sha256": "1548a88e466df76b3db429c3da0cb68fd39148ad55a5e8d857a20ab809076a81",
+      "helpers": {
+        "claude": {
+          "size": 414204472,
+          "sha256": "d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b",
+          "member": "claude",
+          "url": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.0/claude-agent-acp-linux-x64.tar.gz",
+          "archive_size": 240836909,
+          "archive_sha256": "1548a88e466df76b3db429c3da0cb68fd39148ad55a5e8d857a20ab809076a81"
+        }
+      }
+    },
+    "aarch64": {
+      "size": 112839672,
+      "sha256": "ba83fe1293134d2008bb681eeb4aa0f1c6e88b029e703aee028de7c1e4935178",
+      "member": "claude-agent-acp",
+      "url": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.0/claude-agent-acp-linux-arm64.tar.gz",
+      "archive_size": 237013686,
+      "archive_sha256": "551a8407b52ccc475aee66c3e6bda66fe386aa0f6f364781830d6d5203c33a9f",
+      "helpers": {
+        "claude": {
+          "size": 397076048,
+          "sha256": "98fbb6645712107686cffc5813b1cf9048611ebf5b7dcc2fe843cebf95ff75b2",
+          "member": "claude",
+          "url": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.0/claude-agent-acp-linux-arm64.tar.gz",
+          "archive_size": 237013686,
+          "archive_sha256": "551a8407b52ccc475aee66c3e6bda66fe386aa0f6f364781830d6d5203c33a9f"
+        }
+      }
+    }
+  },
+  "notices": [
+    {
+      "file": "LICENSE",
+      "sha256": "6ed4f049cce59e05197d585bdf8a39980b45d546d6ea718ee344555f3a867c3a"
+    },
+    {
+      "file": "NOTICE",
+      "sha256": "5ebeead23b85509d057d18f815dc217721540ca8570ef6794fd278947e21457e"
+    }
+  ]
+}

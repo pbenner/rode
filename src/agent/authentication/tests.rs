@@ -1,0 +1,243 @@
+use super::*;
+use std::{fs, os::unix::fs::PermissionsExt};
+
+fn launch(root: &Path, provider: Provider, program: &Path) -> Launch {
+    let program = program.to_string_lossy().into_owned();
+    Launch {
+        config: super::super::Config {
+            provider,
+            codex: program.clone(),
+            claude_program: program,
+            ..Default::default()
+        },
+        plan: crate::sandbox::Plan {
+            root: root.to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+        remote: None,
+        python: "off".into(),
+    }
+}
+
+fn wait(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ready() {
+        assert!(
+            Instant::now() < deadline,
+            "Timed out waiting for login fixture"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn login_arguments_are_literal_and_never_execute_substitutions() {
+    let root = tempfile::tempdir().unwrap();
+    let marker = root.path().join("unexpected");
+    let argument = format!("a 'quoted' $(touch {}) `false` ; $HOME", marker.display());
+    let command =
+        login_command(&["/usr/bin/printf".into(), "%s".into(), argument.clone()]).unwrap();
+    let output = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(command)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), argument);
+    assert!(!marker.exists());
+    assert!(login_command(&["bad\ncommand".into()]).is_err());
+    assert!(login_command(&[]).is_err());
+    assert!(login_command(&["provider".into(), "x".repeat(4096)]).is_err());
+    assert!(
+        login_command(&["~/my tools/codex".into(), "login".into()])
+            .unwrap()
+            .starts_with("exec \"$HOME\"/")
+    );
+}
+
+#[test]
+fn account_directories_use_the_project_host_home_and_explicit_overrides() {
+    use bundled::Kind::{Claude, Codex};
+    let paths =
+        |kind, directory| configuration_paths(kind, "/remote/home", directory, "/project").unwrap();
+    assert_eq!(
+        paths(Codex, None),
+        vec![PathBuf::from("/remote/home/.codex")]
+    );
+    assert_eq!(
+        paths(Claude, None),
+        vec![
+            PathBuf::from("/remote/home/.claude"),
+            PathBuf::from("/remote/home/.claude.json")
+        ]
+    );
+    assert_eq!(
+        paths(Claude, Some("~/private/../claude")),
+        vec![
+            PathBuf::from("/remote/home/claude"),
+            PathBuf::from("/remote/home/claude/.claude.json")
+        ]
+    );
+    assert_eq!(
+        paths(Codex, Some("./account")),
+        vec![PathBuf::from("/project/account")]
+    );
+    assert!(configuration_paths(Codex, "relative", None, "/project").is_err());
+}
+
+#[test]
+fn sandbox_login_rejects_ephemeral_credentials_and_preserves_policy() {
+    let mut launch = launch(
+        Path::new("/project"),
+        Provider::Codex,
+        Path::new("/fixture"),
+    );
+    launch.plan.active = true;
+    launch
+        .plan
+        .environment
+        .variables
+        .insert("HOME".into(), "/account".into());
+    launch
+        .plan
+        .environment
+        .variables
+        .insert("CODEX_HOME".into(), "/account/codex".into());
+    launch.plan.prefix = ["bwrap", "--share-net", "--tmpfs", "/account", "--"]
+        .map(String::from)
+        .to_vec();
+    let original = launch.plan.prefix.clone();
+    let error = check_storage(bundled::Kind::Codex, &launch, &AtomicBool::new(false))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Read + write access to /account/codex"),
+        "{error}"
+    );
+    assert_eq!(launch.plan.prefix, original);
+    launch.plan.prefix.splice(
+        4..4,
+        ["--bind", "/persistent", "/account/codex"].map(String::from),
+    );
+    check_storage(bundled::Kind::Codex, &launch, &AtomicBool::new(false)).unwrap();
+    launch.plan.prefix.retain(|arg| arg != "--share-net");
+    assert!(
+        check_storage(bundled::Kind::Codex, &launch, &AtomicBool::new(false))
+            .unwrap_err()
+            .to_string()
+            .contains("network access")
+    );
+}
+
+#[test]
+fn provider_logins_use_a_separate_native_session_and_clean_up_on_close() {
+    let ctx = egui::Context::default();
+    // The test runner supplies a private HOME/session-service directory. Each
+    // login also has a distinct project and fake CLI: no real account is used.
+    for (provider, device, expected) in [
+        (Provider::Codex, false, "login\n"),
+        (Provider::Codex, true, "login\n--device-auth\n"),
+        (Provider::Claude, false, "--cli\nauth\nlogin\n"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("fake provider 'cli'");
+        fs::write(&program, "#!/bin/sh\nprintf '%s\\n' \"$@\" > args\nprintf 'LOGIN READY\\n'\nread -r answer\nprintf '%s' \"$answer\" > answer\nprintf 'LOGIN DECLINED\\n'\nexit 1\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let launch = launch(root.path(), provider, &program);
+        let original = launch.plan.prefix.clone();
+        let mut job = Job::start(launch.clone(), device, &ctx).unwrap();
+        wait(|| {
+            job.poll();
+            assert!(job.error.is_empty(), "{}", job.error);
+            job.session
+                .as_ref()
+                .is_some_and(|session| session.terminal.contents().contains("LOGIN READY"))
+        });
+        assert_eq!(
+            fs::read_to_string(root.path().join("args")).unwrap(),
+            expected
+        );
+        let session = job.session.as_ref().unwrap();
+        assert!(!session.terminal.persistent());
+        session
+            .terminal
+            .send(b"test-only response\n".to_vec())
+            .unwrap();
+        wait(|| !job.session.as_ref().unwrap().terminal.is_alive());
+        assert_eq!(
+            fs::read_to_string(root.path().join("answer")).unwrap(),
+            "test-only response"
+        );
+        assert!(
+            job.session
+                .as_ref()
+                .unwrap()
+                .terminal
+                .contents()
+                .contains("LOGIN DECLINED")
+        );
+        let (id, _) = job
+            .session
+            .as_ref()
+            .unwrap()
+            ._lease
+            .identity
+            .clone()
+            .unwrap();
+        let done = job.done.clone();
+        drop(job);
+        wait(|| done.load(Ordering::Acquire));
+        let reply = sessions::on_host(&launch.plan, None, sessions::Operation::List).unwrap();
+        let rode_session::Response::Sessions(infos) = reply.response else {
+            panic!("Expected sessions");
+        };
+        assert!(infos.iter().all(|info| info.id != id || !info.alive));
+        assert_eq!(launch.plan.prefix, original);
+    }
+}
+
+#[test]
+fn cancelled_login_ends_only_its_own_native_session() {
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().join("waiting-cli");
+    fs::write(
+        &program,
+        "#!/bin/sh\nprintf 'WAITING FOR LOGIN\\n'\nread -r answer\n",
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let launch = launch(root.path(), Provider::Codex, &program);
+    let ctx = egui::Context::default();
+    let mut first = Job::start(launch.clone(), false, &ctx).unwrap();
+    let mut second = Job::start(launch.clone(), false, &ctx).unwrap();
+    wait(|| {
+        first.poll();
+        second.poll();
+        assert!(
+            first.error.is_empty() && second.error.is_empty(),
+            "{} {}",
+            first.error,
+            second.error
+        );
+        [&first, &second].iter().all(|job| {
+            job.session
+                .as_ref()
+                .is_some_and(|s| s.terminal.contents().contains("WAITING FOR LOGIN"))
+        })
+    });
+    let done = first.done.clone();
+    drop(first);
+    wait(|| done.load(Ordering::Acquire));
+    assert!(second.session.as_ref().unwrap().terminal.is_alive());
+    second
+        .session
+        .as_ref()
+        .unwrap()
+        .terminal
+        .send(b"finish\n".to_vec())
+        .unwrap();
+    wait(|| !second.session.as_ref().unwrap().terminal.is_alive());
+    let done = second.done.clone();
+    drop(second);
+    wait(|| done.load(Ordering::Acquire));
+}

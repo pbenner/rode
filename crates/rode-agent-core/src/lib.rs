@@ -28,6 +28,8 @@ use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 /// Automatic executable marker resolved by the host adapter before agent execution.
 pub const AUTO_CODEX: &str = "@rode/codex";
+/// Reserved marker resolved by the project-host launcher for managed Claude Code.
+pub const AUTO_CLAUDE: &str = "@rode/claude";
 /// Installed Claude Agent SDK adapter, using ACP v1 over stdio.
 pub const CLAUDE_ACP: &str = "claude-agent-acp";
 /// Maximum outgoing agent JSON line, including submitted images and newline.
@@ -152,7 +154,7 @@ pub struct Config {
     pub acp_program: String,
     /// Literal ACP executable arguments.
     pub acp_arguments: Vec<String>,
-    /// Installed Claude ACP adapter or wrapper on the project host.
+    /// `auto` discovers managed Claude Code or an installed ACP adapter; custom paths stay literal.
     pub claude_program: String,
     /// Literal arguments for the Claude ACP adapter; never shell-expanded.
     pub claude_arguments: Vec<String>,
@@ -181,7 +183,7 @@ impl Default for Config {
             local_url: "http://127.0.0.1:11434/v1".into(),
             acp_program: String::new(),
             acp_arguments: vec![],
-            claude_program: CLAUDE_ACP.into(),
+            claude_program: "auto".into(),
             claude_arguments: vec![],
             access: Access::default(),
             approval: Approval::default(),
@@ -194,11 +196,11 @@ impl Default for Config {
     }
 }
 impl Config {
-    /// Executable for the selected ACP provider. Blank Claude settings use the preset.
+    /// Executable for the selected ACP provider. Default Claude settings use managed discovery.
     pub fn acp_program(&self) -> &str {
         if self.provider == Provider::Claude {
             match self.claude_program.trim() {
-                "" => CLAUDE_ACP,
+                "" | "auto" | CLAUDE_ACP => AUTO_CLAUDE,
                 program => program,
             }
         } else {

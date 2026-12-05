@@ -7,10 +7,67 @@
 //! Filesystem ownership, notice-name policies, downloads and publication belong
 //! to the calling desktop installer or host cache, not to these data types.
 use anyhow::{Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const MAX_EXECUTABLE_SIZE: u64 = 512 * 1024 * 1024;
+
+/// Supported managed runtimes. Omitted metadata retains the original Codex wire format.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Codex app-server and its native helpers.
+    #[default]
+    Codex,
+    /// Claude Code with its adjacent ACP adapter.
+    Claude,
+}
+
+impl Kind {
+    /// Stable directory and metadata identifier.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+        }
+    }
+    /// Human-readable runtime name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Claude => "Claude Code",
+        }
+    }
+    /// Entry point used by the agent protocol.
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude-agent-acp",
+        }
+    }
+    /// Explicit local bundle override.
+    pub fn bundle_env(self) -> &'static str {
+        match self {
+            Self::Codex => "RODE_CODEX_BUNDLE",
+            Self::Claude => "RODE_CLAUDE_BUNDLE",
+        }
+    }
+    /// Host deployment cache override.
+    pub fn cache_env(self) -> &'static str {
+        match self {
+            Self::Codex => "RODE_CODEX_CACHE",
+            Self::Claude => "RODE_CLAUDE_CACHE",
+        }
+    }
+    /// Resolve the reserved process-launch marker, never a project executable.
+    pub fn from_marker(marker: &str) -> Option<Self> {
+        match marker {
+            "@rode/codex" => Some(Self::Codex),
+            "@rode/claude" => Some(Self::Claude),
+            _ => None,
+        }
+    }
+}
 
 /// Expected byte count and SHA-256 for one auxiliary runtime executable.
 #[derive(Deserialize)]
@@ -37,27 +94,37 @@ pub struct Target {
 impl Target {
     /// Check executable sizes, digests, helper count and allowed helper names.
     /// This validates metadata, not the content or provenance of an executable.
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self, runtime: Kind) -> Result<()> {
         ensure!(
             (1..=MAX_EXECUTABLE_SIZE).contains(&self.size) && valid_sha256(&self.sha256),
-            "Invalid Codex executable pin"
+            "Invalid runtime executable pin"
         );
-        ensure!(self.helpers.len() <= 8, "Too many Codex helper executables");
+        ensure!(
+            self.helpers.len() <= 8,
+            "Too many runtime helper executables"
+        );
         for (name, pin) in &self.helpers {
             ensure!(
-                matches!(name.as_str(), "codex-code-mode-host" | "codex-exec-server")
-                    && (1..=MAX_EXECUTABLE_SIZE).contains(&pin.size)
+                (match runtime {
+                    Kind::Codex =>
+                        matches!(name.as_str(), "codex-code-mode-host" | "codex-exec-server"),
+                    Kind::Claude => name == "claude",
+                }) && (1..=MAX_EXECUTABLE_SIZE).contains(&pin.size)
                     && valid_sha256(&pin.sha256),
-                "Invalid Codex helper pin"
+                "Invalid runtime helper pin"
             );
         }
+        ensure!(
+            runtime != Kind::Claude || self.helpers.contains_key("claude"),
+            "Claude runtime requires the adjacent Claude Code executable"
+        );
         Ok(())
     }
 
     /// List transfer members as `(filename, exact bytes, SHA-256)` in wire order.
     /// The main executable is first; helpers follow sorted by filename.
-    pub fn artifacts(&self) -> Vec<(&str, u64, &str)> {
-        std::iter::once(("codex", self.size, self.sha256.as_str()))
+    pub fn artifacts(&self, runtime: Kind) -> Vec<(&str, u64, &str)> {
+        std::iter::once((runtime.program(), self.size, self.sha256.as_str()))
             .chain(
                 self.helpers
                     .iter()
@@ -68,9 +135,9 @@ impl Target {
 
     /// Derive the immutable directory key for a previously validated target.
     /// Hash ordered artifact metadata so changes to any member select a new cache.
-    pub fn cache_key(&self) -> Result<String> {
+    pub fn cache_key(&self, runtime: Kind) -> Result<String> {
         Ok(crate::files::digest(&serde_json::to_vec(
-            &self.artifacts(),
+            &self.artifacts(runtime),
         )?))
     }
 }
@@ -102,7 +169,7 @@ pub fn validate_version(version: &str) -> Result<()> {
             && version
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b)),
-        "Invalid Codex runtime version"
+        "Invalid runtime version"
     );
     Ok(())
 }
@@ -127,17 +194,17 @@ mod tests {
     #[test]
     fn cache_identity_covers_metadata_and_ordered_single_and_multi_executable_paths() {
         let mut single = target(false);
-        single.validate().unwrap();
-        let single_key = single.cache_key().unwrap();
+        single.validate(Kind::Codex).unwrap();
+        let single_key = single.cache_key(Kind::Codex).unwrap();
         assert_ne!(single_key, single.sha256);
-        assert_eq!(single_key, target(false).cache_key().unwrap());
+        assert_eq!(single_key, target(false).cache_key(Kind::Codex).unwrap());
         single.size += 1;
-        assert_ne!(single_key, single.cache_key().unwrap());
+        assert_ne!(single_key, single.cache_key(Kind::Codex).unwrap());
         let mut multiple = target(true);
-        multiple.validate().unwrap();
+        multiple.validate(Kind::Codex).unwrap();
         assert_eq!(
             multiple
-                .artifacts()
+                .artifacts(Kind::Codex)
                 .iter()
                 .map(|(name, _, _)| *name)
                 .collect::<Vec<_>>(),
@@ -145,13 +212,13 @@ mod tests {
         );
         // Desktop and helper must derive the same key from the same metadata.
         assert_eq!(
-            multiple.cache_key().unwrap(),
+            multiple.cache_key(Kind::Codex).unwrap(),
             "e0e15a0cdf1000dbff809ae7c512dc2dc1a013f08380a1cb1c446335fb2474ef"
         );
         multiple.helpers.get_mut("codex-exec-server").unwrap().size = 4;
         assert_ne!(
-            multiple.cache_key().unwrap(),
-            target(true).cache_key().unwrap()
+            multiple.cache_key(Kind::Codex).unwrap(),
+            target(true).cache_key(Kind::Codex).unwrap()
         );
     }
 
@@ -160,22 +227,22 @@ mod tests {
         for size in [0, MAX_EXECUTABLE_SIZE + 1] {
             let mut pin = target(false);
             pin.size = size;
-            assert!(pin.validate().is_err());
+            assert!(pin.validate(Kind::Codex).is_err());
         }
         for hash in ["a".repeat(63), "A".repeat(64), "g".repeat(64)] {
             let mut pin = target(false);
             pin.sha256 = hash;
-            assert!(pin.validate().is_err());
+            assert!(pin.validate(Kind::Codex).is_err());
         }
         for name in ["../helper", "arbitrary-helper", "codex"] {
             let mut pin = target(true);
             let helper = pin.helpers.remove("codex-exec-server").unwrap();
             pin.helpers.insert(name.into(), helper);
-            assert!(pin.validate().is_err());
+            assert!(pin.validate(Kind::Codex).is_err());
         }
         let mut pin = target(true);
         pin.helpers.get_mut("codex-exec-server").unwrap().size = 0;
-        assert!(pin.validate().is_err());
+        assert!(pin.validate(Kind::Codex).is_err());
         for version in ["", "../1", "1/2", "1\\2", "v1", "1\0"] {
             assert!(validate_version(version).is_err(), "{version:?}");
         }

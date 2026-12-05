@@ -55,8 +55,10 @@ impl Chat {
         launch: Launch,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<()> {
-        let preparing_remote_bundle =
-            launch.config.argv()?[0] == crate::AUTO_CODEX && launch.remote;
+        let preparing_remote_bundle = matches!(
+            launch.config.argv()?[0].as_str(),
+            crate::AUTO_CODEX | crate::AUTO_CLAUDE
+        ) && launch.remote;
         self.file_factory = self.config.native_tools().then(|| launch.factory.clone());
         self.file_wake = self.config.native_tools().then(|| wake.clone());
         self.root = launch.plan.root.clone();
@@ -65,7 +67,7 @@ impl Chat {
             .controller_network_disabled(launch.config.network);
         self.session = Some(Session::start(launch, wake)?);
         self.status = if preparing_remote_bundle {
-            "Preparing Codex on SSH host…"
+            "Preparing agent on SSH host…"
         } else {
             "Starting agent…"
         }

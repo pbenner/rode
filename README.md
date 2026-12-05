@@ -32,6 +32,10 @@ rode --ssh user@host --remote-path '~/project'
 
 Open **Project tools** in the left activity bar for Chat, Terminal, Git, Problems, Tasks, Shared folders and Settings. Close it to restore the full editor canvas; **Detach** and **Detach tab** move tools to separate windows while retaining their sessions. Explorer and Connections sit above it; file transfers and monitoring follow below. Click the RODE logo to show Welcome without closing your project.
 
+Chat offers **Install** and **Sign in** actions for Codex and Claude Code. Login runs
+in a separate terminal on the project host under its current sandbox; follow the
+provider's browser prompts before sending a message. See [agent setup](https://pbenner.github.io/rode/agent-setup/).
+
 Use **Project: Settings and sandbox access** in the command palette for categorised [project settings](https://pbenner.github.io/rode/configuration/#project-settings): code tools, environments, sandbox access, LaTeX and presentations. Each category saves its own changes.
 
 Use **File → New editor window** for another native editor window with its own tabs.
@@ -70,7 +74,7 @@ Hayro. Native [Word](https://pbenner.github.io/rode/word/) and [PowerPoint](http
 also work without Office, LibreOffice or npm. PowerPoint previews use embedded
 fonts first, then installed desktop fonts and the bundled fallback.
 
-Debian/Ubuntu packages are built for release version tags or manually through **Actions → Package Debian → Run workflow**. Build locally with `scripts/build-deb.sh`; see [packaging and installation](https://pbenner.github.io/rode/packaging/).
+Debian/Ubuntu packages are built for release version tags or manually through **Actions → Package Debian → Run workflow**. Build locally with `scripts/build-deb.sh`. Set up Codex separately with **Install Codex** in Agent chat. See [packaging and installation](https://pbenner.github.io/rode/packaging/).
 
 [Documentation](https://pbenner.github.io/rode/) · [Setup](https://pbenner.github.io/rode/getting-started/) · [Agent setup](https://pbenner.github.io/rode/agent-setup/) · [Development and hooks](https://pbenner.github.io/rode/development/) · [Source architecture](https://pbenner.github.io/rode/architecture/)
 

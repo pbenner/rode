@@ -13,7 +13,15 @@ impl Terminal {
     /// Return whether the native window and terminal input widget have focus. Do not call
     /// inside an egui `input`/`memory` lock closure.
     pub fn focused(ctx: &egui::Context) -> bool {
+        Self::project_focused(ctx) || ctx.memory(|m| m.has_focus(Self::login_id()))
+    }
+
+    pub(crate) fn project_focused(ctx: &egui::Context) -> bool {
         ctx.memory(|m| m.has_focus(egui::Id::new("terminal-input")))
+    }
+
+    pub(crate) fn login_id() -> egui::Id {
+        egui::Id::new("agent-login-input")
     }
 
     /// Request terminal input focus after the current egui input barrier permits it.
@@ -28,19 +36,20 @@ impl Terminal {
     /// Prepare shell input before editor shortcuts and widgets handle it.
     /// The caller excludes hidden terminals, dialogs, and open menus.
     pub fn prepare_input(ctx: &egui::Context) {
-        let id = egui::Id::new("terminal-input");
         let escape = ctx.input(|input| input.key_pressed(Key::Escape));
         ctx.memory_mut(|memory| {
-            if memory.has_focus(id) || (escape && memory.had_focus_last_frame(id)) {
-                // egui decides navigation before widgets run, but a fresh focus
-                // request cannot install a filter until the following frame.
-                // Cancel that pending navigation before it reaches any widget.
-                // Escape may already have cleared the terminal's focus.
-                if !memory.has_focus(id) {
-                    memory.request_focus(id);
+            for id in [egui::Id::new("terminal-input"), Self::login_id()] {
+                if memory.has_focus(id) || (escape && memory.had_focus_last_frame(id)) {
+                    // egui decides navigation before widgets run, but a fresh focus
+                    // request cannot install a filter until the following frame.
+                    // Cancel that pending navigation before it reaches any widget.
+                    // Escape may already have cleared the terminal's focus.
+                    if !memory.has_focus(id) {
+                        memory.request_focus(id);
+                    }
+                    memory.move_focus(egui::FocusDirection::None);
+                    memory.set_focus_lock_filter(id, SHELL_KEYS);
                 }
-                memory.move_focus(egui::FocusDirection::None);
-                memory.set_focus_lock_filter(id, SHELL_KEYS);
             }
         });
     }
@@ -59,17 +68,26 @@ impl Terminal {
         font_size: f32,
         palette: Palette,
     ) -> TerminalView {
+        self.ui_with_id(ui, font_size, palette, egui::Id::new("terminal-input"))
+    }
+
+    /// An independent input identity prevents login typing from reaching a
+    /// simultaneously visible project terminal.
+    pub(crate) fn ui_with_id(
+        &mut self,
+        ui: &mut egui::Ui,
+        font_size: f32,
+        palette: Palette,
+        id: egui::Id,
+    ) -> TerminalView {
         let font = FontId::monospace(font_size);
         let char_size =
             ui.fonts_mut(|fonts| Vec2::new(fonts.glyph_width(&font, 'M'), fonts.row_height(&font)));
         let available = ui.available_size();
         let (rect, _) = ui.allocate_exact_size(available.max(Vec2::splat(1.0)), Sense::hover());
-        let response = ui.interact(
-            rect,
-            egui::Id::new("terminal-input"),
-            Sense::click_and_drag(),
-        );
-        if ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
+        let response = ui.interact(rect, id, Sense::click_and_drag());
+        if id == egui::Id::new("terminal-input")
+            && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
             && ui
                 .ctx()
                 .data_mut(|data| data.remove_temp::<bool>(egui::Id::new("terminal-wants-focus")))

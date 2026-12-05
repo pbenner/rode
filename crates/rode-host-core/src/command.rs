@@ -217,6 +217,21 @@ pub fn sandbox_variable<'a>(prefix: &'a [String], name: &str) -> Option<&'a str>
         .last()
 }
 
+/// Whether writes to this path reach an explicitly writable host mount. This
+/// preflight prevents account setup from saving credentials only in a tmpfs.
+/// The sandbox launcher remains responsible for enforcing the actual policy.
+pub fn sandbox_persists_writes(path: &std::path::Path, prefix: &[String]) -> bool {
+    sandbox_options(prefix)
+        .filter(|(flag, _, _)| matches!(*flag, "--bind" | "--ro-bind" | "--tmpfs" | "--rode-deny"))
+        .filter_map(|(flag, _, destination)| {
+            let destination = std::path::Path::new(destination);
+            path.starts_with(destination)
+                .then_some((destination.components().count(), flag == "--bind"))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .is_some_and(|(_, writable)| writable)
+}
+
 fn sandbox_options(prefix: &[String]) -> impl Iterator<Item = (&str, &str, &str)> {
     let mut args = prefix.iter().skip(1);
     std::iter::from_fn(move || {
@@ -227,8 +242,10 @@ fn sandbox_options(prefix: &[String]) -> impl Iterator<Item = (&str, &str, &str)
                 "--bind" | "--ro-bind" | "--setenv" => {
                     return Some((flag, args.next()?.as_str(), args.next()?.as_str()));
                 }
-                "--proc" | "--dev" | "--tmpfs" | "--dir" | "--chdir" | "--rode-home"
-                | "--rode-deny" => {
+                "--tmpfs" | "--rode-deny" => {
+                    return Some((flag, "", args.next()?.as_str()));
+                }
+                "--proc" | "--dev" | "--dir" | "--chdir" | "--rode-home" => {
                     args.next()?;
                 }
                 _ => {}
@@ -246,6 +263,65 @@ mod capture_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_storage_must_be_a_persistent_writable_mount() {
+        let prefix = [
+            "bwrap",
+            "--ro-bind",
+            "/",
+            "/",
+            "--tmpfs",
+            "/home",
+            "--bind",
+            "/state",
+            "/home/me/.codex",
+            "--ro-bind",
+            "/readonly",
+            "/home/me/.codex/readonly",
+            "--tmpfs",
+            "/home/me/.codex/temporary",
+            "--rode-deny",
+            "/home/me/.codex/denied",
+            "--setenv",
+            "LABEL",
+            "--bind",
+            "--",
+            "--bind",
+            "/",
+            "/",
+        ]
+        .map(String::from);
+        for path in ["/home/me/.codex", "/home/me/.codex/auth.json"] {
+            assert!(
+                sandbox_persists_writes(std::path::Path::new(path), &prefix),
+                "{path}"
+            );
+        }
+        for path in [
+            "/home/me/.claude",
+            "/home/me/.codex-other",
+            "/etc",
+            "/home/me/.codex/readonly/auth",
+            "/home/me/.codex/temporary/auth",
+            "/home/me/.codex/denied/auth",
+        ] {
+            assert!(
+                !sandbox_persists_writes(std::path::Path::new(path), &prefix),
+                "{path}"
+            );
+        }
+        for flag in ["--ro-bind", "--bind"] {
+            let prefix = [
+                "bwrap", "--bind", "/old", "/state", flag, "/new", "/state", "--",
+            ]
+            .map(String::from);
+            assert_eq!(
+                sandbox_persists_writes(std::path::Path::new("/state/auth"), &prefix),
+                flag == "--bind"
+            );
+        }
+    }
 
     #[test]
     fn host_command_failures_identify_the_executable_and_keep_silent_exits_informative() {

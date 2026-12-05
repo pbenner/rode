@@ -153,16 +153,15 @@ impl EditorApp {
         {
             return;
         }
-        if self.terminal_any_visible()
-            && self.tool_viewport(ToolTab::Terminal) == ctx.viewport_id()
-            && self.dialog == Dialog::None
-            && !egui::Popup::is_any_open(ctx)
-        {
+        let terminal_visible = (self.terminal_any_visible()
+            && self.tool_viewport(ToolTab::Terminal) == ctx.viewport_id())
+            || (self.agents.login_open()
+                && self.panel_visible(Panel::Agent)
+                && self.tool_viewport(ToolTab::Panel(Panel::Agent)) == ctx.viewport_id());
+        if terminal_visible && self.dialog == Dialog::None && !egui::Popup::is_any_open(ctx) {
             Terminal::prepare_input(ctx);
         }
-        let terminal_focus = Terminal::focused(ctx)
-            && self.terminal_any_visible()
-            && self.tool_viewport(ToolTab::Terminal) == ctx.viewport_id();
+        let terminal_focus = Terminal::focused(ctx) && terminal_visible;
         let consume = |mods, key| ctx.input_mut(|i| i.consume_key(mods, key));
         if consume(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::P) {
             self.set_dialog(Dialog::Commands);

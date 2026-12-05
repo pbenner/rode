@@ -274,6 +274,8 @@ def select_provider(preferences, provider):
         lambda: agent_preferences(preferences).get("provider") == provider,
         f"Provider {provider!r} was not selected",
     )
+    if provider in {"codex", "claude"}:
+        click_control("agent-settings")
     field = {
         "codex": "agent-codex-executable",
         "local": "agent-local-model",
@@ -775,13 +777,14 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             saved_acp = agent_preferences(preferences)["acp_options"].copy()
             before = len(rpc(root))
             select_provider(preferences, "claude")
-            replace_control("agent-claude-executable", "./agent.py")
+            replace_control("agent-claude-executable", " ./agent.py ")
             wait_for(
-                lambda: agent_preferences(preferences).get("claude_program") == "./agent.py",
+                lambda: agent_preferences(preferences).get("claude_program") == " ./agent.py ",
                 "Claude adapter setting was not saved",
             )
             assert len(rpc(root)) == before, "Selecting Claude started an agent"
             close_settings("agent-claude-executable")
+            absent("agent-runtime-setup")
             send(root, "claude-provider")
             initialized = next(m for m in reversed(rpc(root)) if m.get("method") == "initialize")
             assert initialized["params"]["protocolVersion"] == 1

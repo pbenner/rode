@@ -95,8 +95,10 @@ impl Client {
                     // Project environment providers may evaluate code from editable files.
                     plan.environment.mise = false;
                 }
-                let executable = if argv[0] == crate::bundled::AUTO_CODEX {
+                let executable = if let Some(runtime) = crate::bundled::Kind::from_marker(&argv[0])
+                {
                     let (program, prefix) = crate::bundled::prepare(
+                        runtime,
                         &plan,
                         launch.remote.as_ref(),
                         &preparing.cancelled,

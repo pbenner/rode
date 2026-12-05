@@ -20,6 +20,7 @@ from ui_harness import (
     ARTIFACTS,
     BINARY,
     close_window,
+    delayed_input,
     fixture_directory,
     fixture_environment,
     key,
@@ -123,10 +124,15 @@ def run():
                 # then move to the next root file.
                 nav("h")
                 ui.control("pane-Explorer", focused=True)
-                key("Left")
-                key("Left")
-                key("Down")
+                # In stress mode these arrive together, immediately after the
+                # focus handoff. Receipts alone do not prove the tree kept focus.
+                with delayed_input(process):
+                    key("Left")
+                    key("Left")
+                    key("Down")
                 ui.control("explorer-selected:" + str(first))
+                ui.control("pane-Explorer", focused=True)
+                ui.absent("explorer-row:" + str(nested))
                 key("Return")
                 append(ui, first, "first-edit\n")
                 # File suggestion selection, not just the first matching entry.

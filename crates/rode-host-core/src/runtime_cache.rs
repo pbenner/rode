@@ -13,11 +13,15 @@ use std::{
 
 /// Shared release metadata and immutable cache identity for desktop and host.
 pub mod pins;
-use pins::{Notice, Target, valid_sha256, validate_version};
+use pins::{Kind, Notice, Target, valid_sha256, validate_version};
 
 #[derive(Deserialize)]
 struct Specification {
     action: String,
+    #[serde(default)]
+    runtime: Kind,
+    #[serde(default)]
+    program: String,
     #[serde(default)]
     version: String,
     #[serde(default)]
@@ -29,8 +33,11 @@ struct Specification {
 }
 #[derive(Serialize)]
 struct Reply {
+    runtime: Kind,
     architecture: &'static str,
     platform: &'static str,
+    home: Option<String>,
+    config_directory: Option<String>,
     installed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     executable: Option<String>,
@@ -55,7 +62,7 @@ fn private_directory(path: &Path, create: bool) -> Result<bool> {
         metadata.is_dir()
             && metadata.uid() == unsafe { libc::geteuid() }
             && metadata.mode() & 0o077 == 0,
-        "Unsafe Codex cache directory"
+        "Unsafe agent runtime cache directory"
     );
     Ok(true)
 }
@@ -78,7 +85,7 @@ fn verified(path: &Path, size: Option<u64>, digest: &str) -> Result<bool> {
             && metadata.mode() & 0o022 == 0
             && metadata.len() <= limit
             && size.is_none_or(|n| n == metadata.len()),
-        "Unsafe Codex runtime file"
+        "Unsafe runtime file"
     );
     let mut hash = Sha256::new();
     let mut input = file.take(limit + 1);
@@ -90,16 +97,24 @@ fn verified(path: &Path, size: Option<u64>, digest: &str) -> Result<bool> {
             break;
         }
         total += n as u64;
-        ensure!(total <= limit, "Cached Codex exceeds its pinned size");
+        ensure!(
+            total <= limit,
+            "Cached agent runtime exceeds its pinned size"
+        );
         hash.update(&buffer[..n]);
     }
     ensure!(
         format!("{:x}", hash.finalize()) == digest,
-        "Cached Codex failed its SHA-256 check"
+        "Cached agent runtime failed its SHA-256 check"
     );
     Ok(true)
 }
-fn cached(levels: &[PathBuf], target: &Target, notices: &[Notice]) -> Result<bool> {
+fn cached(
+    runtime_kind: Kind,
+    levels: &[PathBuf],
+    target: &Target,
+    notices: &[Notice],
+) -> Result<bool> {
     for path in levels {
         if !private_directory(path, false)? {
             return Ok(false);
@@ -107,7 +122,7 @@ fn cached(levels: &[PathBuf], target: &Target, notices: &[Notice]) -> Result<boo
     }
     let runtime = levels.last().context("Missing runtime directory")?;
     let expected: BTreeSet<_> = target
-        .artifacts()
+        .artifacts(runtime_kind)
         .iter()
         .map(|(name, _, _)| (*name).to_owned())
         .chain(notices.iter().map(|n| n.file.clone()))
@@ -120,32 +135,54 @@ fn cached(levels: &[PathBuf], target: &Target, notices: &[Notice]) -> Result<boo
                 .map_err(|_| anyhow::anyhow!("Invalid runtime filename"))
         })
         .collect::<Result<BTreeSet<_>>>()?;
-    ensure!(actual == expected, "Unexpected Codex runtime files");
-    for (name, size, digest) in target.artifacts() {
+    ensure!(actual == expected, "Unexpected runtime files");
+    for (name, size, digest) in target.artifacts(runtime_kind) {
         ensure!(
             verified(&runtime.join(name), Some(size), digest)?,
-            "Missing cached Codex executable"
+            "Missing cached agent runtime executable"
         );
         ensure!(
             fs::metadata(runtime.join(name))?.mode() & 0o111 != 0,
-            "Cached Codex is not executable"
+            "Cached agent runtime is not executable"
         );
     }
     for notice in notices {
         ensure!(
             verified(&runtime.join(&notice.file), None, &notice.sha256)?,
-            "Missing cached Codex notice"
+            "Missing cached agent runtime notice"
         );
     }
     Ok(true)
 }
 fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
+    let runtime_kind = spec.runtime;
+    ensure!(
+        spec.program.len() <= 4096 && !spec.program.contains('\0'),
+        "Invalid runtime executable"
+    );
+    let program = if spec.program.is_empty() {
+        runtime_kind.program()
+    } else {
+        &spec.program
+    };
     let mut reply = Reply {
+        runtime: runtime_kind,
         architecture: std::env::consts::ARCH,
         platform: std::env::consts::OS,
-        installed: crate::sandbox::find_program("codex")
+        home: std::env::var("HOME").ok(),
+        config_directory: std::env::var(match runtime_kind {
+            Kind::Codex => "CODEX_HOME",
+            Kind::Claude => "CLAUDE_CONFIG_DIR",
+        })
+        .ok(),
+        installed: crate::sandbox::find_program(program)
             .or_else(|| {
-                let path = crate::files::expand_home("~/.local/bin/codex");
+                let candidate = if spec.program.is_empty() {
+                    format!("~/.local/bin/{}", runtime_kind.program())
+                } else {
+                    program.to_owned()
+                };
+                let path = crate::files::expand_home(&candidate);
                 path.metadata()
                     .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
                     .then_some(path)
@@ -159,7 +196,7 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
     }
     ensure!(
         matches!(spec.action.as_str(), "probe" | "install"),
-        "Invalid Codex deployment action"
+        "Invalid agent runtime deployment action"
     );
     let target = match spec
         .targets
@@ -168,11 +205,13 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
     {
         Some(target) => target,
         None if spec.action == "probe" => return Ok(reply),
-        None => anyhow::bail!("This host needs a configured Codex executable for its architecture"),
+        None => anyhow::bail!(
+            "This host needs a configured agent runtime executable for its architecture"
+        ),
     };
     validate_version(&spec.version)?;
-    target.validate()?;
-    ensure!(spec.notices.len() <= 32, "Too many Codex notices");
+    target.validate(runtime_kind)?;
+    ensure!(spec.notices.len() <= 32, "Too many agent runtime notices");
     let mut names = BTreeSet::new();
     for notice in &spec.notices {
         ensure!(
@@ -180,33 +219,48 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
                 && notice.file.len() <= 255
                 && !notice.file.contains(['/', '\\', '\0'])
                 && !matches!(notice.file.as_str(), "." | ".." | "manifest.json")
-                && !target.artifacts().iter().any(|(n, _, _)| *n == notice.file)
+                && !target
+                    .artifacts(runtime_kind)
+                    .iter()
+                    .any(|(n, _, _)| *n == notice.file)
                 && valid_sha256(&notice.sha256)
                 && names.insert(&notice.file),
-            "Invalid Codex notice filename or pin"
+            "Invalid agent runtime notice filename or pin"
         );
     }
     let base = crate::files::expand_home(
-        &std::env::var("RODE_CODEX_CACHE").unwrap_or_else(|_| "~/.cache/rode/codex".into()),
+        &std::env::var(runtime_kind.cache_env())
+            .unwrap_or_else(|_| format!("~/.cache/rode/{}", runtime_kind.id())),
     );
-    ensure!(base.is_absolute(), "Codex cache path must be absolute");
-    crate::paths::trusted_ancestors(&base).context("Unsafe Codex cache directory ancestors")?;
+    ensure!(
+        base.is_absolute(),
+        "agent runtime cache path must be absolute"
+    );
+    crate::paths::trusted_ancestors(&base)
+        .context("Unsafe agent runtime cache directory ancestors")?;
     let version = base.join(&spec.version);
     let folder = version.join(std::env::consts::ARCH);
-    let key = target.cache_key()?;
+    let key = target.cache_key(runtime_kind)?;
     let runtime = folder.join(&key);
     let levels = [base.clone(), version, folder.clone(), runtime.clone()];
-    reply.executable = Some(runtime.join("codex").to_string_lossy().into_owned());
-    reply.cached = Some(cached(&levels, target, &spec.notices)?);
+    reply.executable = Some(
+        runtime
+            .join(runtime_kind.program())
+            .to_string_lossy()
+            .into_owned(),
+    );
+    reply.cached = Some(cached(runtime_kind, &levels, target, &spec.notices)?);
     if spec.action == "probe" {
         return Ok(reply);
     }
-    let parent = base.parent().context("Missing Codex cache parent")?;
+    let parent = base
+        .parent()
+        .context("Missing agent runtime cache parent")?;
     fs::create_dir_all(parent)?;
     let metadata = parent.metadata()?;
     ensure!(
         metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o022 == 0,
-        "Unsafe Codex cache parent"
+        "Unsafe agent runtime cache parent"
     );
     for directory in &levels[..3] {
         private_directory(directory, true)?;
@@ -225,7 +279,7 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
             && metadata.uid() == unsafe { libc::geteuid() }
             && metadata.nlink() == 1
             && metadata.mode() & 0o077 == 0,
-        "Unsafe Codex deployment lock"
+        "Unsafe agent runtime deployment lock"
     );
     crate::locking::lock_with_timeout(&lock, std::time::Duration::from_secs(30), || {
         crate::command::CANCELLED.load(std::sync::atomic::Ordering::Acquire)
@@ -235,7 +289,7 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
         .tempdir_in(&folder)?;
     let staged_runtime = stage.path().join("runtime");
     private_directory(&staged_runtime, true)?;
-    for (name, size, digest) in target.artifacts() {
+    for (name, size, digest) in target.artifacts(runtime_kind) {
         let mut output = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -247,11 +301,11 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
         while remaining > 0 {
             ensure!(
                 !crate::command::CANCELLED.load(std::sync::atomic::Ordering::Acquire),
-                "Codex deployment cancelled"
+                "agent runtime deployment cancelled"
             );
             let capacity = remaining.min(buffer.len() as u64) as usize;
             let n = input.read(&mut buffer[..capacity])?;
-            ensure!(n > 0, "Incomplete Codex transfer");
+            ensure!(n > 0, "Incomplete agent runtime transfer");
             output.write_all(&buffer[..n])?;
             hash.update(&buffer[..n]);
             remaining -= n as u64;
@@ -259,22 +313,22 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
         output.sync_all()?;
         ensure!(
             format!("{:x}", hash.finalize()) == digest,
-            "Codex transfer failed its pinned size/SHA-256 check: {name}"
+            "agent runtime transfer failed its pinned size/SHA-256 check: {name}"
         );
         output.set_permissions(fs::Permissions::from_mode(0o755))?;
     }
     ensure!(
         input.read(&mut [0])? == 0,
-        "Codex transfer exceeds its pinned size"
+        "agent runtime transfer exceeds its pinned size"
     );
     for notice in &spec.notices {
         let text = spec
             .notice_data
             .get(&notice.file)
-            .context("Missing Codex notice content")?;
+            .context("Missing agent runtime notice content")?;
         ensure!(
             text.len() <= 1024 * 1024 && crate::files::digest(text.as_bytes()) == notice.sha256,
-            "Codex notice failed its SHA-256 check"
+            "agent runtime notice failed its SHA-256 check"
         );
         let mut file = OpenOptions::new()
             .write(true)
@@ -284,8 +338,8 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
     }
-    if !cached(&levels, target, &spec.notices)? {
-        ensure!(!runtime.try_exists()?, "Unexpected Codex runtime directory");
+    if !cached(runtime_kind, &levels, target, &spec.notices)? {
+        ensure!(!runtime.try_exists()?, "Unexpected runtime directory");
         fs::rename(&staged_runtime, &runtime)?;
         crate::locking::open_directory(&folder)?.sync_all()?;
     }

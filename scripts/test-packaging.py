@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Check component independence without compilers, network access or package installation."""
+"""Check Debian packaging and user runtime setup without compilers, network access or installation."""
 
-import argparse
 import contextlib
 import hashlib
 import io
@@ -383,7 +382,7 @@ class UserRuntime(unittest.TestCase):
             self.assertFalse((root / "user data").exists())
 
 
-class Components(unittest.TestCase):
+class DebianPackage(unittest.TestCase):
     def test_incompatible_helper_is_rejected_before_package_assembly(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -425,7 +424,7 @@ class Components(unittest.TestCase):
             self.assertFalse((root / "target/debian").exists())
 
     def test_editor_does_not_consult_codex_or_download_a_runtime(self):
-        """Even a tree with no Codex manifest must assemble the core component."""
+        """The default build must assemble the editor even when no Codex manifest exists."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "README.md").write_text("editor")
@@ -486,10 +485,16 @@ class Components(unittest.TestCase):
                     write_package=write_package,
                 ),
                 patch.object(
-                    sys, "argv", ["build-deb.py", "--skip-build", "--shlibs-depends", "libc6"]
+                    sys,
+                    "argv",
+                    [
+                        "build-deb.py",
+                        "--skip-build",
+                        "--shlibs-depends",
+                        "libc6",
+                    ],
                 ),
                 patch("shutil.which", return_value="/build-tool"),
-                patch("runpy.run_path", side_effect=AssertionError("Core must not prepare Codex")),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 BUILDER["main"]()
@@ -519,22 +524,6 @@ class Components(unittest.TestCase):
                     BUILDER["main"]()
             self.assertEqual(legacy.read_bytes(), b"stale pre-migration helper")
             self.assertFalse((root / "target/debian").exists())
-
-    def test_missing_codex_target_fails_only_the_explicit_runtime_component(self):
-        """An unsupported runtime target must not run Cargo or download anything."""
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "packaging").mkdir()
-            (root / "packaging/codex.json").write_text('{"version":"9.0.0","targets":{}}')
-            scope = BUILDER["package_codex"].__globals__
-            with (
-                patch.dict(scope, ROOT=root, output=lambda *_a: "amd64"),
-                patch("runpy.run_path", side_effect=AssertionError("No download")),
-            ):
-                with self.assertRaisesRegex(
-                    ValueError, "build the editor without --component codex"
-                ):
-                    BUILDER["package_codex"](argparse.Namespace())
 
 
 if __name__ == "__main__":

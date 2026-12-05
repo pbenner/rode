@@ -89,6 +89,22 @@ pub(crate) fn explain_error(
         } else {
             "The project sandbox blocks network access for this agent, including connections to localhost. If it requires a model or authentication connection, choose Access → Agent networking → Model connection only to keep commands offline, then start a new chat. Alternatively, enable Allow network access in the project sandbox settings and apply them. The offline policy is additional context; the original error above may have another cause."
         }
+    } else if matches!(provider, Provider::Claude | Provider::Codex)
+        && [
+            "authentication required",
+            "not logged in",
+            "please log in",
+            "unauthorized",
+            "invalid api key",
+        ]
+        .iter()
+        .any(|needle| error.to_ascii_lowercase().contains(needle))
+    {
+        if provider == Provider::Claude {
+            "Installing Claude Code does not sign in. Use Sign in to Claude Code in Chat on this project host, then retry or Recover agent. If you already signed in, check that the sandbox can read and write your Claude configuration paths (normally ~/.claude and ~/.claude.json), or that your configured API key reaches this host. RODE does not copy desktop credentials to SSH hosts."
+        } else {
+            "Installing Codex does not sign in. Use Sign in to Codex in Chat on this project host, then retry or Recover agent. SSH sign-in uses a device code. If you already signed in, check that the sandbox can read and write CODEX_HOME (normally ~/.codex), or that your configured API credentials reach this host. RODE does not copy desktop credentials to SSH hosts."
+        }
     } else {
         let message = error
             .strip_prefix("Agent: ")
@@ -172,9 +188,8 @@ mod tests {
         assert!(online.contains("CA certificate"));
         assert!(!online.contains("sandbox blocks network"));
         for error in [
-            "unauthorized",
             "unrelated failure",
-            "workspace routing discovery unauthorized (401)",
+            "workspace routing discovery connection reset",
         ] {
             assert_eq!(explain_error(Provider::Codex, false, error, 2048), error);
         }
@@ -187,6 +202,35 @@ mod tests {
             ),
             "workspace routing discovery failed"
         );
+    }
+
+    #[test]
+    fn account_errors_offer_project_host_sign_in_for_built_in_providers_only() {
+        for error in [
+            "Agent: Authentication required",
+            "Not logged in",
+            "unauthorized (401)",
+            "Invalid API key",
+        ] {
+            for (provider, name) in [
+                (Provider::Claude, "Claude Code"),
+                (Provider::Codex, "Codex"),
+            ] {
+                let text = explain_error(provider, false, error, 2048);
+                assert!(text.starts_with(error));
+                assert!(text.contains(&format!("Sign in to {name}")));
+                assert!(text.contains("project host"));
+                assert!(text.contains("sandbox"));
+                assert!(text.len() <= 2048);
+            }
+            for provider in [Provider::Local, Provider::Acp] {
+                assert_eq!(explain_error(provider, false, error, 2048), error);
+            }
+        }
+        let error = "Authentication required ".to_owned() + &"界".repeat(4096);
+        let text = explain_error(Provider::Claude, false, &error, 1024);
+        assert!(text.len() <= 1024);
+        assert!(text.contains("Sign in to Claude Code"));
     }
 
     #[test]

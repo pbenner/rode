@@ -200,7 +200,7 @@ messages. This avoids a dynamic Rust ABI and separates domain code from the
 editor, at the cost of startup and protocol supervision. Execution scope and
 permissions still belong to the host. See [extension contracts](extensions.md).
 
-The optional native Codex runtime is separately packaged and pinned. Explicit
+The optional native Codex and Claude runtimes are managed separately and pinned. Explicit
 installation verifies its artifacts; ordinary startup does not download a missing
 runtime. SSH deployment copies verified executables into a private immutable
 cache. See [packaging](packaging.md).

@@ -1,4 +1,5 @@
 //! Project-host preparation and transport for the shared headless agent controller.
+pub(crate) mod authentication;
 pub mod background;
 pub mod controls;
 pub mod history;

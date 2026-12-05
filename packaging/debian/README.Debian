@@ -10,9 +10,10 @@ and persistent local/SSH sessions. General host operations do not require
 Python. Python interpreter inspection and Jupyter features retain their own
 dependencies. Optional tools must be installed on the project host.
 
-Codex is optional: install the separate rode-codex package, or configure an
-existing executable in Agent settings. The editor package never downloads a
-Codex runtime. No VS Code, Node.js or npm is needed for the optional runtime.
+Codex is optional: click Install Codex in Agent chat, or configure an existing
+executable in Agent settings. The installer downloads a verified runtime into
+your user data directory without root access. Package installation never
+downloads Codex. No VS Code, Node.js or npm is needed for the managed runtime.
 Sign in with `rode --codex login`; agent settings default to auto discovery.
 SSH chat can copy the matching optional runtime into a private project-host
 cache on first use, and runs its tools under the project sandbox.

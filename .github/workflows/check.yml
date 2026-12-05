@@ -272,4 +272,4 @@ jobs:
     uses: ./.github/workflows/package.yml
     with:
       maintainer: 'RODE CI <ci@example.invalid>'
-      build_codex: false
+      check_codex: false

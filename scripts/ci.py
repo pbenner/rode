@@ -91,6 +91,7 @@ CONTEXT_ENV = (
     "RODE_TEST_SLOW_UI",
     "RODE_TEST_JOBS",
     "RUST_TEST_THREADS",
+    "RODE_INSTALL_UI_PROVIDER",
     "RODE_PPTX_UI_CASE",
     "RODE_DOCX_UI_CASE",
 )
@@ -164,7 +165,12 @@ SUITES = {
         ui("desktop-lifetime"),
         ui("agent-undo"),
     ],
-    "terminals": [ui("sessions"), ui("slurm"), ui("codex-install")],
+    "terminals": [
+        ui("sessions"),
+        ui("slurm"),
+        ui("agent-install"),
+        ui("agent-install", RODE_INSTALL_UI_PROVIDER="claude"),
+    ],
     "ssh": [
         rust("native_host"),
         (

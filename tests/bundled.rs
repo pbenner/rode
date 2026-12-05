@@ -31,7 +31,10 @@ fn private_directories(path: &Path) {
 
 fn call(root: &Path, spec: &Value, input: Vec<u8>) -> project::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rode-sessiond"));
-    command.arg("--runtime-cache").env("RODE_CODEX_CACHE", root);
+    command
+        .arg("--runtime-cache")
+        .env("RODE_CODEX_CACHE", root)
+        .env("RODE_CLAUDE_CACHE", root);
     let mut bytes = serde_json::to_vec(spec).unwrap();
     bytes.push(b'\n');
     bytes.extend(input);
@@ -47,6 +50,40 @@ fn fixture() -> (tempfile::TempDir, Vec<u8>, Value) {
         "notices":[{"file":"LICENSE","sha256":files::digest(b"fixture license\n")}],
         "notice_data":{"LICENSE":"fixture license\n"}});
     (root, bytes, spec)
+}
+
+#[test]
+fn claude_cache_deploys_the_adapter_and_cli_without_reusing_codex_or_accepting_foreign_helpers() {
+    let (root, bytes, mut spec) = fixture();
+    let old: Value =
+        serde_json::from_str(&call(root.path(), &spec, bytes.clone()).checked().unwrap()).unwrap();
+    spec["runtime"] = "claude".into();
+    for arch in ["x86_64", "aarch64"] {
+        spec["targets"][arch]["helpers"] =
+            json!({"claude": {"size":bytes.len(), "sha256":files::digest(&bytes)}});
+    }
+    let payload = [bytes.as_slice(), bytes.as_slice()].concat();
+    let installed: Value =
+        serde_json::from_str(&call(root.path(), &spec, payload.clone()).checked().unwrap())
+            .unwrap();
+    assert_eq!(installed["runtime"], "claude");
+    let executable = Path::new(installed["executable"].as_str().unwrap());
+    assert!(executable.ends_with("claude-agent-acp"));
+    assert_ne!(installed["executable"], old["executable"]);
+    assert_eq!(
+        fs::read(executable.with_file_name("claude")).unwrap(),
+        bytes
+    );
+    spec["action"] = "probe".into();
+    let ready: Value =
+        serde_json::from_str(&call(root.path(), &spec, vec![]).checked().unwrap()).unwrap();
+    assert_eq!(ready["cached"], true);
+    for arch in ["x86_64", "aarch64"] {
+        spec["targets"][arch]["helpers"]["codex-code-mode-host"] =
+            json!({"size":bytes.len(), "sha256":files::digest(&bytes)});
+    }
+    assert!(!call(root.path(), &spec, vec![]).success());
+    assert!(executable.is_file());
 }
 
 #[test]
@@ -171,7 +208,7 @@ fn streamed_cache_is_atomic_reusable_and_shared_between_concurrent_clients() {
     .unwrap();
     let output = call(&cache, &probe, vec![]);
     assert!(!output.success());
-    assert!(output.stderr.contains("Unexpected Codex runtime files"));
+    assert!(output.stderr.contains("Unexpected runtime files"));
 }
 
 #[test]
@@ -244,7 +281,11 @@ fn cache_symlinks_and_modified_executables_are_rejected() {
     symlink(&victim, &cache).unwrap();
     let output = call(&cache, &spec, bytes.clone());
     assert!(!output.success());
-    assert!(output.stderr.contains("Unsafe Codex cache directory"));
+    assert!(
+        output
+            .stderr
+            .contains("Unsafe agent runtime cache directory")
+    );
     assert_eq!(
         fs::read_to_string(victim.join("keep")).unwrap(),
         "untouched"
@@ -355,7 +396,7 @@ fn user_runtime_discovery_rejects_a_writable_ancestor_before_execution() {
 }
 
 #[test]
-fn optional_package_selects_its_own_pinned_version_without_an_editor_rebuild() {
+fn runtime_manifest_selects_its_own_pinned_version_without_an_editor_rebuild() {
     let root = private_fixture();
     let bin = root.path().join("usr/bin");
     private_directories(&bin);
@@ -396,7 +437,7 @@ fn optional_package_selects_its_own_pinned_version_without_an_editor_rebuild() {
     let output = project::run(command, vec![], Duration::from_secs(5)).unwrap();
     assert!(!output.success());
     assert!(
-        output.stderr.contains("Invalid Codex runtime version"),
+        output.stderr.contains("Invalid runtime version"),
         "{}",
         output.stderr
     );
@@ -449,7 +490,7 @@ fn cargo_installed_editors_find_user_runtimes_and_reject_damaged_selectors() {
             invoke().checked().unwrap().trim(),
             "optional-runtime-fixture"
         );
-        // A per-user installation has the same fail-closed manifest policy as a package.
+        // Per-user and portable runtimes share the same fail-closed manifest policy.
         fs::set_permissions(
             base.join("manifest.json"),
             fs::Permissions::from_mode(0o666),
@@ -458,7 +499,7 @@ fn cargo_installed_editors_find_user_runtimes_and_reject_damaged_selectors() {
         let output = invoke();
         assert!(!output.success());
         assert!(
-            output.stderr.contains("Unsafe Codex runtime manifest"),
+            output.stderr.contains("Unsafe runtime manifest"),
             "{}",
             output.stderr
         );
@@ -499,11 +540,7 @@ fn a_missing_runtime_architecture_preserves_installed_codex_fallback() {
         .env("HOME", root.path());
     let output = project::run(command, vec![], Duration::from_secs(5)).unwrap();
     assert!(!output.success());
-    assert!(
-        output.stderr.contains("optional rode-codex"),
-        "{}",
-        output.stderr
-    );
+    assert!(output.stderr.contains("Install Codex"), "{}", output.stderr);
 }
 
 #[test]

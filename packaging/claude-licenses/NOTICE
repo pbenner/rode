@@ -1,0 +1,13 @@
+Claude runtime for RODE
+
+The claude-agent-acp adapter is provided by Agent Client Protocol contributors
+under Apache-2.0; see LICENSE. Source and pinned release:
+https://github.com/agentclientprotocol/claude-agent-acp/tree/v0.115.0
+
+The adjacent Claude Code executable is provided by Anthropic and is not
+licensed under the adapter license. Its use is governed by Anthropic's terms:
+https://code.claude.com/docs/en/legal-and-compliance
+
+RODE downloads this upstream runtime only after an explicit Install action.
+RODE packages do not contain or redistribute its executables. Authentication
+and any required subscription remain managed by the user.

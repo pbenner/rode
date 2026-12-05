@@ -16,6 +16,7 @@ use crate::keyboard::text_submit;
 #[cfg(test)]
 use serde_json::json;
 pub(super) mod attachments;
+mod authentication;
 mod background;
 mod clipboard;
 mod composer;
@@ -71,6 +72,7 @@ pub(super) struct Agents {
     history_scope: agent::history::Scope,
     history_delete: Option<history::Delete>,
     runtime: runtime::Runtime,
+    authentication: authentication::State,
     running: background::Running,
     retired: Vec<Chat>,
     attaching: bool,
@@ -118,6 +120,7 @@ impl Agents {
             history_scope: agent::history::Scope::Project,
             history_delete: None,
             runtime: runtime::Runtime::default(),
+            authentication: authentication::State::default(),
             running: Default::default(),
             retired: vec![],
             attaching: false,

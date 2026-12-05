@@ -32,7 +32,7 @@ Linux x86_64 is the locally validated platform. Treat arm64, particular desktop 
 1. Set the intended version in `Cargo.toml`, review workspace package versions and keep `Cargo.lock` consistent. Package versions, helper API revisions and host/session protocol versions are separate contracts; change compatibility revisions only when their documented contracts require it.
 2. Supply a real **DEB_MAINTAINER** identity before redistribution. Full CI uses an explicitly marked test identity; its package artifact is validation output.
 3. Build on the oldest desktop distribution being supported. Run the [Debian package validation](packaging.md#validation), including extracted GUI startup and a real helper-owned shell. `--skip-build` requires the current standalone static helper or an explicit `--helper` path; it must not pick a stale executable.
-4. If distributing the optional agent runtime, validate it separately and check that the core editor also works without it. Include complete notices and verify the final artifact checksums.
+4. Validate the managed Codex and Claude runtimes and user installer separately, and check that the editor package works without a runtime. Preserve complete runtime notices and verify the final artifact checksums.
 5. Tag only the validated commit. The package workflow requires a tag equal to `v` plus the root package version. Tagging triggers package construction; publishing a GitHub Release and installing packages remain explicit actions.
 
 Record the commit, toolchain, build distribution, test results, checksums and unverified environments with the release notes. Preserve logs and screenshots needed to investigate a later regression.
