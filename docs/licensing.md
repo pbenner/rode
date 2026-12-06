@@ -100,6 +100,31 @@ The explicit **Install Codex** action downloads the unmodified native Codex exec
 
 The editor embeds the pin and these notice snapshots so user installation works without a source checkout; the installer writes complete verified notices beside the downloaded executable. Native HTTP/TLS and archive handling use Rust dependencies covered by the distribution's dependency notices, with no external downloader or extraction command required.
 
+## Background pictures
+
+The optional background presets retain their own rights status:
+
+- [Pine Trees, right-hand screen](https://commons.wikimedia.org/wiki/File:Hasegawa_Tohaku_-_Pine_Trees_(Sh%C5%8Drin-zu_by%C5%8Dbu)_-_right_hand_screen.jpg),
+  Hasegawa Tōhaku, Tokyo National Museum: public-domain painting and faithful
+  two-dimensional reproduction, as recorded by Wikimedia Commons (PD-Art).
+- [Storm below Mount Fuji](https://www.metmuseum.org/art/collection/search/36492),
+  Katsushika Hokusai, The Met, Rogers Fund, 1914, JP11: public-domain artwork,
+  released through the museum's [CC0 Open Access programme](https://www.metmuseum.org/hubs/open-access).
+- [Time lapse red car light](https://commons.wikimedia.org/wiki/File:Time_lapse_red_car_light_(Unsplash).jpg)
+  (preset **Red Road**), Nicholas Ruggeri, 2016, and
+  [Urban light trails](https://commons.wikimedia.org/wiki/File:Urban_light_trails_(Unsplash).jpg),
+  Verne Ho, 2015: historical CC0 releases recorded by Wikimedia Commons,
+  published before Unsplash changed its licence in June 2017. Their inclusion
+  relies on those CC0 releases, not the current Unsplash licence.
+
+The [asset notice](../packaging/licenses/backgrounds-NOTICE) records source and
+download URLs, dimensions, sizes and SHA-256 hashes. The
+[CC0 legal text](../packaging/licenses/backgrounds-CC0-1.0) is retained separately.
+Both are embedded in `rode --theme-licenses` and included by the Debian notice
+collector. No creator or museum endorsement is implied. Files retain their
+source colours; RODE only scales and centre-crops them for display. Presets are
+disabled by default and need no runtime downloads.
+
 ## Future artwork changes
 
 Keep the native icon style, record sources for imported or adapted artwork, retain the exact upstream license and required credits, and check trademark conditions separately. Do not trace vendor icons or copy SVG paths into Rust and label them MIT merely because the representation changed. Prefer independently designed generic symbols over product logos. Review both source artwork and published screenshots when replacing an asset with uncertain provenance.

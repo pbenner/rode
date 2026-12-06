@@ -1,0 +1,58 @@
+RODE optional background pictures
+Reviewed and retrieved: 2026-12-06
+
+These assets retain their individual public-domain/CC0 status; the repository MIT
+license does not replace it. Credits do not imply endorsement. Full CC0 legal
+code accompanies this notice in backgrounds-CC0-1.0 (source:
+https://creativecommons.org/publicdomain/zero/1.0/legalcode.en).
+No images are downloaded at runtime. RODE centre-crops at display time; bundled
+files retain their source colours and pixels.
+
+Pine Trees (right-hand screen)
+Asset: assets/backgrounds/pine-trees.jpg
+Creator/collection: Hasegawa Tohaku (1539-1610), 16th century. Tokyo National Museum.
+Rights: Public domain artwork and faithful two-dimensional reproduction (PD-Art / Public Domain Mark 1.0).
+Source: https://commons.wikimedia.org/wiki/File:Hasegawa_Tohaku_-_Pine_Trees_(Sh%C5%8Drin-zu_by%C5%8Dbu)_-_right_hand_screen.jpg
+Download: https://thumb.wikimedia.org/wikipedia/commons/thumb/2/23/Hasegawa_Tohaku_-_Pine_Trees_%28Sh%C5%8Drin-zu_by%C5%8Dbu%29_-_right_hand_screen.jpg/3840px-Hasegawa_Tohaku_-_Pine_Trees_%28Sh%C5%8Drin-zu_by%C5%8Dbu%29_-_right_hand_screen.jpg
+License/status: https://creativecommons.org/publicdomain/mark/1.0/
+Dimensions: 3840 x 1797
+Bytes: 1256098
+SHA-256: 446732ab4d5b4d521173e89045679e8b21c7be1096d710ac7c5895a302db0634
+Notes: Unmodified Wikimedia 3840-pixel thumbnail of the faithful reproduction. The Public Domain Mark describes status; it is not a CC0 dedication.
+
+Storm below Mount Fuji (Sanka no haku u), from Thirty-six Views of Mount Fuji
+Asset: assets/backgrounds/storm-below-fuji.jpg
+Creator/collection: Katsushika Hokusai (1760-1849), ca. 1830-32. The Metropolitan Museum of Art, Rogers Fund, 1914, JP11.
+Rights: Public domain artwork; museum Open Access image under CC0 1.0.
+Source: https://www.metmuseum.org/art/collection/search/36492
+Download: https://images.metmuseum.org/CRDImages/as/original/DP140976.jpg
+License/status: https://creativecommons.org/publicdomain/zero/1.0/
+Dimensions: 1969 x 1336
+Bytes: 2037156
+SHA-256: 5eecfe6970d0cc223a67e4f9dffc25fcd08053e2a0e310cf8fe5538a793d16d5
+Notes: Unmodified original JPEG. The museum API marks object 36492 isPublicDomain=true; Open Access policy: https://www.metmuseum.org/hubs/open-access
+
+Time lapse red car light (RODE preset: Red Road)
+Asset: assets/backgrounds/red-road.jpg
+Creator/collection: Nicholas Ruggeri, 2016-06-08.
+Rights: CC0 1.0 (original Unsplash release before 2017-06-05).
+Source: https://commons.wikimedia.org/wiki/File:Time_lapse_red_car_light_(Unsplash).jpg
+Download: https://upload.wikimedia.org/wikipedia/commons/b/bb/Time_lapse_red_car_light_%28Unsplash%29.jpg
+License/status: https://creativecommons.org/publicdomain/zero/1.0/
+Dimensions: 2477 x 1722
+Bytes: 2047996
+SHA-256: 7d7cf1babc3a30663f638f5219b4b9f6266209dd82bddc3b0a525c4bfc52cbc6
+Notes: Unmodified original JPEG. Original photograph: https://unsplash.com/photos/w-4vBWOpTds . Rights basis is the historical CC0 release recorded by Wikimedia Commons, not the current Unsplash license.
+
+Urban light trails
+Asset: assets/backgrounds/urban-light-trails.jpg
+Creator/collection: Verne Ho, 2015-07-19.
+Rights: CC0 1.0 (original Unsplash release before 2017-06-05).
+Source: https://commons.wikimedia.org/wiki/File:Urban_light_trails_(Unsplash).jpg
+Download: https://upload.wikimedia.org/wikipedia/commons/thumb/f/f3/Urban_light_trails_%28Unsplash%29.jpg/3840px-Urban_light_trails_%28Unsplash%29.jpg
+License/status: https://creativecommons.org/publicdomain/zero/1.0/
+Dimensions: 3840 x 2560
+Bytes: 2519765
+SHA-256: bf50db856abb66fd54770f83cb4b3c0df61610a0e7683b18b4268b11eb6d786a
+Notes: Unmodified Wikimedia 3840-pixel thumbnail. Original photograph: https://unsplash.com/photos/pLbYEglTF2o . Rights basis is the historical CC0 release recorded by Wikimedia Commons, not the current Unsplash license.
+

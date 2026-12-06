@@ -128,6 +128,104 @@ fn preferences_merge_only_edited_fields_and_restore_without_idle_writes() {
 }
 
 #[test]
+fn included_pictures_match_reviewed_bytes_and_fit_the_preview_budget() {
+    use sha2::{Digest, Sha256};
+    let notice = include_str!("../../../packaging/licenses/backgrounds-NOTICE");
+    let budget = Arc::new(crate::images::Budget::default());
+    let mut ids = std::collections::BTreeSet::new();
+    for preset in presets::ALL {
+        assert!(ids.insert(preset.id), "Duplicate preset {}", preset.id);
+        assert!(
+            notice.contains(preset.source),
+            "Missing source for {}",
+            preset.id
+        );
+        assert!(
+            notice.contains(&format!("{:x}", Sha256::digest(preset.bytes))),
+            "Unreviewed image bytes for {}",
+            preset.id
+        );
+        let decoded = preset.decode(&budget, 2048).unwrap();
+        assert!(
+            decoded.original[0] >= 1920,
+            "Low-resolution preset {}",
+            preset.id
+        );
+        assert!(decoded.pixels.size.iter().all(|side| *side <= 2048));
+        assert!(budget.used() > 0);
+        drop(decoded);
+        assert_eq!(budget.used(), 0);
+    }
+}
+
+#[test]
+fn presets_and_local_images_restore_exclusively_without_idle_preference_writes() {
+    let ctx = egui::Context::default();
+    let mut storage = Storage::default();
+    let mut state = State::load(None);
+    assert!(!state.enabled && !state.has_source());
+    state.choose("/pictures/mine.jpg", &ctx).unwrap();
+    state.choose_preset(&presets::ALL[0], &ctx);
+    state.set_opacity(0.6, &ctx);
+    state.store(&mut storage);
+    assert_eq!(storage.0[PATH], "");
+    let mut restored = State::load(Some(&storage));
+    assert_eq!(restored.preset.unwrap().id, presets::ALL[0].id);
+    assert!(restored.enabled && restored.needs_load);
+    assert_eq!(restored.opacity, 0.6);
+    restored.store(&mut storage);
+    assert_eq!(storage.1, 1);
+    restored.enable(false, &ctx);
+    restored.store(&mut storage);
+    let disabled = State::load(Some(&storage));
+    assert!(!disabled.enabled && !disabled.needs_load && disabled.preset.is_some());
+    restored.choose("/pictures/another.jpg", &ctx).unwrap();
+    restored.store(&mut storage);
+    let local = State::load(Some(&storage));
+    assert!(local.preset.is_none());
+    assert_eq!(local.path, "/pictures/another.jpg");
+    assert_eq!(storage.0[PRESET], "");
+    restored.choose_preset(&presets::ALL[1], &ctx);
+    restored.remove(&ctx);
+    restored.store(&mut storage);
+    assert!(!State::load(Some(&storage)).has_source());
+    // Unknown future/removed IDs must neither start a load nor use an old path.
+    storage.0.insert(PRESET.into(), "unknown-preset".into());
+    storage.0.insert(PATH.into(), "/pictures/stale.jpg".into());
+    storage.0.insert(ENABLED.into(), "true".into());
+    let unknown = State::load(Some(&storage));
+    assert!(!unknown.enabled && !unknown.has_source() && !unknown.needs_load);
+    assert!(unknown.error.as_ref().unwrap().contains("unavailable"));
+}
+
+#[test]
+fn choosing_a_preset_supersedes_a_pending_local_read_and_removal_releases_it() {
+    let ctx = egui::Context::default();
+    let budget = Arc::new(crate::images::Budget::default());
+    let gate = budget.io.lock().unwrap();
+    let mut state = State::load(None);
+    state.choose("/missing/old-wallpaper.png", &ctx).unwrap();
+    state.tick(&ctx, &budget);
+    let old = state.worker.as_ref().unwrap().0;
+    state.choose_preset(&presets::ALL[0], &ctx);
+    state.choose_preset(&presets::ALL[1], &ctx);
+    state.tick(&ctx, &budget);
+    assert_eq!(state.worker.as_ref().unwrap().0, old);
+    drop(gate);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while (state.needs_load || state.worker.is_some()) && Instant::now() < deadline {
+        state.tick(&ctx, &budget);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let loaded = state.loaded.as_ref().expect("Preset worker did not finish");
+    assert_eq!(loaded.texture.size(), [1969, 1336]);
+    state.remove(&ctx);
+    assert_eq!(budget.used(), 0);
+    assert!(state.loaded.is_none());
+}
+
+#[test]
 fn rapid_choices_keep_one_worker_and_load_only_the_latest_pending_path() {
     let directory = tempfile::tempdir().unwrap();
     let path = image_file(directory.path());
@@ -247,7 +345,12 @@ fn background_picker_and_worker_stay_local_during_an_ssh_workspace() {
 #[test]
 fn settings_keep_close_visible_with_long_paths_and_errors_in_small_windows() {
     let directory = tempfile::tempdir().unwrap();
-    for (width, height) in [(850., 600.), (480., 320.)] {
+    for (width, height, preset) in [
+        (850., 600., false),
+        (480., 320., false),
+        (850., 600., true),
+        (480., 320., true),
+    ] {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = EditorApp::new(&cc, Startup::default());
@@ -259,6 +362,15 @@ fn settings_keep_close_visible_with_long_paths_and_errors_in_small_windows() {
             .unwrap();
         app.background_image.error =
             Some("Cannot decode background image: unsupported or corrupt data. ".repeat(12));
+        if preset {
+            app.background_image.choose_preset(&presets::ALL[1], &ctx);
+            let budget = Arc::new(crate::images::Budget::default());
+            app.background_image.complete(
+                app.background_image.generation.load(Ordering::Relaxed),
+                Ok(presets::ALL[1].decode(&budget, 2048).unwrap()),
+                &ctx,
+            );
+        }
         app.set_dialog(Dialog::BackgroundSettings);
         let probe = directory.path().join("layout.json");
         ui_probe::install_at(&ctx, probe.clone());

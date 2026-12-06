@@ -13,7 +13,7 @@ A lightweight native Rust code editor for local and SSH projects, with persisten
 
 Also included:
 
-- [Standard, Emacs and Vim editing / pane shortcuts](https://pbenner.github.io/rode/shortcuts/), plus [independent interface and syntax themes](https://pbenner.github.io/rode/themes/), including Atelier's light/dark pair, Sumi-e and Samurai artwork, SynthWave ’84, Monokai Classic, Monokai Pro (CE), One Monokai, Monokai Vibrant, and Monokai Dimmed. Optional local background images combine with separate image and pane opacity controls.
+- [Standard, Emacs and Vim editing / pane shortcuts](https://pbenner.github.io/rode/shortcuts/), plus [independent interface and syntax themes](https://pbenner.github.io/rode/themes/), including Atelier's light/dark pair, Sumi-e and Samurai artwork, SynthWave ’84, Monokai Classic, Monokai Pro (CE), One Monokai, Monokai Vibrant, and Monokai Dimmed. Optional local background images and four bundled public-domain/CC0 picture presets combine with separate image and pane opacity controls.
 - [Multi-language highlighting and tools](https://pbenner.github.io/rode/languages/), [Git branches/worktrees, project environments and tasks](https://pbenner.github.io/rode/project-tools/), [Python/native debugging](https://pbenner.github.io/rode/debugger/), and [extensions](https://pbenner.github.io/rode/extensions/).
 - On-demand [CPU/GPU host monitoring](https://pbenner.github.io/rode/project-tools/#host-monitor).
 

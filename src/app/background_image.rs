@@ -1,14 +1,17 @@
 //! Optional desktop wallpaper behind translucent panes. One bounded worker loads
-//! local raster data; generations discard obsolete results and textures share the
+//! local or bundled raster data; generations discard obsolete results and textures share the
 //! document preview budget. No project-host reads, downloads or file watchers.
 use super::*;
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, io::Read, path::PathBuf, sync::mpsc};
 
 const PATH: &str = "background_image_path";
+const PRESET: &str = "background_image_preset";
 const ENABLED: &str = "background_image_enabled";
 const OPACITY: &str = "background_image_opacity";
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+mod presets;
 
 struct Loaded {
     texture: egui::TextureHandle,
@@ -19,6 +22,7 @@ type Reply = Result<crate::images::Decoded, String>;
 
 pub(super) struct State {
     path: String,
+    preset: Option<&'static presets::Preset>,
     enabled: bool,
     opacity: f32,
     edits: BTreeMap<&'static str, String>,
@@ -32,14 +36,26 @@ pub(super) struct State {
 impl State {
     pub fn load(storage: Option<&dyn eframe::Storage>) -> Self {
         let get = |key| storage.and_then(|s| s.get_string(key));
-        let path = get(PATH).unwrap_or_default();
-        let enabled = get(ENABLED).as_deref() == Some("true") && !path.is_empty();
+        let preset_id = get(PRESET).unwrap_or_default();
+        // A preset and a local file are mutually exclusive. Unknown preset IDs
+        // must not silently resurrect an older file selection.
+        let path = if preset_id.is_empty() {
+            get(PATH).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let preset = presets::find(&preset_id);
+        let unknown_preset = !preset_id.is_empty() && preset.is_none();
+        let enabled = get(ENABLED).as_deref() == Some("true")
+            && !unknown_preset
+            && (preset.is_some() || !path.is_empty());
         let opacity = get(OPACITY)
             .and_then(|v| v.parse::<f32>().ok())
             .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
             .unwrap_or(1.);
         Self {
             path,
+            preset,
             enabled,
             opacity,
             edits: BTreeMap::new(),
@@ -47,25 +63,42 @@ impl State {
             worker: None,
             needs_load: enabled,
             loaded: None,
-            error: None,
+            error: unknown_preset
+                .then(|| "Saved background preset is unavailable. Choose another image.".into()),
         }
+    }
+
+    fn has_source(&self) -> bool {
+        self.preset.is_some() || !self.path.is_empty()
     }
 
     fn invalidate(&mut self, ctx: &egui::Context) {
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.loaded = None;
         self.error = None;
-        self.needs_load = self.enabled && !self.path.is_empty();
+        self.needs_load = self.enabled && self.has_source();
         repaint(ctx);
     }
 
     fn choose(&mut self, path: &str, ctx: &egui::Context) -> Result<()> {
         self.path = local_path(path)?.to_string_lossy().into_owned();
+        self.preset = None;
         self.enabled = true;
         self.edits.insert(PATH, self.path.clone());
+        self.edits.insert(PRESET, String::new());
         self.edits.insert(ENABLED, "true".into());
         self.invalidate(ctx);
         Ok(())
+    }
+
+    fn choose_preset(&mut self, preset: &'static presets::Preset, ctx: &egui::Context) {
+        self.path.clear();
+        self.preset = Some(preset);
+        self.enabled = true;
+        self.edits.insert(PATH, String::new());
+        self.edits.insert(PRESET, preset.id.into());
+        self.edits.insert(ENABLED, "true".into());
+        self.invalidate(ctx);
     }
 
     fn enable(&mut self, enabled: bool, ctx: &egui::Context) {
@@ -78,8 +111,10 @@ impl State {
 
     fn remove(&mut self, ctx: &egui::Context) {
         self.path.clear();
+        self.preset = None;
         self.enabled = false;
         self.edits.insert(PATH, String::new());
+        self.edits.insert(PRESET, String::new());
         self.edits.insert(ENABLED, "false".into());
         self.invalidate(ctx);
     }
@@ -129,12 +164,13 @@ impl State {
             return;
         }
         self.needs_load = false;
-        if !self.enabled || self.path.is_empty() {
+        if !self.enabled || !self.has_source() {
             return;
         }
         let generation = self.generation.load(Ordering::Relaxed);
         let current = self.generation.clone();
         let path = self.path.clone();
+        let preset = self.preset;
         let budget = budget.clone();
         let wake = ctx.clone();
         let limit = ctx.input(|i| i.max_texture_side);
@@ -145,7 +181,11 @@ impl State {
                 let result = (|| {
                     let _serial = budget.io.lock().unwrap_or_else(|e| e.into_inner());
                     ensure!(current.load(Ordering::Relaxed) == generation, "Cancelled");
-                    let decoded = load_image(&path, &budget, limit)?;
+                    let decoded = if let Some(preset) = preset {
+                        preset.decode(&budget, limit)?
+                    } else {
+                        load_image(&path, &budget, limit)?
+                    };
                     ensure!(current.load(Ordering::Relaxed) == generation, "Cancelled");
                     Ok(decoded)
                 })()
@@ -281,7 +321,7 @@ impl EditorApp {
 
     pub(super) fn background_image_dialog(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.heading("Background image");
-        ui.label("Choose an image on this computer. Lower Background opacity to reveal it behind the panes.");
+        ui.label("Choose an included picture or an image on this computer. Lower Background opacity to reveal it behind the panes.");
         egui::ScrollArea::vertical()
             .id_salt("background-image-options")
             .max_height((ctx.content_rect().height() - 180.).max(1.))
@@ -296,9 +336,42 @@ impl EditorApp {
     }
 
     fn background_image_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.label("Included backgrounds");
+        let current = self.background_image.preset;
+        let menu = crate::keyboard::ComboBox::new("background-presets", "Included backgrounds")
+            .selected_text(current.map_or("Choose a picture…", |preset| preset.name))
+            .width(ui.available_width().min(360.))
+            .truncate()
+            .show_ui(ui, |ui| {
+                for preset in presets::ALL {
+                    let selected = current.is_some_and(|p| p.id == preset.id);
+                    let row = crate::keyboard::selectable_label(ui, selected, preset.name)
+                        .on_hover_text(format!("Suggested for {}", preset.themes));
+                    ui_probe::button(ui, &format!("background-preset:{}", preset.id), &row);
+                    if row.clicked() {
+                        self.background_image.choose_preset(preset, ctx);
+                    }
+                }
+            });
+        ui_probe::button(ui, "background-image-presets", &menu.response);
+        if let Some(preset) = self.background_image.preset {
+            ui.small(format!("Suggested for {}", preset.themes));
+            ui.small(preset.credit);
+            ui.horizontal_wrapped(|ui| {
+                ui.hyperlink_to("Image source", preset.source);
+                ui.hyperlink_to(preset.license, preset.license_url);
+            });
+        }
+        if let Some(loaded) = &self.background_image.loaded {
+            ui.add(
+                egui::Image::new(&loaded.texture)
+                    .max_size(egui::vec2(ui.available_width().min(360.), 120.)),
+            );
+        }
+        ui.separator();
         let mut enabled = self.background_image.enabled;
         let response = ui
-            .add_enabled_ui(!self.background_image.path.is_empty(), |ui| {
+            .add_enabled_ui(self.background_image.has_source(), |ui| {
                 crate::keyboard::checkbox(ui, &mut enabled, "Show background image")
             })
             .inner;
@@ -326,7 +399,7 @@ impl EditorApp {
                 self.background_image.invalidate(ctx);
             }
             let remove = ui
-                .add_enabled_ui(!self.background_image.path.is_empty(), |ui| {
+                .add_enabled_ui(self.background_image.has_source(), |ui| {
                     crate::keyboard::button(ui, "Remove")
                 })
                 .inner;

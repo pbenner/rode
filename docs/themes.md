@@ -148,10 +148,25 @@ so the edge remains distinct from the surrounding interface.
 
 Open **App settings → Background image…**, or **View → Window transparency →
 Background image…**. The footer's appearance menu exposes the same controls.
-Choose a local raster image, enable **Show background image**, and lower
+Choose one of the **Included backgrounds** or a local raster image, enable
+**Show background image**, and lower
 **Background opacity** to reveal it behind the panes. Start around **85%** to
 keep code legible. **Image opacity** independently fades the picture; at 100%
 background opacity the panes cover it completely.
+
+Four optional pictures are included and work offline. The selector shows a
+preview, credits and source/licence links. Theme suggestions are just suggestions:
+any picture works with any theme, and changing themes does not replace it.
+
+| Picture | Suggested themes | Creator | Rights |
+| --- | --- | --- | --- |
+| Pine Trees | Samurai, Sumi-e | Hasegawa Tōhaku; Tokyo National Museum | Public domain |
+| Storm below Mount Fuji | Samurai, Sumi-e | Katsushika Hokusai; The Met, Rogers Fund, 1914 | CC0 / public domain |
+| Red Road | Knight Rider, Carbon | Nicholas Ruggeri | CC0 |
+| Urban Light Trails | Knight Rider, Carbon, SynthWave ’84 | Verne Ho | CC0 |
+
+These are disabled by default. No pictures are fetched when selecting a preset.
+See the [source and rights record](licensing.md#background-pictures).
 
 The image fills each native window without distortion, cropping equally at the
 edges when its aspect ratio differs. Text, controls, selections and document
@@ -159,7 +174,7 @@ previews keep their normal rendering. Arbitrary images behind translucent code
 can reduce contrast; the palette contrast checks apply to opaque backgrounds.
 
 **Reload** rereads an edited file. Disable the image to release its texture while
-keeping its path, or **Remove** to clear the selection. The path, enabled state
+keeping its selection, or **Remove** to clear it. The path or preset, enabled state
 and image opacity are saved on this computer, independently of themes and
 projects. During SSH work the picker and image still belong to this computer;
 the file is not sent to the remote host. Theme artwork remains separate.

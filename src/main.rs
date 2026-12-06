@@ -185,6 +185,11 @@ fn main() -> eframe::Result {
         ] {
             print!("\n{name}\nUpstream: {upstream}\nRevision: {revision}\n\n{license}");
         }
+        print!(
+            "\n{}\n{}",
+            include_str!("../packaging/licenses/backgrounds-NOTICE"),
+            include_str!("../packaging/licenses/backgrounds-CC0-1.0"),
+        );
         return Ok(());
     }
     if args.as_slice() == ["--syntax-licenses"] {
