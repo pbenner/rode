@@ -5,7 +5,7 @@
   "rules": [
     {
       "scope": "comment, string.quoted.docstring.multi.python, string.quoted.docstring.multi.python punctuation.definition.string.begin.python, string.quoted.docstring.multi.python punctuation.definition.string.end.python",
-      "foreground": "#848bbd",
+      "foreground": "#8F96C3",
       "font_style": "italic"
     },
     {
@@ -22,7 +22,7 @@
     },
     {
       "scope": "variable.language",
-      "foreground": "#fe4450",
+      "foreground": "#FE656E",
       "font_style": "bold"
     },
     {
@@ -55,7 +55,7 @@
     },
     {
       "scope": "entity.name",
-      "foreground": "#fe4450"
+      "foreground": "#FE656E"
     },
     {
       "scope": "entity.name.tag",
@@ -76,11 +76,11 @@
     },
     {
       "scope": "entity.name.type, meta.attribute.class.html",
-      "foreground": "#fe4450"
+      "foreground": "#FE656E"
     },
     {
       "scope": "entity.other.inherited-class",
-      "foreground": "#dd5500"
+      "foreground": "#E57D3B"
     },
     {
       "scope": "entity.name.function, variable.function",
@@ -116,7 +116,7 @@
     },
     {
       "scope": "support",
-      "foreground": "#fe4450"
+      "foreground": "#FE656E"
     },
     {
       "scope": "support.function",
@@ -168,11 +168,11 @@
     },
     {
       "scope": "entity.other.attribute-name.pseudo-element, entity.other.attribute-name.pseudo-class",
-      "foreground": "#dd5500"
+      "foreground": "#E57D3B"
     },
     {
       "scope": "support.function.misc.css",
-      "foreground": "#fe4450"
+      "foreground": "#FE656E"
     },
     {
       "scope": "markup.heading, entity.name.section",
@@ -184,7 +184,7 @@
     },
     {
       "scope": "markup.quote",
-      "foreground": "#999598",
+      "foreground": "#9B979A",
       "font_style": "italic"
     },
     {
@@ -193,7 +193,7 @@
     },
     {
       "scope": "markup.underline.link",
-      "foreground": "#dd5500"
+      "foreground": "#E57D3B"
     },
     {
       "scope": "string.other.link.description",
@@ -209,7 +209,7 @@
     },
     {
       "scope": "storage.type.cs",
-      "foreground": "#fe4450"
+      "foreground": "#FE656E"
     },
     {
       "scope": "entity.name.variable.local.cs",
@@ -230,7 +230,7 @@
     },
     {
       "scope": "storage.modifier.c",
-      "foreground": "#fe4450"
+      "foreground": "#FE656E"
     },
     {
       "scope": "source.cpp keyword.operator",
@@ -247,7 +247,7 @@
     },
     {
       "scope": "storage.modifier.specifier.const.cpp",
-      "foreground": "#fe4450"
+      "foreground": "#FE656E"
     },
     {
       "scope": "source.elixir support.type.elixir, source.elixir meta.module.elixir entity.name.class.elixir",
@@ -286,7 +286,7 @@
     },
     {
       "scope": "meta.metadata.simple.clojure, meta.metadata.map.clojure",
-      "foreground": "#fe4450",
+      "foreground": "#FE656E",
       "font_style": "italic"
     },
     {

@@ -569,37 +569,78 @@ fn native_syntax_keeps_comments_and_tokens_readable_when_selected() {
             "md",
             "# Heading\n\nA **strong** and *quiet* note with [a link](https://example.org).\n\n- One\n- Two\n\n> Quote\n\n`inline code`\n",
         ),
+        (
+            "c",
+            "/* Notes */\n#include <stdio.h>\n#define LIMIT 10\nint main(void) { const char *name = \"ready\"; printf(\"%s\\n\", name); return LIMIT; }\n",
+        ),
+        (
+            "html",
+            "<!doctype html>\n<!-- Notes -->\n<div class=\"card\" data-count=\"3\"><a href=\"#target\">Ready &amp; waiting</a></div>\n",
+        ),
+        (
+            "css",
+            "/* Notes */\n#target.card:hover { color: #ff8000; margin: 2rem; background: url(\"image.png\"); }\n",
+        ),
+        (
+            "json",
+            "{\"enabled\": true, \"count\": 42, \"items\": [null, \"ready\"]}\n",
+        ),
+        (
+            "yaml",
+            "# Notes\nname: ready\ncount: 42\nenabled: true\nitems:\n  - value\n",
+        ),
+        (
+            "toml",
+            "# Notes\n[package]\nname = \"ready\"\ncount = 42\nenabled = true\n",
+        ),
+        (
+            "sh",
+            "#!/bin/sh\n# Notes\nname=ready\nif [ -n \"$name\" ]; then printf '%s\\n' \"${name}\"; fi\n",
+        ),
+        (
+            "sql",
+            "-- Notes\nSELECT name, COUNT(*) FROM users WHERE active = TRUE AND age > 21;\n",
+        ),
+        (
+            "diff",
+            "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-removed\n+added\n",
+        ),
     ];
     let (mut themes, warnings) = Themes::load(directory.path(), "phosphor");
     assert!(warnings.is_empty());
+    let mut failures = std::collections::BTreeSet::new();
     for theme in Theme::builtins() {
         themes.select(&theme.id, &ctx).unwrap();
-        // Imported SynthWave scopes retain upstream colors; its darkest orange
-        // is intentionally lower contrast. Native palettes meet 4.5:1 in both states.
-        let minimum = if theme.id.starts_with("synthwave84") {
-            3.
-        } else {
-            4.5
-        };
         for (language, source) in sources {
             let layout = themes.highlight_with_style(&ctx, &ctx.style(), source, language, 14.);
             for section in &layout.sections {
                 if source[section.byte_range.clone()].trim().is_empty() {
                     continue;
                 }
-                for background in [theme.palette.background, theme.palette.selection] {
-                    assert!(
-                        contrast(section.format.color, background) >= minimum,
-                        "{} {language}: {:?} with {:?} on {:?}",
-                        theme.id,
-                        &source[section.byte_range.clone()],
-                        section.format.color,
-                        background
-                    );
+                for background in [
+                    Some(theme.palette.background),
+                    Some(theme.palette.selection),
+                    theme.palette.editor_gradient,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let ratio = contrast(section.format.color, background);
+                    if ratio < 4.5 {
+                        failures.insert(format!(
+                            "{} {language}: {:?} on {:?}: {ratio:.2}:1",
+                            theme.id, section.format.color, background
+                        ));
+                    }
                 }
             }
         }
     }
+    assert!(
+        failures.is_empty(),
+        "Unreadable code colours:\n{}",
+        failures.into_iter().collect::<Vec<_>>().join("\n")
+    );
 }
 
 #[test]
@@ -732,7 +773,7 @@ fn terminal_uses_theme_ansi_but_preserves_truecolor_and_extended_colors() {
 #[test]
 fn themes_can_set_terminal_contrast_without_changing_ansi_or_syntax() {
     let base = Theme::carbon();
-    assert_eq!(base.palette.terminal_minimum_contrast, 1.0);
+    assert_eq!(base.palette.terminal_minimum_contrast, 4.5);
     for minimum in [1., 3., 7., 21.] {
         let file = format!(
             r#"{{"name":"Readable","base":"carbon","terminal":{{"minimum_contrast":{minimum}}}}}"#

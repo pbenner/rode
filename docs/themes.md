@@ -41,6 +41,13 @@ UI theme** under **View → Syntax highlighting** for the complete matching look
 or choose an independent [syntax theme](syntax-themes.md). Changing appearance
 does not restart shells or alter documents.
 
+With **Follow UI theme**, code colours are checked at 4.5:1 contrast against the
+matching editor background, selected text background and any editor gradient.
+The checks cover comments and syntax in Rust, Python, JavaScript, C, HTML, CSS,
+JSON, YAML, TOML, shell, SQL, Markdown and diffs. Line numbers and secondary
+interface text also meet 4.5:1. Independently mixing syntax and interface themes
+retains the selected colours; those arbitrary combinations are not contrast-corrected.
+
 All presets include their fonts and assets: Inter for interface labels and
 JetBrains Mono for source/terminal text, with no font installation or downloads.
 [Interface scale and text size](editing.md#interface-and-text-size) remain separate
@@ -144,8 +151,10 @@ Custom variants can disable artwork and brush icons independently.
 ### SynthWave ’84
 
 SynthWave adapts Robb Owen's original purple/pink/cyan palette. **Neon Dreams**
-adds static native glyph halos and gradient accents. It approximates the original
-VS Code effects rather than reproducing its renderer pixel for pixel.
+adds static native glyph halos and gradient accents. Faint source colours and
+the pink neon text are lifted to remain readable over selections and the editor
+gradient. It approximates the original VS Code effects rather than reproducing
+its renderer pixel for pixel.
 See [source/adaptation notes](../themes/syntax/README.md) and [licensing](licensing.md).
 Both palettes can also be selected independently for syntax.
 
@@ -155,9 +164,11 @@ Open **View → Terminal colors…** or **Terminal: Colors and contrast**. Adjus
 foreground/background and 16 ANSI swatches; overrides are saved per interface
 theme. **Reset to theme defaults** removes that theme's custom choices.
 
-**Minimum text contrast** defaults to **4.5:1** in Atelier, Sumi-e and Samurai,
-and **1:1** (off) in other built-in presets. It corrects rendered text, including
-RGB/256-color text, while preserving backgrounds and graphics. Some midtone
+**Minimum text contrast** defaults to **4.5:1** in non-Monokai presets. Monokai Pro
+(CE), One Monokai, Monokai Vibrant and Monokai Dimmed retain **1:1** (off).
+Saved user overrides take precedence; use **Reset to theme defaults** to apply
+the current defaults. Correction affects rendered text, including RGB/256-color
+text, while preserving backgrounds and graphics. Some midtone
 backgrounds cannot meet a requested ratio; the renderer uses the most readable
 black/white foreground available.
 

@@ -4,16 +4,17 @@
 use eframe::egui::{self, Color32, Galley, Pos2, Shape, Vec2};
 use std::sync::Arc;
 
-// Foreground substitutions and halo hues from the pinned upstream theme_template.js.
+// Foreground substitutions and halo hues from the pinned upstream theme_template.js,
+// with red source and pink core colours lifted for selected/gradient text contrast.
 const TOKENS: [(Color32, Color32, Color32); 5] = [
     (
-        Color32::from_rgb(0xfe, 0x44, 0x50),
+        Color32::from_rgb(0xfe, 0x65, 0x6e),
         Color32::from_rgb(0xff, 0xf5, 0xf6),
         Color32::from_rgb(0xfc, 0x1f, 0x2c),
     ),
     (
         Color32::from_rgb(0xff, 0x7e, 0xdb),
-        Color32::from_rgb(0xf9, 0x2a, 0xad),
+        Color32::from_rgb(0xfa, 0x5a, 0xbf),
         Color32::from_rgb(0xdc, 0x07, 0x8e),
     ),
     (
@@ -33,7 +34,7 @@ const TOKENS: [(Color32, Color32, Color32); 5] = [
     ),
 ];
 
-/// Match the upstream glow's bright core while keeping other tokens unchanged.
+/// Apply the adapted glow's bright core while keeping other tokens unchanged.
 pub(super) fn foreground(color: Color32) -> Color32 {
     TOKENS
         .iter()

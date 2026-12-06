@@ -104,7 +104,7 @@ impl Default for Palette {
             gutter: Color32::from_rgb(131, 153, 143),
             terminal_background: Color32::from_rgb(13, 18, 20),
             terminal_foreground: Color32::from_rgb(205, 218, 216),
-            terminal_minimum_contrast: 1.0,
+            terminal_minimum_contrast: 4.5,
             ansi: [
                 Color32::from_rgb(25, 34, 36),
                 Color32::from_rgb(231, 123, 129),

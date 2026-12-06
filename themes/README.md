@@ -134,12 +134,12 @@ The `syntax` object accepts `comment`, `keyword`, `type`, `function`, `string`, 
 Built-ins keep divider borders quiet while `control_border` gives inputs a
 readable boundary. Normal, hover, pressed and open states are checked separately:
 7:1 primary interface text, 4.5:1 secondary and status text, and 3:1 input
-boundaries. Line numbers meet 4.5:1 against the editor. Native semantic syntax
-palettes meet 4.5:1 over their matching editor and selection fills. The imported
-SynthWave scope rules retain upstream colors, including lower-contrast tokens;
-its interface controls and diagnostic colors follow the shared readability
-checks. Filled primary-action text reaches 7:1 in native palettes and 4.5:1 with
-SynthWave's original accent. Custom palettes remain free to choose other values.
+boundaries. Line numbers meet 4.5:1 against the editor. Matching syntax palettes
+meet 4.5:1 over editor and selection fills, including the Neon Dreams gradient.
+SynthWave's faint scope colours and pink neon text are lifted to meet the same
+threshold; its selectors and halo hues are retained. Filled primary-action text
+reaches 7:1 in native palettes and 4.5:1 with SynthWave's original accent. Custom
+palettes remain free to choose other values.
 
 Bold basic foreground colors (SGR 1 plus 30–37) use bright entries 8–15, matching [xterm's default boldColors setting](https://www.invisible-island.net/xterm/manpage/xterm.html). This does not brighten backgrounds, RGB colors or already-bright/extended indices. SGR 22/0 restores normal intensity.
 
@@ -147,7 +147,7 @@ Built-in palettes set `terminal_foreground` and ANSI entry 7 (White) to the UI t
 
 The optional `ansi` array overrides the terminal's first 16 indexed colors in standard order: black, red, green, yellow, blue, magenta, cyan, white, followed by their bright variants. All 16 entries are required if the array is supplied. Extended 256-color indices and explicit RGB colors use their standard values before contrast correction.
 
-The optional `terminal.minimum_contrast` is a number from **1** to **21**, inherited from the base theme when omitted. Atelier and Sumi-e default to **4.5**; the other built-in themes use **1** (off). Custom themes inherit their base setting; use a value such as **4.5** to opt into contrast correction. Rendered text below this ratio is mixed toward white or black against its actual cell background, including inverted cells and RGB/256-color prompts. Backgrounds, spaces, Powerline separators and box/block glyphs are preserved. Unattainable ratios use whichever of black/white has the best contrast. **1** disables correction for exact terminal colors.
+The optional `terminal.minimum_contrast` is a number from **1** to **21**, inherited from the base theme when omitted. Non-Monokai built-ins default to **4.5**; Monokai Pro (CE), One Monokai, Monokai Vibrant and Monokai Dimmed retain **1** (off). Custom themes inherit their base setting, and saved user overrides remain authoritative. Rendered text below this ratio is mixed toward white or black against its actual cell background, including inverted cells and RGB/256-color prompts. Backgrounds, spaces, Powerline separators and box/block glyphs are preserved. Unattainable ratios use whichever of black/white has the best contrast. **1** disables correction for exact terminal colors.
 
 **View → Terminal colors…** also lets users override foreground/background, individual ANSI colors and minimum contrast without editing JSON. These desktop preferences are saved immediately per theme ID; they take precedence over theme files. **Reset to theme defaults** restores the file/base values. Switching palettes or adjusting terminal colors does not restart a shell or change its prompt/environment.
 

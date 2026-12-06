@@ -44,5 +44,8 @@
     "#AB9DF2",
     "#78DCE8",
     "#FCFCFA"
-  ]
+  ],
+  "terminal": {
+    "minimum_contrast": 1
+  }
 }

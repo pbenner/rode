@@ -123,6 +123,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn non_monokai_theme_defaults_keep_terminal_text_readable() {
+        let mut cache = Contrast::default();
+        for theme in crate::theme::Theme::builtins() {
+            let palette = theme.palette;
+            if theme.id.contains("monokai") {
+                assert_eq!(palette.terminal_minimum_contrast, 1.);
+                continue;
+            }
+            assert_eq!(palette.terminal_minimum_contrast, 4.5, "{}", theme.id);
+            for fg in palette.ansi.into_iter().chain([
+                Color32::from_rgb(9, 10, 11),
+                Color32::from_rgb(245, 245, 245),
+            ]) {
+                for (foreground, background) in [
+                    (fg, palette.terminal_background),
+                    (palette.terminal_background, fg),
+                    (fg, palette.accent),
+                ] {
+                    let visible = cache.foreground(
+                        foreground,
+                        background,
+                        "prompt",
+                        palette.terminal_minimum_contrast,
+                    );
+                    assert!(
+                        ratio(luminance(visible), luminance(background)) >= 4.5,
+                        "{}: {foreground:?} on {background:?}",
+                        theme.id
+                    );
+                    assert_eq!(
+                        cache.foreground(
+                            foreground,
+                            background,
+                            "█",
+                            palette.terminal_minimum_contrast
+                        ),
+                        foreground,
+                        "Terminal graphics must keep their original colours"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn readable_text_survives_and_dark_or_light_text_is_repaired() {
         for bg in [Color32::BLACK, Color32::WHITE, Color32::from_rgb(5, 20, 40)] {
             for fg in [

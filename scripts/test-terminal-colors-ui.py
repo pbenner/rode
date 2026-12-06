@@ -60,8 +60,9 @@ def press(name, modifiers=()):
 
 
 def contrast(value, theme_id="phosphor"):
-    stored = preferences(saved).get(f"terminal_color.{theme_id}.minimum_contrast", "1")
-    current = float(stored) if stored != "theme" else 1.0
+    # Both fixture themes, Phosphor and Carbon, default to 4.5:1.
+    stored = preferences(saved).get(f"terminal_color.{theme_id}.minimum_contrast", "theme")
+    current = float(stored) if stored != "theme" else 4.5
     ui.hint("Terminal minimum contrast")
     ui.control("terminal-colors-contrast", focused=True)
     steps = round((float(value) - current) / 0.5)
@@ -203,16 +204,27 @@ with fixture_directory(prefix="rode-terminal-colors-") as directory:
                 ui.terminal_input()
                 wait_for(lambda: (root / "dark-ready").exists(), "Dark-text fixture did not start")
                 if run == "initial":
-                    contrast_pixels("contrast-default.png", visible=False)
+                    contrast_pixels("contrast-default.png", visible=True)
                     colors()
                     screenshot(window, "settings.png")
+                    contrast(1)
+                    wait_for(
+                        lambda: (
+                            preferences(saved).get("terminal_color.phosphor.minimum_contrast")
+                            == "1"
+                        ),
+                        "Disabling default contrast protection was not saved",
+                    )
+                    close_colors()
+                    contrast_pixels("contrast-disabled.png", visible=False)
+                    colors()
                     contrast(4.5)
                     wait_for(
                         lambda: (
                             preferences(saved).get("terminal_color.phosphor.minimum_contrast")
                             == "4.5"
                         ),
-                        "Optional contrast protection was not saved",
+                        "Re-enabling contrast protection was not saved",
                     )
                     # The terminal now fills the workspace. Close the dialog
                     # before measuring its first three lines, which it covers.
@@ -288,7 +300,7 @@ with fixture_directory(prefix="rode-terminal-colors-") as directory:
                     assert preferences(saved)["terminal_color.phosphor.ansi.0"] == "theme"
                     assert preferences(saved)["terminal_color.carbon.minimum_contrast"] == "7"
                     close_colors()
-                    contrast_pixels("reset.png", visible=False)
+                    contrast_pixels("reset.png", visible=True)
                     colors()
                     ui.resize(850, 560)
                     ui.click("terminal-colors-ansi")

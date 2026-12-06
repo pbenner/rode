@@ -149,7 +149,7 @@ impl State {
                             settings.minimum_contrast = Some(palette.terminal_minimum_contrast);
                             self.pending.insert(key(&theme.id, "minimum_contrast"), palette.terminal_minimum_contrast.to_string());
                         }
-                        ui.small("1 = off (default) · 4.5 = optional contrast boost");
+                        ui.small("1 = off · 4.5 = text contrast protection");
                         ui.small("Adjusts text against its background, including RGB prompts. Keeps backgrounds and Powerline/block graphics unchanged.");
                         ui.separator();
                         egui::Grid::new("terminal-base-colors").show(ui, |ui| {

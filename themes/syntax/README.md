@@ -12,6 +12,20 @@ original `#262335` editor background. The leading dot in the upstream Elixir
 is retained; the current native text renderer applies italic/underline styles.
 The unstyled syntax foreground is the upstream `#b6b1b1` used by its token rules.
 
+Readability adjustments retain the scope selectors and raise four foregrounds
+to at least 4.5:1 over the editor, selection and Neon Dreams gradient:
+
+| Upstream | RODE | Role |
+| --- | --- | --- |
+| `#848bbd` | `#8F96C3` | Comments and Python docstrings |
+| `#999598` | `#9B979A` | Block quotes |
+| `#dd5500` | `#E57D3B` | Inherited classes, CSS pseudo-selectors and links |
+| `#fe4450` | `#FE656E` | Types, language variables and other red tokens |
+
+Neon Dreams uses the adjusted red as its white-core substitution key. Its pink
+core changes from `#f92aad` to `#FA5ABF` for the same contrast floor; halo hues and
+geometry remain unchanged.
+
 The interface/terminal colors in `../synthwave84.json` come from the same source.
 Unset upstream ANSI black/white slots use the matching surfaces/foreground.
 Bright ANSI red alone is lifted by one step per green/blue channel to meet the
