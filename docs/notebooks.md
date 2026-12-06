@@ -64,6 +64,11 @@ executable. **Refresh kernels** only repeats discovery.
 Restart is also available as **Notebook: Restart kernel** in the command palette.
 It leaves the selected Slurm allocation running and executes no cells automatically.
 
+While cells run, the toolbar shows **Running cell N of M** using the notebook's
+cell numbers. Click it to reveal and focus that cell. The cell itself has a
+highlighted border and **Running [*]** label. Execution does not scroll the
+notebook automatically, so you can keep reading or editing elsewhere.
+
 Rejected submissions keep the current cell selected. Editing queued source
 invalidates that queued snapshot; changed/deleted source does not receive stale
 outputs. Startup errors preserve previous saved outputs.

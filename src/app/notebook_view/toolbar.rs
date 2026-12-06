@@ -150,11 +150,30 @@ impl EditorApp {
                 } else {
                     format!("{status} · {target} · {mode}")
                 };
-                ui.add(egui::Label::new(palette.tag(summary)).truncate())
-                    .on_hover_text(format!(
-                        "{status}\n{} · {execution} · {mode}\n{}",
-                        view.kernel_name, view.status
-                    ));
+                let details = format!(
+                    "{status}\n{} · {execution} · {mode}\n{}",
+                    view.kernel_name, view.status
+                );
+                let running = view.kernel.as_ref().and_then(Kernel::running_uid)
+                    .and_then(|uid| view.book.cells.iter().position(|cell| cell.uid == uid)
+                        .map(|at| (uid, at)));
+                if let Some((uid, at)) = running {
+                    let label = format!("Running cell {} of {}", at + 1, view.book.cells.len());
+                    let progress = ui.add(crate::keyboard::named(
+                        "Show running cell",
+                        crate::keyboard::Button::new(&label).selected(true).truncate(),
+                    )).on_hover_text(format!("Show the running cell\n{details}"));
+                    ui_probe::button(ui, "notebook-show-running-cell", &progress);
+                    ui_probe::value(ui, "notebook-running-status", &progress, &label);
+                    if progress.clicked() {
+                        view.active = uid;
+                        view.focus = Some(uid);
+                        view.reveal = true;
+                    }
+                } else {
+                    ui.add(egui::Label::new(palette.tag(summary)).truncate())
+                        .on_hover_text(details);
+                }
             });
             if !view.source_mode {
                 if view.settings_open

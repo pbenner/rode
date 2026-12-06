@@ -3,12 +3,80 @@
 
 import io
 import json
+import os
+import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ui_fixture import capture_failure, native_session
+
+
+class NotebookCleanupTests(unittest.TestCase):
+    def setUp(self):
+        # Load the scenario helpers without running its GUI entry point or
+        # changing the caller's artifact environment.
+        with patch.dict(os.environ):
+            self.cleanup = runpy.run_path(str(Path(__file__).with_name("test-notebooks-ui.py")))[
+                "stop_fixture_kernels"
+            ]
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+        self.project = self.root / "project"
+        self.project.mkdir()
+        service = self.root / "service"
+        service.mkdir()
+        self.environment = {"RODE_SESSION_DIR": str(service)}
+        self.owned = dict(id="owned", policy="policy", root=str(self.project))
+        self.foreign = dict(id="foreign", policy="other", root=str(self.root / "other"))
+
+    def test_end_races_require_fresh_confirmation_and_never_end_foreign_kernels(self):
+        for code, removed in [(0, True), (1, True), (0, False), (1, False)]:
+            with self.subTest(exit_code=code, removed=removed):
+                discoveries = 0
+                ended = []
+
+                def rpc(command, **kwargs):
+                    nonlocal discoveries
+                    request = json.loads(kwargs["input"])
+                    self.assertEqual(kwargs["env"], self.environment)
+                    if request["action"] == "runtimes":
+                        discoveries += 1
+                        remaining = [self.foreign]
+                        if discoveries == 1 or not removed:
+                            remaining.append(self.owned)
+                        return subprocess.CompletedProcess(
+                            command,
+                            0,
+                            json.dumps(dict(kind="runtimes", data=remaining)).encode(),
+                            b"",
+                        )
+                    self.assertEqual(request["action"], "end_runtime")
+                    ended.append(request["id"])
+                    return subprocess.CompletedProcess(
+                        command,
+                        code,
+                        json.dumps(dict(kind="error", data="kernel already ended")).encode(),
+                        b"service disconnected",
+                    )
+
+                with patch.object(subprocess, "run", side_effect=rpc):
+                    if removed:
+                        self.cleanup(self.environment, self.project)
+                    else:
+                        with self.assertRaises(AssertionError):
+                            self.cleanup(self.environment, self.project)
+                self.assertEqual(ended, ["owned"])
+                self.assertGreaterEqual(discoveries, 2)
+
+    def test_failed_discovery_preserves_the_cleanup_error(self):
+        failure = subprocess.CompletedProcess([], 1, b"", b"fixture authentication failed")
+        with patch.object(subprocess, "run", return_value=failure):
+            with self.assertRaisesRegex(AssertionError, "fixture authentication failed"):
+                self.cleanup(self.environment, self.project)
 
 
 class SessionLifetimeTests(unittest.TestCase):

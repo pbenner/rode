@@ -2,6 +2,7 @@
 """Native notebook execution, protected saves and cell editing, locally and over SSH."""
 
 import base64
+import errno
 import json
 import os
 import shutil
@@ -49,15 +50,17 @@ def stop_fixture_kernels(environment, project):
             input=json.dumps(dict(action=action, **values)).encode(),
             env=environment,
             capture_output=True,
-            check=True,
             timeout=10,
         )
-        result = json.loads(reply.stdout)
-        if result["kind"] == "error" and action == "end_runtime":
-            # Foreground work may finish between discovery and the end request.
-            assert all(i["id"] != values["id"] for i in request("runtimes")), result
-            return []
-        assert result["kind"] != "error", result
+        result = json.loads(reply.stdout) if reply.returncode == 0 else None
+        if result is None or result["kind"] == "error":
+            detail = result or reply.stderr.decode(errors="replace").strip() or reply.returncode
+            if action == "end_runtime":
+                # Foreground work and its service may exit between discovery
+                # and End. Accept that race only after verifying this ID is gone.
+                assert all(i["id"] != values["id"] for i in request("runtimes")), detail
+                return []
+            raise AssertionError(f"Notebook fixture cleanup {action} failed: {detail}")
         return result.get("data", [])
 
     for runtime in request("runtimes"):
@@ -367,6 +370,86 @@ def execution(ui, source, original, label):
     )
 
 
+def execution_progress(ui, source, label):
+    """Hold real cells at FIFO gates to observe progress without timing assumptions."""
+    ui.open_file(source.name)
+    before = notebook(ui)
+    first, last = before["cells"][1], before["cells"][3]
+    first_source = f"notebook-cell:{first['uid']}"
+    last_source = f"notebook-cell:{last['uid']}"
+    ui.command("Notebook: Run all cells")
+    ui.wait(
+        (ui.project_root / "progress-1.ready").exists,
+        "First progress cell did not start",
+        timeout=45,
+    )
+    ui.value("notebook-running-status", "Running cell 2 of 4")
+    ui.control(f"notebook-running-cell:{first['uid']}")
+    # Reading another cell must not change the execution indicator or force
+    # scrolling back to the executing cell.
+    key("f", ("Control_L",))
+    ui.fill("notebook-find", "progress-2.ready")
+    key("Return")
+    ui.control(last_source, focused=True)
+    key("Escape")
+    ui.absent(f"notebook-running-cell:{first['uid']}")
+    ui.value("notebook-running-status", "Running cell 2 of 4")
+    screenshot(ui.window, label + "-running-offscreen.png")
+    ui.hint("Show running cell")
+    ui.press("notebook-show-running-cell", "Return")
+    ui.control(first_source, focused=True)
+    ui.control(f"notebook-running-cell:{first['uid']}")
+    for width, height in [(850, 560), (320, 560), (1380, 900)]:
+        ui.resize(width, height)
+        ui.control("notebook-show-running-cell")
+        state = ui.layout()
+        controls = {control["name"]: control["rect"] for control in state["buttons"]}
+        outer, inner = controls["notebook-toolbar"], controls["notebook-show-running-cell"]
+        assert outer[0] <= inner[0] < inner[2] <= outer[2], (outer, inner)
+        assert outer[1] <= inner[1] < inner[3] <= outer[3], (outer, inner)
+
+    def release(number):
+        def write_gate():
+            try:
+                descriptor = os.open(
+                    ui.project_root / f"progress-{number}.release", os.O_WRONLY | os.O_NONBLOCK
+                )
+            except OSError as error:
+                if error.errno == errno.ENXIO:
+                    return False
+                raise
+            try:
+                os.write(descriptor, b"continue")
+            finally:
+                os.close(descriptor)
+            return True
+
+        ui.wait(write_gate, f"Cell {number} did not reach its execution gate")
+
+    release(1)
+    ui.wait((ui.project_root / "progress-2.ready").exists, "Second progress cell did not start")
+    ui.value("notebook-running-status", "Running cell 4 of 4")
+    ui.control(first_source, focused=True)
+    ui.absent(f"notebook-running-cell:{last['uid']}")
+    ui.click("notebook-show-running-cell")
+    ui.control(last_source, focused=True)
+    ui.control(f"notebook-running-cell:{last['uid']}")
+    ui.absent(f"notebook-running-cell:{first['uid']}")
+    screenshot(ui.window, label + "-running-cell.png")
+    release(2)
+    completed(ui, before)
+    ui.absent("notebook-show-running-cell")
+    ui.absent(f"notebook-running-cell:{last['uid']}")
+    save(
+        ui,
+        source,
+        lambda book: (
+            [book["cells"][i]["outputs"][0]["text"] for i in [1, 3]] == ["done 1\n", "done 2\n"]
+        ),
+        "Progress tracking changed execution results",
+    )
+
+
 def execution_modes(ui, source, secret, label):
     """Check real filesystem authority and confirmed mode changes through native input."""
     ui.open_file(source.name)
@@ -567,6 +650,32 @@ def run(remote=False):
         project.mkdir()
         (project / ".venv").symlink_to(PYTHON.parent.parent)
         source = project / "demo.ipynb"
+        progress_source = project / "progress.ipynb"
+        progress_cells = [
+            dict(cell_type="markdown", metadata={}, source="# Execution progress"),
+            {},
+            dict(
+                cell_type="markdown",
+                metadata={},
+                source="\n".join(f"- Notebook section {i}" for i in range(100)),
+            ),
+            {},
+        ]
+        for number, at in [(1, 1), (2, 3)]:
+            os.mkfifo(project / f"progress-{number}.release", 0o600)
+            progress_cells[at] = dict(
+                cell_type="code",
+                metadata={},
+                outputs=[],
+                execution_count=None,
+                source="from pathlib import Path\n"
+                f"Path('progress-{number}.ready').write_text('ready')\n"
+                f"with Path('progress-{number}.release').open() as gate:\n    gate.read()\n"
+                f"print('done {number}')\n",
+            )
+        progress_source.write_text(
+            json.dumps(dict(nbformat=4, nbformat_minor=5, metadata={}, cells=progress_cells))
+        )
         shutil.copyfile(ROOT / "tests/fixtures/notebook.ipynb", source)
         original = json.loads(source.read_text())
         original["cells"][0]["source"].extend(
@@ -652,6 +761,7 @@ def run(remote=False):
                 protected_saves(ui, source, label)
                 insertion(ui, label)
                 execution_modes(ui, mode_source, secret, label)
+                execution_progress(ui, progress_source, label)
         except BaseException:
             shutil.copyfile(source, ARTIFACTS / (label + "-failure.ipynb"))
             raise

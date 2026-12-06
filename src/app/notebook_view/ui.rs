@@ -77,6 +77,7 @@ impl EditorApp {
             let themes = &self.themes;
             let focus_cell = view.focus;
             let selection = view.selection;
+            let running_uid = view.kernel.as_ref().and_then(Kernel::running_uid);
             scroll.show_viewport(ui, |ui, viewport| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 let mut y = 0.;
@@ -92,12 +93,13 @@ impl EditorApp {
                     visible.insert(uid);
                     let top = ui.cursor().top();
                     let active = view.active == uid;
+                    let running = running_uid == Some(uid);
                     let cell = &mut view.book.cells[at];
                     let state = view.cells.get_mut(&uid).unwrap();
                     let reading = cell.kind() == "markdown" && state.previewing;
                     let frame = egui::Frame::new()
-                        .fill(if reading { palette.background } else if active { palette.raised } else { palette.panel })
-                        .stroke(if reading { Stroke::NONE } else { Stroke::new(1_f32, if active { palette.accent } else { palette.border }) })
+                        .fill(if reading { palette.background } else if active || running { palette.raised } else { palette.panel })
+                        .stroke(if reading { Stroke::NONE } else { Stroke::new(1_f32, if active || running { palette.accent } else { palette.border }) })
                         .inner_margin(egui::Margin::symmetric(8, if reading { 3 } else { 8 }))
                         .outer_margin(egui::Margin::symmetric(10, if reading { 2 } else { 5 }));
                     frame.show(ui, |ui| {
@@ -148,11 +150,15 @@ impl EditorApp {
                                 if cell.kind() == "code" {
                                     if crate::keyboard::button(ui, "Clear").on_hover_text("Clear cell outputs").clicked()
                                     { action = Some(Action::Clear(Some(at))); }
-                                    let running = view.kernel.as_ref().is_some_and(|k| k.running_uid() == Some(uid));
-                                    ui.label(palette.tag(if running { "[*]".into() } else {
-                                        format!("[{}]", cell.data["execution_count"].as_u64()
-                                            .map(|n| n.to_string()).unwrap_or_default())
-                                    })).on_hover_text("Execution count");
+                                    if running {
+                                        let indicator = ui.label(RichText::new("Running [*]").strong().color(palette.accent))
+                                            .on_hover_text("This cell is currently executing");
+                                        ui_probe::button(ui, &format!("notebook-running-cell:{uid}"), &indicator);
+                                    } else {
+                                        ui.label(palette.tag(format!("[{}]", cell.data["execution_count"].as_u64()
+                                            .map(|n| n.to_string()).unwrap_or_default())))
+                                            .on_hover_text("Execution count");
+                                    }
                                 }
                             };
                             let edit = if reading {
