@@ -30,6 +30,7 @@ class CapabilityProbeTests(unittest.TestCase):
                 environment = {
                     "RODE_TEST_SESSION_HELPER": "/fixture/helper with spaces",
                     "RODE_TEST_TMPDIR": directory,
+                    "HOME": str(Path(directory) / "unavailable-home"),
                 }
                 result = subprocess.CompletedProcess(
                     [],
@@ -45,7 +46,28 @@ class CapabilityProbeTests(unittest.TestCase):
                     ),
                     stderr="",
                 )
-                with patch.object(test_capabilities.subprocess, "run", return_value=result) as run:
+
+                def respond(*_args, **kwargs):
+                    request = json.loads(kwargs["input"])
+                    project = Path(request["path"])
+                    probe_env = kwargs["env"]
+                    home = Path(probe_env["HOME"])
+                    self.assertNotEqual(probe_env["HOME"], environment["HOME"])
+                    self.assertFalse(home.is_relative_to(project))
+                    for name in (
+                        "HOME",
+                        "XDG_CONFIG_HOME",
+                        "XDG_DATA_HOME",
+                        "XDG_CACHE_HOME",
+                        "XDG_RUNTIME_DIR",
+                    ):
+                        storage = Path(probe_env[name])
+                        self.assertTrue(storage.is_relative_to(project.parent))
+                        self.assertTrue(storage.is_dir())
+                        self.assertEqual(storage.stat().st_mode & 0o777, 0o700)
+                    return result
+
+                with patch.object(test_capabilities.subprocess, "run", side_effect=respond) as run:
                     available, _ = test_capabilities.landlock_probe(environment)
                 self.assertEqual(available, expected)
                 self.assertEqual(
@@ -55,10 +77,12 @@ class CapabilityProbeTests(unittest.TestCase):
                 request = json.loads(run.call_args.kwargs["input"])
                 self.assertEqual(request["sandbox"]["backend"], "landlock")
                 path = Path(request["path"])
-                self.assertEqual(path.parent, Path(directory).resolve())
+                self.assertEqual(path.parent.parent, Path(directory).resolve())
+                self.assertEqual(environment["HOME"], str(Path(directory) / "unavailable-home"))
                 self.assertFalse(
                     path.exists(), "Probe fixtures must be removed after the helper exits"
                 )
+                self.assertFalse(Path(run.call_args.kwargs["env"]["HOME"]).exists())
 
     def test_landlock_probe_rejects_missing_malformed_and_failed_helpers(self):
         self.assertFalse(test_capabilities.landlock_probe({})[0])

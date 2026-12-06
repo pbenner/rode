@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from fixture_support import fixture_environment, private_directory
+
 
 def read_skip_records(paths):
     """Retain malformed/incomplete coverage evidence without aborting later commands."""
@@ -54,7 +56,12 @@ def probe(command, environment):
 
 
 def landlock_probe(environment):
-    """Ask the supplied host helper to prepare an actual private Landlock policy."""
+    """Prepare a real Landlock policy with private project and home storage.
+
+    Sandbox preparation creates host-local scratch directories below HOME. Use
+    the same isolation as test cases so preflight neither touches the caller's
+    cache nor mistakes an inaccessible caller home for missing kernel support.
+    """
     helper = environment.get("RODE_TEST_SESSION_HELPER")
     if not helper:
         return False, "Set RODE_TEST_SESSION_HELPER to the built host helper"
@@ -65,15 +72,18 @@ def landlock_probe(environment):
             or tempfile.gettempdir()
         ).resolve(strict=True)
         with tempfile.TemporaryDirectory(prefix="ll-probe-", dir=temporary) as directory:
+            fixture = Path(directory).resolve()
+            project = private_directory(fixture / "project")
+            probe_env = fixture_environment(fixture, environment=environment)
             request = {
                 "op": "prepare",
-                "path": str(Path(directory).resolve()),
+                "path": str(project),
                 "sandbox": {"enabled": True, "backend": "landlock"},
             }
             result = subprocess.run(
                 [helper, "--file-helper"],
                 input=json.dumps(request),
-                env=environment,
+                env=probe_env,
                 capture_output=True,
                 text=True,
                 timeout=15,
