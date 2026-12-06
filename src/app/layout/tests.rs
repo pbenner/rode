@@ -318,9 +318,10 @@ fn ordinary_text_fields_keep_paint_inside_their_own_frames_when_scrolled() {
                                 egui::ScrollArea::vertical().show(ui, |ui| {
                                     ui.memory_mut(|memory| memory.request_focus(id));
                                     let editor = if multiline {
-                                        egui::TextEdit::multiline(&mut value).desired_rows(3)
+                                        crate::text_edit::TextEdit::multiline(&mut value)
+                                            .desired_rows(3)
                                     } else {
-                                        egui::TextEdit::singleline(&mut value)
+                                        crate::text_edit::TextEdit::singleline(&mut value)
                                     };
                                     bounds = editor.id(id).show(ui).response.rect;
                                 });

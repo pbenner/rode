@@ -515,13 +515,19 @@ impl EditorApp {
             !self.workbench.git.committing,
             crate::keyboard::named(
                 "Commit message",
-                egui::TextEdit::multiline(&mut self.workbench.git.commit_message)
+                crate::text_edit::TextEdit::multiline(&mut self.workbench.git.commit_message)
                     .id(egui::Id::new(("git-commit-message", &self.workbench.key)))
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
             ),
         );
         ui_probe::button(ui, "git-commit-message", &message);
+        ui_probe::value(
+            ui,
+            "git-commit-message-value",
+            &message,
+            &self.workbench.git.commit_message,
+        );
         let conflicts = self
             .workbench
             .git

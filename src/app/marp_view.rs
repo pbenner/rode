@@ -304,7 +304,7 @@ impl EditorApp {
         );
         let input = ui.add(crate::keyboard::named(
             "Output path",
-            egui::TextEdit::singleline(&mut self.dialog_input)
+            crate::text_edit::TextEdit::singleline(&mut self.dialog_input)
                 .desired_width(f32::INFINITY)
                 .hint_text("Output path"),
         ));

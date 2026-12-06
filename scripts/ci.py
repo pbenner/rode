@@ -143,6 +143,7 @@ SUITES = {
         ui("navigation"),
         ui("navigation-areas"),
         ui("keyboard-controls"),
+        ui("text-edit"),
         ui("extension-panels"),
         ui("extension-charts"),
         ui("explorer"),

@@ -387,13 +387,14 @@ pub(super) fn editor(
                 ui.shrink_clip_rect(viewport.translate(ui.max_rect().min.to_vec2()));
                 let size_id = id.with("viewport-size");
                 let old = ui.ctx().data_mut(|d| d.get_temp::<Vec2>(size_id));
-                let mut output = egui::TextEdit::multiline(text)
+                let mut output = crate::text_edit::TextEdit::multiline(text)
                     .id(id)
                     .frame(false)
                     .desired_rows(1)
                     .min_size(egui::vec2(0., height))
                     .desired_width(f32::INFINITY)
                     .hint_text("Message the agent…")
+                    .on_paste(super::clipboard::menu_paste)
                     .return_key(egui::KeyboardShortcut::new(
                         egui::Modifiers::SHIFT,
                         Key::Enter,

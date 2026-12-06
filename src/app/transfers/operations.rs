@@ -204,7 +204,7 @@ impl EditorApp {
             let id = ui.id().with("transfer-file-name");
             let input = ui.add(crate::keyboard::named(
                 "New name",
-                egui::TextEdit::singleline(&mut form.name)
+                crate::text_edit::TextEdit::singleline(&mut form.name)
                     .id(id)
                     .desired_width(f32::INFINITY)
                     .char_limit(255),

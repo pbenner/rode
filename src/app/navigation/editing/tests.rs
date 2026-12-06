@@ -52,7 +52,7 @@ impl Editor {
                     &mut self.queue,
                 );
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let mut output = egui::TextEdit::multiline(&mut self.text)
+                    let mut output = crate::text_edit::TextEdit::multiline(&mut self.text)
                         .id(egui::Id::new(("document", 1u64)))
                         .code_editor()
                         .cursor_at_end(false)

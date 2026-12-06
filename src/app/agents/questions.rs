@@ -145,16 +145,17 @@ pub(super) fn show(
                                     .unwrap_or(false);
                                 keyboard_send |= text_submit(ui, id, !editable, &mut composing);
                                 ui.data_mut(|data| data.insert_temp(composing_id, composing));
-                                let editor = egui::TextEdit::multiline(&mut question.answer)
-                                    .id(id)
-                                    .desired_rows(2)
-                                    .return_key(egui::KeyboardShortcut::new(
-                                        egui::Modifiers::SHIFT,
-                                        Key::Enter,
-                                    ))
-                                    .password(question.secret)
-                                    .desired_width(f32::INFINITY)
-                                    .char_limit(8192);
+                                let editor =
+                                    crate::text_edit::TextEdit::multiline(&mut question.answer)
+                                        .id(id)
+                                        .desired_rows(2)
+                                        .return_key(egui::KeyboardShortcut::new(
+                                            egui::Modifiers::SHIFT,
+                                            Key::Enter,
+                                        ))
+                                        .password(question.secret)
+                                        .desired_width(f32::INFINITY)
+                                        .char_limit(8192);
                                 let mut output = editor.show(ui);
                                 let response = output.response;
                                 crate::keyboard::field_target(

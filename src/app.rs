@@ -79,7 +79,7 @@ mod tool_windows;
 mod tools;
 mod transfers;
 mod tunnels;
-mod ui_probe;
+pub(crate) mod ui_probe;
 mod vaults;
 mod welcome;
 mod workbench;

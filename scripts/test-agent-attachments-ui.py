@@ -170,13 +170,19 @@ with fixture_directory(prefix="rode-attach-ui-") as base:
             key("a", ("Control_L",))
             key("BackSpace")
             ui.control("agent-composer-empty")
-            clipboard(image.read_bytes(), "image/png")
-            key("v", ("Control_L",))
-            ui.control(attachment(Path("clipboard.png")))
-            ui.control("agent-composer-empty")
-            screenshot(ui.window, "image-attached.png")
-            ui.click("agent-attachment-remove:0")
-            ui.absent(attachment(Path("clipboard.png")))
+            for method in ("keyboard", "menu"):
+                clipboard(image.read_bytes(), "image/png")
+                if method == "keyboard":
+                    key("v", ("Control_L",))
+                else:
+                    ui.click("agent-composer", mouse_button=3)
+                    ui.click("text-menu-paste")
+                    ui.absent("text-menu-paste")
+                ui.control(attachment(Path("clipboard.png")))
+                ui.control("agent-composer-empty")
+                screenshot(ui.window, method + "-image-attached.png")
+                ui.click("agent-attachment-remove:0")
+                ui.absent(attachment(Path("clipboard.png")))
             attach(image)
             # A failed multi-file paste is atomic and retains the earlier image.
             paste_files(document, binary)

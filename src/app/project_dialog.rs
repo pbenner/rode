@@ -621,7 +621,7 @@ impl State {
                     [width, height],
                     crate::keyboard::named(
                         label,
-                        egui::TextEdit::singleline(&mut self.path)
+                        crate::text_edit::TextEdit::singleline(&mut self.path)
                             .id(input_id)
                             .vertical_align(Align::Center)
                             .desired_width(f32::INFINITY)
@@ -686,7 +686,7 @@ impl State {
                 });
                 let filter = ui.add(crate::keyboard::named(
                     "Filter folders",
-                    egui::TextEdit::singleline(&mut self.filter)
+                    crate::text_edit::TextEdit::singleline(&mut self.filter)
                         .hint_text("Filter folders…")
                         .desired_width(f32::INFINITY),
                 ));

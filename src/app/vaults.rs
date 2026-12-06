@@ -1039,7 +1039,7 @@ fn password_field(
 ) -> (egui::Response, bool) {
     let id = egui::Id::new(name);
     let submit = crate::keyboard::text_submit(ui, id, false, composing);
-    let mut output = egui::TextEdit::singleline(value)
+    let mut output = crate::text_edit::TextEdit::singleline(value)
         .id(id)
         .password(true)
         .char_limit(1000)

@@ -236,7 +236,7 @@ impl EditorApp {
         ui.small(format!("Manifests: {}", api::directory().display()));
         let filter = ui.add(crate::keyboard::named(
             "Filter extensions by name or ID",
-            egui::TextEdit::singleline(&mut self.dialog_input)
+            crate::text_edit::TextEdit::singleline(&mut self.dialog_input)
                 .id_salt("extension-filter")
                 .hint_text("Filter extensions by name or ID")
                 .desired_width(f32::INFINITY)
@@ -356,7 +356,7 @@ impl EditorApp {
             ));
             let settings_input = ui.add(crate::keyboard::editor_named(
                 "Extension settings JSON",
-                egui::TextEdit::multiline(&mut self.extensions.settings_text)
+                crate::text_edit::TextEdit::multiline(&mut self.extensions.settings_text)
                     .code_editor()
                     .desired_rows(4)
                     .char_limit(32 * 1024),
@@ -388,7 +388,7 @@ impl EditorApp {
         ui.small("Review each contribution's execution location and access before enabling it. Executables must already be installed on their declared host.");
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
-            ui.add(crate::keyboard::named("Desktop path to extension.json", egui::TextEdit::singleline(&mut self.extensions.install_path).hint_text("Desktop path to extension.json").desired_width(ui.available_width().min(320.))));
+            ui.add(crate::keyboard::named("Desktop path to extension.json", crate::text_edit::TextEdit::singleline(&mut self.extensions.install_path).hint_text("Desktop path to extension.json").desired_width(ui.available_width().min(320.))));
             if crate::keyboard::button(ui, "Install manifest").clicked() {
                 match api::install(&files::expand_home(&self.extensions.install_path), &api::directory()) {
                     Ok(()) => { self.reload_extensions(); self.notify("Extension manifest installed, initially disabled. Review it before enabling.",false); }
@@ -515,9 +515,11 @@ impl EditorApp {
                     egui::ScrollArea::both().show(ui, |ui| {
                         let output = ui.add(crate::keyboard::editor_named(
                             "Extension output",
-                            egui::TextEdit::multiline(&mut self.extensions.output.as_str())
-                                .code_editor()
-                                .desired_width(f32::INFINITY),
+                            crate::text_edit::TextEdit::multiline(
+                                &mut self.extensions.output.as_str(),
+                            )
+                            .code_editor()
+                            .desired_width(f32::INFINITY),
                         ));
                         ui_probe::value(
                             ui,

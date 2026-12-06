@@ -613,9 +613,9 @@ fn render_fields(
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter));
             let response = if field.choices.is_empty() {
                 let input = if field.multiline {
-                    egui::TextEdit::multiline(value)
+                    crate::text_edit::TextEdit::multiline(value)
                 } else {
-                    egui::TextEdit::singleline(value)
+                    crate::text_edit::TextEdit::singleline(value)
                 };
                 ui.add(keyboard::named(
                     &field.label,

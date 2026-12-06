@@ -407,7 +407,7 @@ impl EditorApp {
         );
             let variables = ui.add(crate::keyboard::named(
                 "Project environment variables",
-                egui::TextEdit::multiline(&mut state.variables)
+                crate::text_edit::TextEdit::multiline(&mut state.variables)
                     .desired_rows(4)
                     .desired_width(f32::INFINITY)
                     .char_limit(65536)

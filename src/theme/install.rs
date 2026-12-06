@@ -162,7 +162,8 @@ mod tests {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.label("Identity file");
                         ui.add(
-                            egui::TextEdit::singleline(&mut value).hint_text("~/.ssh/id_ed25519"),
+                            crate::text_edit::TextEdit::singleline(&mut value)
+                                .hint_text("~/.ssh/id_ed25519"),
                         );
                     });
                 });

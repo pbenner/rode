@@ -652,7 +652,7 @@ impl EditorApp {
         if let Some((id, name)) = &mut self.project_bookmarks.rename {
             let field = ui.add(crate::keyboard::named(
                 "Project name",
-                egui::TextEdit::singleline(name)
+                crate::text_edit::TextEdit::singleline(name)
                     .hint_text("Project name")
                     .desired_width(ui.available_width()),
             ));

@@ -250,7 +250,7 @@ impl EditorApp {
                     [field_width, height],
                     crate::keyboard::named(
                         "Folder path",
-                        egui::TextEdit::singleline(&mut pane.browser.location)
+                        crate::text_edit::TextEdit::singleline(&mut pane.browser.location)
                             .desired_width(f32::INFINITY),
                     ),
                 );
@@ -284,7 +284,7 @@ impl EditorApp {
                         [field_width, height],
                         crate::keyboard::named(
                             "Filter files",
-                            egui::TextEdit::singleline(&mut pane.query)
+                            crate::text_edit::TextEdit::singleline(&mut pane.query)
                                 .hint_text("Filter files…")
                                 .desired_width(f32::INFINITY),
                         ),
@@ -330,7 +330,7 @@ impl EditorApp {
                         ],
                         crate::keyboard::named(
                             "New folder name",
-                            egui::TextEdit::singleline(&mut pane.new_folder)
+                            crate::text_edit::TextEdit::singleline(&mut pane.new_folder)
                                 .hint_text("Folder name"),
                         ),
                     );

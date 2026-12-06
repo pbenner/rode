@@ -82,9 +82,9 @@ pub fn compact_control_height(ui: &egui::Ui) -> f32 {
 pub(crate) fn text_input<'a>(
     ui: &egui::Ui,
     value: &'a mut dyn egui::TextBuffer,
-) -> egui::TextEdit<'a> {
+) -> crate::text_edit::TextEdit<'a> {
     let padding = ui.spacing().button_padding;
-    egui::TextEdit::singleline(value)
+    crate::text_edit::TextEdit::singleline(value)
         .margin(egui::Margin::symmetric(
             padding.x.round() as i8,
             padding.y.round() as i8,

@@ -654,7 +654,7 @@ impl Profile {
             ui.label("Leader key");
             let response = ui.add(crate::keyboard::named(
                 "Leader key",
-                egui::TextEdit::singleline(&mut self.leader_draft)
+                crate::text_edit::TextEdit::singleline(&mut self.leader_draft)
                     .char_limit(80)
                     .desired_width(240.),
             ));
@@ -726,7 +726,7 @@ impl Profile {
                                 [ui.available_width(), 24.],
                                 crate::keyboard::named(
                                     spec.2,
-                                    egui::TextEdit::singleline(&mut entry.draft).char_limit(256),
+                                    crate::text_edit::TextEdit::singleline(&mut entry.draft).char_limit(256),
                                 ),
                             );
                             if response.gained_focus() {

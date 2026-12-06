@@ -424,7 +424,7 @@ impl EditorApp {
             if ui
                 .add(crate::keyboard::editor_named(
                     "LaTeX build arguments",
-                    egui::TextEdit::multiline(&mut args)
+                    crate::text_edit::TextEdit::multiline(&mut args)
                         .char_limit(32 * 1024)
                         .code_editor()
                         .desired_rows(6)

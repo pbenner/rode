@@ -85,7 +85,7 @@ pub(super) fn install(ctx: &egui::Context) {
 
 /// Install viewport-local test hooks that publish controls after accepted layout passes.
 /// The caller supplies the output path; discarded passes do not publish temporary geometry.
-pub(super) fn install_at(ctx: &egui::Context, path: PathBuf) {
+pub(crate) fn install_at(ctx: &egui::Context, path: PathBuf) {
     let probe = Probe::default();
     ctx.data_mut(|data| data.insert_temp(Id::new("native-ui-probe"), probe.clone()));
     let begin = probe.clone();
@@ -351,7 +351,7 @@ pub(super) fn region(
 }
 
 /// Register an existing response without changing its layout, state or input handling.
-pub(super) fn button(ui: &egui::Ui, name: &str, response: &egui::Response) {
+pub(crate) fn button(ui: &egui::Ui, name: &str, response: &egui::Response) {
     let Some(probe) = ui
         .ctx()
         .data(|data| data.get_temp::<Probe>(Id::new("native-ui-probe")))
@@ -986,7 +986,7 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let response = ui.add(egui::TextEdit::singleline(&mut text).id(id));
+                    let response = ui.add(crate::text_edit::TextEdit::singleline(&mut text).id(id));
                     button(ui, "source-editor", &response);
                     // Simulate a modal taking focus after source was registered.
                     let later = ui.button("Later control");
@@ -1004,7 +1004,7 @@ mod tests {
         let render = |text: &mut String| {
             let _ = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let response = ui.add(egui::TextEdit::singleline(text).id(id));
+                    let response = ui.add(crate::text_edit::TextEdit::singleline(text).id(id));
                     button(ui, "source-editor", &response);
                 });
             });

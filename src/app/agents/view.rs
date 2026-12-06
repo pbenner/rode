@@ -231,10 +231,10 @@ impl Agents {
                             let claude = agents.config.provider == Provider::Claude;
                             ui.label(if claude { "Claude executable (auto: discover adapter)" } else { "ACP executable on this host" });
                             let program = if claude { &mut agents.config.claude_program } else { &mut agents.config.acp_program };
-                            let executable = ui.add(crate::keyboard::named("Agent executable", egui::TextEdit::singleline(program).desired_width(f32::INFINITY).hint_text(if claude { "auto, or /path/to/claude-agent-acp" } else { "agent executable or absolute path" }).char_limit(4096)));
+                            let executable = ui.add(crate::keyboard::named("Agent executable", crate::text_edit::TextEdit::singleline(program).desired_width(f32::INFINITY).hint_text(if claude { "auto, or /path/to/claude-agent-acp" } else { "agent executable or absolute path" }).char_limit(4096)));
                             ui_probe::button(ui, if claude { "agent-claude-executable" } else { "agent-acp-executable" }, &executable);
                             ui.label("Arguments (JSON array)");
-                            if ui.add(crate::keyboard::named("Agent arguments", egui::TextEdit::singleline(&mut agents.arguments).desired_width(f32::INFINITY).hint_text("[\"acp\"]").char_limit(16384))).changed() {
+                            if ui.add(crate::keyboard::named("Agent arguments", crate::text_edit::TextEdit::singleline(&mut agents.arguments).desired_width(f32::INFINITY).hint_text("[\"acp\"]").char_limit(16384))).changed() {
                                 match serde_json::from_str::<Vec<String>>(&agents.arguments) {
                                     Ok(args) => { *agents.config.acp_arguments_mut()=args; agents.argument_error.clear(); }
                                     Err(_) => agents.argument_error="Use a JSON array of argument strings.".into(),
@@ -255,18 +255,18 @@ impl Agents {
                             }
                         } else {
                             ui.label("Codex executable (auto: discover)");
-                            let executable = ui.add(crate::keyboard::named("Codex executable", egui::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex and Sign in to Codex in Chat, or choose an installed executable. SSH projects use Codex and credentials on that host.");
+                            let executable = ui.add(crate::keyboard::named("Codex executable", crate::text_edit::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex and Sign in to Codex in Chat, or choose an installed executable. SSH projects use Codex and credentials on that host.");
                             ui_probe::button(ui, "agent-codex-executable", &executable);
                             ui_probe::value(ui, "agent-codex-executable-value", &executable, &agents.config.codex);
                             if agents.config.provider == Provider::Local {
                                 ui.label("Local model API base URL");
-                                ui.add(crate::keyboard::named("Local model server URL", egui::TextEdit::singleline(&mut agents.config.local_url).desired_width(f32::INFINITY).char_limit(2048))).on_hover_text("An Ollama /v1 or compatible Responses endpoint reachable from the project host. localhost means this host.");
+                                ui.add(crate::keyboard::named("Local model server URL", crate::text_edit::TextEdit::singleline(&mut agents.config.local_url).desired_width(f32::INFINITY).char_limit(2048))).on_hover_text("An Ollama /v1 or compatible Responses endpoint reachable from the project host. localhost means this host.");
                                 ui.label("Installed model name");
-                                let model = ui.add(crate::keyboard::named("Installed model name", egui::TextEdit::singleline(&mut agents.config.local_model).desired_width(f32::INFINITY).hint_text("Model already available on the local server").char_limit(256)));
+                                let model = ui.add(crate::keyboard::named("Installed model name", crate::text_edit::TextEdit::singleline(&mut agents.config.local_model).desired_width(f32::INFINITY).hint_text("Model already available on the local server").char_limit(256)));
                                 ui_probe::button(ui, "agent-local-model", &model);
                             } else {
                                 ui.label("Model (blank: Codex default)");
-                                ui.add(crate::keyboard::named("Model", egui::TextEdit::singleline(&mut agents.config.model).desired_width(f32::INFINITY).char_limit(256)));
+                                ui.add(crate::keyboard::named("Model", crate::text_edit::TextEdit::singleline(&mut agents.config.model).desired_width(f32::INFINITY).char_limit(256)));
                             }
                         }
                     });

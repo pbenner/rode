@@ -293,7 +293,7 @@ impl EditorApp {
             }
             let response = ui.add(crate::keyboard::named(
                 "File or folder name",
-                egui::TextEdit::singleline(&mut self.explorer_state.input)
+                crate::text_edit::TextEdit::singleline(&mut self.explorer_state.input)
                     .id(id)
                     .desired_width(f32::INFINITY)
                     .char_limit(255),

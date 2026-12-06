@@ -25,6 +25,15 @@ Text/binary documents have no fixed file-size ceiling and load into RAM. Raster,
 tool-input and directory limits remain separate. LSP and recursive project search
 are not implemented.
 
+## Text editing menus
+
+Right-click a text field or press **Shift+F10** while it is focused for **Cut**,
+**Copy**, **Paste** and **Select all**. Cut/paste edits use the normal undo history.
+This includes chat prompts, Git commit messages, searches and settings. Opening
+the menu preserves the caret and selection. Password fields disable copying/cutting;
+read-only fields allow selection/copying. The prompt's Paste also accepts images
+and files as attachments.
+
 ## Word wrap
 
 Use **View → Word wrap**, **Alt+Z**, or **Editor: Toggle word wrap**. Wrapping is off

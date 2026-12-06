@@ -72,7 +72,7 @@ impl Editor<'_> {
         };
         let before = cell.source.clone();
         let glow = self.themes.glow_layer(ui);
-        let response = egui::TextEdit::multiline(&mut cell.source)
+        let response = crate::text_edit::TextEdit::multiline(&mut cell.source)
             .id(id)
             .code_editor()
             .font(FontId::monospace(self.font_size))

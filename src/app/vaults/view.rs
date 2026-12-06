@@ -58,7 +58,7 @@ impl Opening<'_> {
                 [width, layout::control_height(ui)],
                 crate::keyboard::named(
                     "Decrypted mount folder",
-                    egui::TextEdit::singleline(&mut state.settings.mountpoint)
+                    crate::text_edit::TextEdit::singleline(&mut state.settings.mountpoint)
                         .hint_text("Default: RODE private temporary folder")
                         .desired_width(f32::INFINITY),
                 ),
@@ -110,7 +110,7 @@ impl Opening<'_> {
                     ui.label(label);
                     let field = ui.add(crate::keyboard::named(
                         label,
-                        egui::TextEdit::singleline(value)
+                        crate::text_edit::TextEdit::singleline(value)
                             .desired_width(f32::INFINITY)
                             .hint_text(hint),
                     ));

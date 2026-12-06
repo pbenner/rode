@@ -274,8 +274,10 @@ impl EditorApp {
                                     [ui.available_width().max(1.), layout::control_height(ui)],
                                     crate::keyboard::named(
                                         "Folder path",
-                                        egui::TextEdit::singleline(&mut pane.browser.location)
-                                            .desired_width(f32::INFINITY),
+                                        crate::text_edit::TextEdit::singleline(
+                                            &mut pane.browser.location,
+                                        )
+                                        .desired_width(f32::INFINITY),
                                     ),
                                 )
                             })
@@ -300,7 +302,8 @@ impl EditorApp {
                     [ui.available_width().max(1.), layout::control_height(ui)],
                     crate::keyboard::named(
                         "Filter folders",
-                        egui::TextEdit::singleline(&mut pane.query).hint_text("Filter folders…"),
+                        crate::text_edit::TextEdit::singleline(&mut pane.query)
+                            .hint_text("Filter folders…"),
                     ),
                 );
                 ui_probe::button(ui, "share-picker-filter", &query);
@@ -374,7 +377,7 @@ impl EditorApp {
                         if pane.creating {
                             let name = ui.add(crate::keyboard::named(
                                 "New folder name",
-                                egui::TextEdit::singleline(&mut pane.new_folder)
+                                crate::text_edit::TextEdit::singleline(&mut pane.new_folder)
                                     .desired_width(ui.available_width().clamp(40., 180.)),
                             ));
                             ui_probe::button(ui, "share-picker-name", &name);

@@ -700,7 +700,7 @@ impl EditorApp {
                             && id == info.id
                         {
                             ui.horizontal_wrapped(|ui| {
-                                ui.add(crate::keyboard::named("Name", egui::TextEdit::singleline(&mut name).char_limit(64)));
+                                ui.add(crate::keyboard::named("Name", crate::text_edit::TextEdit::singleline(&mut name).char_limit(64)));
                                 if ui.add_enabled(!self.sessions.busy, crate::keyboard::Button::new("Save name")).clicked() {
                                     self.session_request(service::Operation::Rename {
                                         id: id.clone(), policy: info.policy.clone(), name: name.clone(),

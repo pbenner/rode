@@ -48,7 +48,7 @@ pub(super) fn show(
         .show(ui, |ui| {
             ui.add(crate::keyboard::editor_named(
                 "Preview",
-                egui::TextEdit::multiline(&mut preview)
+                crate::text_edit::TextEdit::multiline(&mut preview)
                     .code_editor()
                     .font(FontId::monospace(12.))
                     .desired_width(ui.available_width())

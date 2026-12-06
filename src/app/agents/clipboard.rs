@@ -39,6 +39,14 @@ enum Contents {
     Files(Vec<Attachment>),
 }
 
+/// Route the prompt's menu Paste through the same asynchronous attachment and
+/// text reader as a keyboard paste, with the current conversation's ownership.
+pub(super) fn menu_paste(ctx: &egui::Context, field: egui::Id) {
+    let key = egui::Id::new(("composer-menu-paste", ctx.viewport_id(), field));
+    ctx.data_mut(|data| data.insert_temp(key, true));
+    ctx.request_repaint();
+}
+
 impl State {
     /// Embedded tool windows share the root input packet; discarded layout
     /// passes also must not capture or replay the same native paste twice.
@@ -92,6 +100,15 @@ impl State {
         budget: &Arc<crate::images::Budget>,
         ctx: &egui::Context,
     ) {
+        let menu_request = ctx
+            .data_mut(|data| {
+                data.remove_temp::<bool>(egui::Id::new((
+                    "composer-menu-paste",
+                    raw.viewport_id,
+                    egui::Id::new("agent-composer"),
+                )))
+            })
+            .unwrap_or(false);
         if self
             .pending
             .as_ref()
@@ -158,6 +175,9 @@ impl State {
         if files.pending {
             return;
         }
+        if menu_request {
+            raw.events.insert(0, egui::Event::Paste(String::new()));
+        }
         let events = std::mem::take(&mut raw.events);
         let keyboard_paste = raw.modifiers.command || events.iter().any(paste_release);
         let mut events = events.into_iter().enumerate();
@@ -193,7 +213,11 @@ impl State {
             }
             let fallback = if let egui::Event::Paste(text) = event {
                 self.skip_release = keyboard_paste;
-                Some(Some(text))
+                Some(if menu_request && index == 0 {
+                    None
+                } else {
+                    Some(text)
+                })
             } else if paste_release(&event) {
                 // Keep native key-up receipts and egui's held-key bookkeeping.
                 raw.events.push(event);

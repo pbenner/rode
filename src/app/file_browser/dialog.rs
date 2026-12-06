@@ -349,7 +349,7 @@ impl EditorApp {
             [ui.available_width(), layout::control_height(ui)],
             crate::keyboard::named(
                 if save { "File name" } else { "Path or command" },
-                egui::TextEdit::singleline(&mut self.dialog_input)
+                crate::text_edit::TextEdit::singleline(&mut self.dialog_input)
                     .id(egui::Id::new("file-dialog-path"))
                     .vertical_align(Align::Center)
                     .desired_width(f32::INFINITY)
@@ -394,7 +394,7 @@ impl EditorApp {
                 [width, height],
                 crate::keyboard::named(
                     "Folder path",
-                    egui::TextEdit::singleline(&mut self.file_browser.location)
+                    crate::text_edit::TextEdit::singleline(&mut self.file_browser.location)
                         .vertical_align(Align::Center)
                         .desired_width(f32::INFINITY)
                         .hint_text("Folder path"),

@@ -574,6 +574,8 @@ fn render_message_layout(
             None
         };
     let commands_before = ui.ctx().output(|output| output.commands.len());
+    // Rendered prose uses the TeX-aware Copy selection menu below, rather than
+    // the generic editing menu used by editable fields.
     let mut output = egui::TextEdit::multiline(&mut display)
         .id(id)
         .frame(false)

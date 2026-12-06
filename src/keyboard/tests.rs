@@ -29,7 +29,7 @@ fn frame(ctx: &egui::Context, events: Vec<egui::Event>, enabled: bool, text: &mu
                 }
                 ui.add(named(
                     "Name",
-                    egui::TextEdit::singleline(text).id(Id::new("name")),
+                    crate::text_edit::TextEdit::singleline(text).id(Id::new("name")),
                 ));
                 button(ui, "After");
             });
@@ -62,7 +62,7 @@ fn focus_transferring_buttons_consume_only_their_activation_and_keep_later_typin
                             ui.memory_mut(|memory| memory.request_focus(editor));
                             activated = true;
                         }
-                        ui.add(egui::TextEdit::multiline(&mut value).id(editor));
+                        ui.add(crate::text_edit::TextEdit::multiline(&mut value).id(editor));
                     });
                 },
             );

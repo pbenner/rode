@@ -174,9 +174,9 @@ fn configuration_ui(
                         for backend in [Backend::Python,Backend::Lldb,Backend::Custom]{changed|=crate::keyboard::selectable_value(ui, &mut config.backend,backend,backend.label()).changed();}
                     });
                     ui.label("Adapter executable (blank: preset default)");
-                    changed|=ui.add(crate::keyboard::named("Adapter", egui::TextEdit::singleline(&mut config.adapter).desired_width(f32::INFINITY).char_limit(4096))).changed();
+                    changed|=ui.add(crate::keyboard::named("Adapter", crate::text_edit::TextEdit::singleline(&mut config.adapter).desired_width(f32::INFINITY).char_limit(4096))).changed();
                     ui.label("Program (native code: compiled executable)");
-                    changed|=ui.add(crate::keyboard::named("Program", egui::TextEdit::singleline(&mut config.program).desired_width(f32::INFINITY).char_limit(4096))).changed();
+                    changed|=ui.add(crate::keyboard::named("Program", crate::text_edit::TextEdit::singleline(&mut config.program).desired_width(f32::INFINITY).char_limit(4096))).changed();
                     ui.horizontal(|ui|{
                         changed|=crate::keyboard::checkbox(ui, &mut config.stop_on_entry,"Stop on entry").changed();
                         changed|=crate::keyboard::checkbox(ui, &mut config.attach,"Attach").changed();
@@ -185,7 +185,7 @@ fn configuration_ui(
                 }
                 crate::keyboard::CollapsingHeader::new("Arguments, adapter and advanced JSON").show(ui,|ui|{
                     ui.small("Arguments are arrays of literal strings. Placeholders: {root}, {file}, {dir}, {stem}, {python}. Extra DAP arguments override presets. Attach needs backend-specific extra arguments (e.g. processId).");
-                    if ui.add(crate::keyboard::editor_named("Debugger configuration JSON", egui::TextEdit::multiline(&mut draft.text).code_editor().desired_rows(12).desired_width(f32::INFINITY).char_limit(64*1024))).changed(){draft.parse();}
+                    if ui.add(crate::keyboard::editor_named("Debugger configuration JSON", crate::text_edit::TextEdit::multiline(&mut draft.text).code_editor().desired_rows(12).desired_width(f32::INFINITY).char_limit(64*1024))).changed(){draft.parse();}
                 });
                 if crate::keyboard::button(ui, "Save configuration").clicked(){
                     match draft.validated(){
@@ -336,7 +336,7 @@ fn watches_ui(
                 let height = crate::app::layout::control_height(ui);
                 ui.add(crate::keyboard::named(
                     "Watch expression",
-                    egui::TextEdit::singleline(expression)
+                    crate::text_edit::TextEdit::singleline(expression)
                         .min_size(egui::vec2(0., height))
                         .vertical_align(egui::Align::Center)
                         .hint_text("Watch expression")
@@ -387,7 +387,7 @@ fn breakpoints_ui(
                         if was_enabled{enabled_index+=1;}
                         crate::keyboard::context_menu(&response, |ui|{
                             for(label,value)in[("Condition",&mut bp.condition),("Hit condition",&mut bp.hit_condition),("Log message (logpoint)",&mut bp.log_message)]{
-                                ui.label(label);changed|=ui.add(crate::keyboard::named(label, egui::TextEdit::singleline(value).char_limit(1024))).changed();
+                                ui.label(label);changed|=ui.add(crate::keyboard::named(label, crate::text_edit::TextEdit::singleline(value).char_limit(1024))).changed();
                             }
                         });
                         if changed{actions.settings_changed=true;actions.breakpoints.insert(path.clone());}
@@ -459,7 +459,7 @@ fn console_ui(
             paused,
             crate::keyboard::named(
                 "Evaluate in selected frame",
-                egui::TextEdit::singleline(expression)
+                crate::text_edit::TextEdit::singleline(expression)
                     .min_size(egui::vec2(0., height))
                     .vertical_align(egui::Align::Center)
                     .hint_text("Evaluate in selected frame")

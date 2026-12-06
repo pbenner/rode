@@ -247,7 +247,7 @@ fn row(
                         let input = ui
                             .add(crate::keyboard::named(
                                 "Queued prompt",
-                                egui::TextEdit::multiline(&mut edit.text)
+                                crate::text_edit::TextEdit::multiline(&mut edit.text)
                                     .id(id)
                                     .desired_rows(3)
                                     .desired_width(f32::INFINITY)

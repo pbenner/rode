@@ -86,7 +86,7 @@ impl State {
                 } else {
                     "Find in PDF"
                 },
-                egui::TextEdit::singleline(&mut self.query)
+                crate::text_edit::TextEdit::singleline(&mut self.query)
                     .id(id)
                     // Match navigation handles Enter; IME confirmation must
                     // retain focus rather than taking TextEdit's default exit.

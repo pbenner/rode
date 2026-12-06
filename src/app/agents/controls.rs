@@ -103,7 +103,7 @@ pub(super) fn buttons(
             });
             ui.add(crate::keyboard::named(
                 "Model ID",
-                egui::TextEdit::singleline(value)
+                crate::text_edit::TextEdit::singleline(value)
                     .desired_width(f32::INFINITY)
                     .char_limit(256),
             ));
@@ -212,7 +212,7 @@ pub(super) fn buttons(
             } else {
                 ui.add(crate::keyboard::named(
                     "Reasoning effort",
-                    egui::TextEdit::singleline(&mut config.reasoning_effort)
+                    crate::text_edit::TextEdit::singleline(&mut config.reasoning_effort)
                         .desired_width(f32::INFINITY)
                         .hint_text("Blank: default; or an effort ID supported by your model")
                         .char_limit(256),

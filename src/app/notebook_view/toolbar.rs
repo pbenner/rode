@@ -186,7 +186,7 @@ impl EditorApp {
                     ui.horizontal(|ui| {
                         let response = ui.add(crate::keyboard::named(
                             "Find in cell sources…",
-                            egui::TextEdit::singleline(&mut self.editor.find)
+                            crate::text_edit::TextEdit::singleline(&mut self.editor.find)
                                 .hint_text("Find in cell sources…")
                                 .desired_width(220.),
                         ));

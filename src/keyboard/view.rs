@@ -126,7 +126,7 @@ pub(crate) fn finish(ctx: &egui::Context) {
                         }
                     }
                     let field = ui.add(
-                        egui::TextEdit::singleline(&mut query)
+                        crate::text_edit::TextEdit::singleline(&mut query)
                             .id(Id::new("keyboard-control-query"))
                             .hint_text("Search visible controls…")
                             .char_limit(256),

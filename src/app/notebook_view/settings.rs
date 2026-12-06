@@ -402,7 +402,7 @@ impl EditorApp {
             let input_width = (width - height - apply_width - 2. * ui.spacing().item_spacing.x).max(1.);
             let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
             let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
-            let mut input = egui::TextEdit::singleline(&mut draft.text).id(draft_id.with("input")).hint_text("256 MiB / 4 TiB");
+            let mut input = crate::text_edit::TextEdit::singleline(&mut draft.text).id(draft_id.with("input")).hint_text("256 MiB / 4 TiB");
             if draft.error.is_some() { input = input.text_color(self.themes.active().palette.error); }
             let edit = ui.add_sized(egui::vec2(input_width, height), crate::keyboard::named("Notebook output RAM size", input));
             ui_probe::button(ui, "notebook-output-budget-custom-input", &edit);

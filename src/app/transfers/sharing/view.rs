@@ -255,7 +255,7 @@ impl View {
                     [ui.available_width().max(1.), theme::control_height(ui)],
                     crate::keyboard::named(
                         label,
-                        egui::TextEdit::singleline(value)
+                        crate::text_edit::TextEdit::singleline(value)
                             .desired_width(f32::INFINITY)
                             .hint_text("Choose a folder or enter a path…"),
                     ),

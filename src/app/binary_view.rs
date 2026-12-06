@@ -379,7 +379,7 @@ fn render_editor(
         ui.label("Offset (hex)");
         let jump = ui.add(crate::keyboard::named(
             "Byte offset (hex)",
-            egui::TextEdit::singleline(&mut view.offset_text)
+            crate::text_edit::TextEdit::singleline(&mut view.offset_text)
                 .desired_width(90.)
                 .char_limit(16),
         ));
@@ -425,7 +425,7 @@ fn render_editor(
             ui.add_enabled_ui(view.editing, |ui| {
                 let patch = ui.add(crate::keyboard::named(
                     "Patch bytes",
-                    egui::TextEdit::singleline(&mut view.patch)
+                    crate::text_edit::TextEdit::singleline(&mut view.patch)
                         .desired_width(150.)
                         .hint_text("90 90 C3")
                         .char_limit(12288),
@@ -464,7 +464,7 @@ fn render_editor(
             crate::keyboard::checkbox(ui, &mut view.search_hex, "Hex search");
             ui.add(crate::keyboard::named(
                 "Bytes or UTF-8 text",
-                egui::TextEdit::singleline(&mut view.search)
+                crate::text_edit::TextEdit::singleline(&mut view.search)
                     .desired_width(180.)
                     .hint_text("Bytes or UTF-8 text")
                     .char_limit(4096),
@@ -525,7 +525,7 @@ fn render_editor(
     } else if view.mode != View::Overview {
         ui.add(crate::keyboard::named(
             "Filter table…",
-            egui::TextEdit::singleline(&mut view.filter)
+            crate::text_edit::TextEdit::singleline(&mut view.filter)
                 .hint_text("Filter table…")
                 .char_limit(256),
         ));

@@ -238,7 +238,7 @@ impl EditorApp {
                     );
                     let rename = ui.add(crate::keyboard::named(
                         "New name",
-                        egui::TextEdit::singleline(&mut self.transfers.rename)
+                        crate::text_edit::TextEdit::singleline(&mut self.transfers.rename)
                             .desired_width(f32::INFINITY)
                             .hint_text("New name (blank chooses a free name)"),
                     ));

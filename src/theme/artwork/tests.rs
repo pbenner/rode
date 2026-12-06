@@ -301,7 +301,7 @@ fn painting_preserves_selection_layout_focus_and_input_without_hiding_or_moving(
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             let viewport = ui.available_rect_before_wrap();
-                            let source_output = egui::TextEdit::multiline(&mut source)
+                            let source_output = crate::text_edit::TextEdit::multiline(&mut source)
                                 .id(id)
                                 .code_editor()
                                 .frame(false)

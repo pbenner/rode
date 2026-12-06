@@ -203,7 +203,7 @@ impl EditorApp {
                             }
                             let glow = themes.glow_layer(ui);
                             let mut output = doc.edit_source(|source| {
-                                egui::TextEdit::multiline(source)
+                                crate::text_edit::TextEdit::multiline(source)
                                 .id(id)
                                 .code_editor()
                                 .cursor_at_end(false)
@@ -420,7 +420,7 @@ impl EditorApp {
                     };
                     let response = ui.add(crate::keyboard::named(
                         "Find in file",
-                        egui::TextEdit::singleline(&mut self.editor.find)
+                        crate::text_edit::TextEdit::singleline(&mut self.editor.find)
                             .hint_text("Find in file")
                             .desired_width(field_width),
                     ));
@@ -437,7 +437,7 @@ impl EditorApp {
                     if !compact {
                         ui.add(crate::keyboard::named(
                             "Replace with",
-                            egui::TextEdit::singleline(&mut self.editor.replacement)
+                            crate::text_edit::TextEdit::singleline(&mut self.editor.replacement)
                                 .hint_text("Replace with")
                                 .desired_width(140.),
                         ));
@@ -457,7 +457,7 @@ impl EditorApp {
                     ui.horizontal(|ui| {
                         ui.add(crate::keyboard::named(
                             "Replace with",
-                            egui::TextEdit::singleline(&mut self.editor.replacement)
+                            crate::text_edit::TextEdit::singleline(&mut self.editor.replacement)
                                 .hint_text("Replace with")
                                 .desired_width((ui.available_width() - 108.).max(70.)),
                         ));

@@ -58,3 +58,4 @@ pub mod vault;
 mod keyboard;
 mod pipe;
 pub(crate) mod shared_folders;
+mod text_edit;

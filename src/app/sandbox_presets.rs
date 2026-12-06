@@ -150,7 +150,7 @@ impl State {
             ui.horizontal_wrapped(|ui| {
                 ui.add(crate::keyboard::named(
                     "Preset name",
-                    egui::TextEdit::singleline(&mut draft.name)
+                    crate::text_edit::TextEdit::singleline(&mut draft.name)
                         .desired_width(180.)
                         .hint_text("Preset name")
                         .char_limit(128),

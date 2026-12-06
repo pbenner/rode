@@ -431,7 +431,7 @@ impl EditorApp {
                     egui::ScrollArea::both().max_height(340.).show(ui, |ui| {
                         ui.add(crate::keyboard::named(
                             "View output",
-                            egui::TextEdit::multiline(&mut self.latex.view_output)
+                            crate::text_edit::TextEdit::multiline(&mut self.latex.view_output)
                                 .font(egui::TextStyle::Monospace)
                                 .interactive(false)
                                 .desired_width(f32::INFINITY),
