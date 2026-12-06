@@ -143,6 +143,7 @@ fn run_step(step: usize) {
             "appearance-menu",
         )
         screenshot(window, "status-theme-selector.png")
+        ui.scroll_to_control("interface-theme:phosphor", over="interface-theme:afterglow")
         click_button(
             window,
             process,
@@ -182,7 +183,9 @@ fn run_step(step: usize) {
             environment["RODE_UI_TEST_STATE"],
             "appearance-menu",
         )
-        ui.scroll_to_control("interface-theme:code-dark", over="interface-theme:phosphor")
+        ui.scroll_to_control(
+            "interface-theme:code-dark", over="interface-theme:phosphor", direction="up"
+        )
         click_button(
             window,
             process,

@@ -97,7 +97,7 @@ impl Theme {
         definition::builtin(id)
     }
 
-    /// Return all embedded interface themes in menu order.
+    /// Return all embedded interface themes.
     pub fn builtins() -> Vec<Self> {
         definition::builtins()
     }
@@ -112,10 +112,10 @@ impl Theme {
 /// Loaded interface/syntax choices and reusable highlighting state. Theme selection invalidates
 /// cached highlighting without touching documents or terminals.
 pub struct Themes {
-    /// Bounded built-in and custom interface themes in menu order.
+    /// Bounded built-in and custom interface themes in alphabetical menu order.
     pub entries: Vec<Theme>,
     selected: usize,
-    /// Independent built-in and custom syntax themes.
+    /// Independent syntax themes, with Follow UI first and named palettes alphabetically.
     pub syntax_entries: Vec<syntax::SyntaxPalette>,
     selected_syntax: usize,
     syntax_generation: u64,
@@ -188,6 +188,7 @@ impl Themes {
                 }
             }
         }
+        entries.sort_by_cached_key(|theme| theme.name.to_lowercase());
         let fallback = entries
             .iter()
             .position(|theme| theme.id == DEFAULT_THEME_ID)
@@ -212,8 +213,9 @@ impl Themes {
             ps: std::sync::Arc::new(two_face::syntax::extra_newlines()),
             theme: std::sync::Arc::new(entries[selected].syntax_theme(&original_syntax)),
         };
-        let (syntax_entries, syntax_warnings) =
+        let (mut syntax_entries, syntax_warnings) =
             syntax::load(&directory.with_file_name("syntax-themes"));
+        syntax_entries[1..].sort_by_cached_key(|theme| theme.name.to_lowercase());
         warnings.extend(syntax_warnings);
         let code_glow = entries[selected].syntax_glow;
         (

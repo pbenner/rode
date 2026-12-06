@@ -62,9 +62,13 @@ def alpha(ui, pane, *, content=False):
 
 def menu_gray(ui):
     state = ui.layout()
-    rect = next(
-        button["rect"] for button in state["buttons"] if button["name"] == "interface-theme:samurai"
-    )
+    rows = [
+        button["rect"]
+        for button in state["buttons"]
+        if button["name"].startswith("interface-theme:")
+    ]
+    # Sample the menu beside a visible row, independent of theme ordering.
+    rect = rows[len(rows) // 2]
     scale = state["pixels_per_point"]
     value = pixel(ui, round((rect[0] - 4) * scale), round((rect[1] + rect[3]) / 2 * scale))
     return (value >> 16) & 255

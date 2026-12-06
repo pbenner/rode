@@ -3,6 +3,7 @@
 Choose **View → Color theme**, the footer's **Theme: …** menu, or **Theme: …** in
 the command palette. Changes apply immediately and are saved on the desktop.
 New installations start with **Atelier Dark**; existing saved and CLI choices win.
+Menus list built-in and custom themes alphabetically by name, ignoring case.
 
 ## Built-in themes
 

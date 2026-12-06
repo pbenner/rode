@@ -2,6 +2,8 @@
 
 Choose **View → Syntax highlighting**, or open **Ctrl+Shift+P** and search for **Syntax theme:**. The bottom-right **Theme: …** menu also has a **Syntax highlighting** submenu; its tooltip shows the current syntax choice.
 
+**Follow UI theme** stays first; built-in and custom syntax themes follow in alphabetical order by name, ignoring case.
+
 Syntax themes control source-code colors and styles independently of the [interface/terminal palette](themes.md). For example, combine Carbon's near-black interface with Dracula's code colors. Switching the interface theme keeps the chosen syntax theme. Editor backgrounds, selections, the cursor, UI controls, and terminal colors continue to use the interface palette.
 
 | Syntax theme | ID | Appearance |
