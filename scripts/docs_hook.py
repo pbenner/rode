@@ -15,6 +15,7 @@ def on_page_markdown(markdown, **_kwargs):
         "../themes/syntax/README.md": "synthwave84-source.md",
         "syntax/README.md": "synthwave84-source.md",
         "../../packaging/licenses/synthwave84-LICENSE-MIT": "licenses/synthwave84-LICENSE-MIT.txt",
+        "../packaging/licenses/monokai-pro-ce-LICENSE-MIT": "licenses/monokai-pro-ce-LICENSE-MIT.txt",
         "../docs/syntax-themes.md": "syntax-themes.md",
         "../docs/themes.md": "themes.md",
         "../docs/development.md": "development.md",
@@ -43,6 +44,13 @@ def on_files(files, config):
             config,
             "licenses/synthwave84-LICENSE-MIT.txt",
             abs_src_path=str(ROOT / "packaging/licenses/synthwave84-LICENSE-MIT"),
+        )
+    )
+    files.append(
+        File.generated(
+            config,
+            "licenses/monokai-pro-ce-LICENSE-MIT.txt",
+            abs_src_path=str(ROOT / "packaging/licenses/monokai-pro-ce-LICENSE-MIT"),
         )
     )
     for definition in sorted((ROOT / "themes").glob("*.json")):

@@ -17,6 +17,7 @@ pub(super) const MAX_THEME_BYTES: u64 = 64 * 1024;
 pub(super) const MAX_CUSTOM_THEMES: usize = 32;
 
 const EMBEDDED_THEMES: &[(&str, &str)] = &[
+    ("monokai-pro", include_str!("../../themes/monokai-pro.json")),
     ("samurai", include_str!("../../themes/samurai.json")),
     ("sumie-light", include_str!("../../themes/sumie-light.json")),
     ("sumie-dark", include_str!("../../themes/sumie-dark.json")),

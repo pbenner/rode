@@ -116,6 +116,16 @@ extension code executed. The unchanged copyright/permission notice is embedded
 in `rode --theme-licenses` and included in packaged third-party notices. See
 [the source and adaptation record](../themes/syntax/README.md).
 
+## Monokai Pro community edition
+
+The Monokai Pro (CE) interface, terminal and syntax palettes adapt the official
+[MIT-licensed community edition for Zed](https://github.com/monokai-pro/zed),
+pinned at `7b4ebf709abe9870a3fc9bafc1e80796e5f0e97c`. Its unchanged
+copyright/permission notice is embedded in `rode --theme-licenses` and retained
+in packaged third-party notices. See the [theme guide](themes.md#monokai-pro-community-edition)
+for the native scope mapping and contrast adjustments. The proprietary VS Code
+extension, its filters and its icons are not redistributed.
+
 ## Optional Claude runtime
 
 The explicit **Install Claude Code** action downloads the pinned upstream native

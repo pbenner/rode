@@ -833,7 +833,7 @@ fn builtin_palettes_are_readable_and_custom_bases_preserve_their_syntax() {
         );
         let path = p.ansi[12];
         match builtin.id.as_str() {
-            "carbon" | "carbon-edge" | "amber" => assert!(
+            "monokai-pro" | "carbon" | "carbon-edge" | "amber" => assert!(
                 path.r() > path.g() && path.g() > path.b(),
                 "{} warm path",
                 builtin.id
@@ -915,6 +915,7 @@ fn syntax_palettes_are_independent_and_follow_ui_remains_available() {
     assert_eq!(themes.active().palette, palette);
     assert_eq!(ctx.style().visuals, visuals);
     for ui in [
+        "monokai-pro",
         "phosphor",
         "carbon-edge",
         "code-dark",
@@ -943,6 +944,7 @@ fn syntax_palettes_are_independent_and_follow_ui_remains_available() {
         linked
     );
     for syntax in [
+        "monokai-pro",
         "dracula",
         "catppuccin-mocha",
         "nord",

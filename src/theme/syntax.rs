@@ -182,13 +182,14 @@ pub(super) fn load(directory: &Path) -> (Vec<SyntaxPalette>, Vec<String>) {
         glow: false,
     }));
     for (id, name, glow) in [
+        ("monokai-pro", "Monokai Pro (CE)", false),
         ("synthwave84", "SynthWave ’84", false),
         ("synthwave84-neon", "SynthWave ’84 — Neon Dreams", true),
     ] {
         entries.push(SyntaxPalette {
             id: id.into(),
             name: name.into(),
-            theme: builtin_theme("synthwave84"),
+            theme: builtin_theme(id),
             glow,
         });
     }
@@ -346,6 +347,16 @@ pub(super) fn highlight(
 pub(super) fn builtin_theme(id: &str) -> Option<Theme> {
     match id {
         "plain" => Some(Theme::default()),
+        "monokai-pro" => Some(
+            SyntaxPalette::parse(
+                id,
+                include_str!("../../themes/syntax/monokai-pro.json"),
+                true,
+            )
+            .expect("embedded Monokai Pro syntax is valid")
+            .theme
+            .expect("scope palette"),
+        ),
         "synthwave84" | "synthwave84-neon" => Some(
             SyntaxPalette::parse(
                 "synthwave84",

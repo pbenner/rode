@@ -6,13 +6,19 @@ saved choices and explicit `--theme` selections take precedence. The
 [theme guide](../docs/themes.md) describes the built-in palettes and their artwork.
 This reference explains custom theme files and the supported fields.
 
+Monokai Pro (CE) provides a native adaptation of the official community
+edition's default dark palette, with matching interface, terminal and independent
+syntax colours. Choose **Theme: Monokai Pro (CE)** or use
+`--theme monokai-pro --syntax-theme ui`. See the
+[theme guide](../docs/themes.md) for source attribution and contrast adaptations.
+
 Sumi-e Light and Sumi-e Dark form an original Japanese fine-art-inspired family. Light pairs warm washi-paper surfaces with dark ink and vermilion emphasis. Dark uses neutral sumi-black surfaces, paper-white text and restrained gold accents inspired by ink-and-gold screens, with indigo, celadon and pale-violet syntax. Its backgrounds, hover states and selections stay neutral gray. An original pine-and-crane ink-wash illustration occupies unused source-editor space, with palette-aware ink and automatic collision avoidance. They share lightly rounded native controls, matching terminal colors and 4.5:1 terminal text contrast. Choose **Theme: Sumi-e Light** or **Theme: Sumi-e Dark**.
 
 Samurai adds an obsidian-gray Japanese armor-and-ink palette with silver-steel controls and gold details. Three original silver-gray illustrations show a samurai beneath a pine in the editor, a kabuto helmet below Explorer's file tree, and a castle on the welcome screen. Source artwork keeps its viewport-based size and anchor during scrolling and hides when code overlaps it. Explorer and welcome artwork fit around their controls. Selection leaves artwork visible. Choose **Theme: Samurai** or `--theme samurai --syntax-theme ui`.
 
-Independent code palettes are selected under **View → Syntax highlighting** or **Syntax theme: …** in the command palette. SynthWave ’84, Dracula, Catppuccin Mocha, Nord, Monokai, and One Half Dark retain their full scope rules. See [independent syntax themes and custom rules](../docs/syntax-themes.md). The existing `syntax` category overrides below apply when **Follow UI theme** is selected.
+Independent code palettes are selected under **View → Syntax highlighting** or **Syntax theme: …** in the command palette. Monokai Pro (CE) maps the upstream semantic colours to native syntax scopes. SynthWave ’84, Dracula, Catppuccin Mocha, Nord, Monokai, and One Half Dark retain their full scope rules. See [independent syntax themes and custom rules](../docs/syntax-themes.md). The existing `syntax` category overrides below apply when **Follow UI theme** is selected.
 
-UI theme changes are saved immediately with local app preferences and restored on startup. On Linux these live in `${XDG_DATA_HOME:-~/.local/share}/rode/app.ron`, under the `color_theme` key. The optional `--theme ID` argument overrides the stored choice for startup; that choice is saved on normal exit or when another theme is selected. Built-in IDs are `samurai`, `sumie-light`, `sumie-dark`, `synthwave84`, `synthwave84-neon`, `atelier-dark`, `atelier-light`, `phosphor`, `carbon`, `carbon-edge`, `code-dark`, `matrix`, `amber`, `ice`, `neon`, `afterglow`, `knight-rider`, `hologram`, `telemetry`, `studio`, `studio-neutral`, and `studio-hacker`. A custom theme in `violet.json` has ID `custom:violet`, independent of its display name.
+UI theme changes are saved immediately with local app preferences and restored on startup. On Linux these live in `${XDG_DATA_HOME:-~/.local/share}/rode/app.ron`, under the `color_theme` key. The optional `--theme ID` argument overrides the stored choice for startup; that choice is saved on normal exit or when another theme is selected. Built-in IDs are `monokai-pro`, `samurai`, `sumie-light`, `sumie-dark`, `synthwave84`, `synthwave84-neon`, `atelier-dark`, `atelier-light`, `phosphor`, `carbon`, `carbon-edge`, `code-dark`, `matrix`, `amber`, `ice`, `neon`, `afterglow`, `knight-rider`, `hologram`, `telemetry`, `studio`, `studio-neutral`, and `studio-hacker`. A custom theme in `violet.json` has ID `custom:violet`, independent of its display name.
 
 ## Custom themes
 

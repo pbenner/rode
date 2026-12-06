@@ -25,3 +25,11 @@ embedded artwork/data notice, rather than a Cargo dependency supplement:
 `rode --theme-licenses` includes it, and the existing package collector retains
 that complete output. Source and adaptation details live in
 [`themes/syntax/README.md`](../../themes/syntax/README.md).
+
+`monokai-pro-ce-LICENSE-MIT` is the unchanged MIT notice from the official
+Monokai Pro community edition for Zed at revision
+`7b4ebf709abe9870a3fc9bafc1e80796e5f0e97c`. The embedded interface and syntax
+palettes adapt `themes/monokai-pro-ce.json` from that repository. The
+`rode --theme-licenses` output includes this notice, so the existing package
+collector retains it without a separate Cargo manifest entry. See
+[`docs/themes.md`](../../docs/themes.md) for source and adaptation details.

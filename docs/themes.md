@@ -8,6 +8,7 @@ New installations start with **Atelier Dark**; existing saved and CLI choices wi
 
 | Theme | CLI ID | Appearance |
 | --- | --- | --- |
+| Monokai Pro (CE) | `monokai-pro` | Warm charcoal surfaces, yellow interface accents, pink keywords, green functions, yellow strings and violet constants |
 | Samurai | `samurai` | Obsidian-gray surfaces, silver-steel controls, gold interface details and silver-gray samurai illustrations |
 | Sumi-e Light | `sumie-light` | Warm washi-paper surfaces, deep ink text, vermilion accents and an original pine-and-crane ink illustration |
 | Sumi-e Dark | `sumie-dark` | Neutral sumi-black surfaces, paper-white text, restrained gold accents and pale ink illustrations |
@@ -40,6 +41,33 @@ All presets include their fonts and assets: Inter for interface labels and
 JetBrains Mono for source/terminal text, with no font installation or downloads.
 [Interface scale and text size](editing.md#interface-and-text-size) remain separate
 controls.
+
+## Monokai Pro community edition
+
+Choose **Monokai Pro (CE)** and **Follow UI theme** for matching interface,
+code and terminal colours, or select its syntax palette independently. From
+the command line:
+
+```sh
+rode . --theme monokai-pro --syntax-theme ui
+```
+
+This native adaptation uses the default dark palette from the official
+[Monokai Pro community edition for Zed](https://github.com/monokai-pro/zed),
+revision `7b4ebf709abe9870a3fc9bafc1e80796e5f0e97c`. Its semantic token roles
+are mapped to RODE's existing syntax scopes, including italic comments,
+types, functions, escapes, tags and attributes. It does not install the VS Code
+extension or include its paid filters or icon pack.
+
+The editor keeps the upstream `#2D2A2E` background and six accent colours.
+RODE uses that background for terminals too, with brighter ANSI grey. Secondary
+labels, comments, punctuation, line numbers and control outlines are lifted
+for readability; selection and active fills are opaque native colours, and
+the error indicator is a lighter pink. These adaptations preserve RODE's
+existing text, control and selection contrast requirements.
+
+Copyright © 2025 Monokai. The complete [MIT licence](../packaging/licenses/monokai-pro-ce-LICENSE-MIT)
+is included in `rode --theme-licenses` and packaged third-party notices.
 
 ## Window transparency
 

@@ -1,0 +1,102 @@
+{
+  "name": "Monokai Pro (CE)",
+  "base": "plain",
+  "foreground": "#FCFCFA",
+  "rules": [
+    {
+      "scope": "comment, punctuation.definition.comment, string.quoted.docstring.multi.python",
+      "foreground": "#9F9E9F",
+      "font_style": "italic"
+    },
+    {
+      "scope": "punctuation",
+      "foreground": "#9F9E9F"
+    },
+    {
+      "scope": "keyword, storage, keyword.operator",
+      "foreground": "#FF6188"
+    },
+    {
+      "scope": "entity.name.type, entity.name.class, entity.name.namespace, entity.other.inherited-class, support.type, support.class, storage.type.primitive",
+      "foreground": "#78DCE8"
+    },
+    {
+      "scope": "entity.name.function, support.function, variable.function",
+      "foreground": "#A9DC76"
+    },
+    {
+      "scope": "variable, entity.name.variable",
+      "foreground": "#FCFCFA"
+    },
+    {
+      "scope": "variable.language, constant, entity.name.label, meta.preprocessor",
+      "foreground": "#AB9DF2"
+    },
+    {
+      "scope": "string, punctuation.definition.string",
+      "foreground": "#FFD866"
+    },
+    {
+      "scope": "constant.character.escape, constant.other.symbol, constant.other.placeholder",
+      "foreground": "#AB9DF2"
+    },
+    {
+      "scope": "string.regexp",
+      "foreground": "#FF6188"
+    },
+    {
+      "scope": "entity.name.tag",
+      "foreground": "#FF6188"
+    },
+    {
+      "scope": "entity.other.attribute-name, entity.name.function.decorator, support.function.decorator",
+      "foreground": "#78DCE8"
+    },
+    {
+      "scope": "meta.selector entity.other.attribute-name.class, meta.selector entity.other.attribute-name.id",
+      "foreground": "#A9DC76"
+    },
+    {
+      "scope": "entity.other.attribute-name.pseudo-class, entity.other.attribute-name.pseudo-element",
+      "foreground": "#78DCE8",
+      "font_style": "italic"
+    },
+    {
+      "scope": "markup.heading, entity.name.section",
+      "foreground": "#FFD866"
+    },
+    {
+      "scope": "markup.italic",
+      "foreground": "#FCFCFA",
+      "font_style": "italic"
+    },
+    {
+      "scope": "markup.bold",
+      "foreground": "#FCFCFA"
+    },
+    {
+      "scope": "markup.underline.link, meta.link.inline markup.underline.link",
+      "foreground": "#78DCE8"
+    },
+    {
+      "scope": "string.other.link.title, meta.link.inline meta.link.text",
+      "foreground": "#FF6188"
+    },
+    {
+      "scope": "markup.raw, markup.quote",
+      "foreground": "#9F9E9F"
+    },
+    {
+      "scope": "markup.inserted",
+      "foreground": "#A9DC76"
+    },
+    {
+      "scope": "markup.deleted",
+      "foreground": "#FF6188"
+    },
+    {
+      "scope": "markup.changed",
+      "foreground": "#FFD866"
+    }
+  ]
+}
