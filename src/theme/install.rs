@@ -64,7 +64,7 @@ pub fn install(ctx: &egui::Context, palette: Palette) {
     };
     let visuals = &mut style.visuals;
     visuals.panel_fill = palette.surface_fill(palette.background);
-    visuals.window_fill = palette.panel;
+    visuals.window_fill = palette.popup_fill(palette.panel);
     visuals.extreme_bg_color = palette.background;
     visuals.faint_bg_color = palette.raised;
     // Widget foregrounds supply primary text. A global override would also

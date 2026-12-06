@@ -252,6 +252,7 @@ pub struct EditorApp {
     shared_folders: transfers::Sharing,
     theme_save_pending: bool,
     background_opacity_save_pending: bool,
+    popup_opacity_save_pending: bool,
     syntax_save_pending: bool,
     started: Instant,
 }
@@ -301,12 +302,15 @@ impl EditorApp {
                 "Syntax theme '{requested_syntax}' is unavailable: {error}. Following the UI theme."
             ));
         }
-        let background_opacity = storage
-            .and_then(|storage| storage.get_string(theme::OPACITY_STORAGE_KEY))
-            .and_then(|value| value.parse::<f32>().ok())
-            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
-            .unwrap_or(1.);
-        themes.set_background_opacity(background_opacity, &cc.egui_ctx);
+        let opacity = |key| {
+            storage
+                .and_then(|storage| storage.get_string(key))
+                .and_then(|value| value.parse::<f32>().ok())
+                .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+                .unwrap_or(1.)
+        };
+        themes.set_background_opacity(opacity(theme::OPACITY_STORAGE_KEY), &cc.egui_ctx);
+        themes.set_popup_opacity(opacity(theme::POPUP_OPACITY_STORAGE_KEY), &cc.egui_ctx);
         // Keep a display-relative scale separate from editor text and private
         // egui window state, which another RODE process may save independently.
         let ui_scale = storage
@@ -393,6 +397,7 @@ impl EditorApp {
             themes,
             theme_save_pending: startup.theme.is_some(),
             background_opacity_save_pending: false,
+            popup_opacity_save_pending: false,
             syntax_save_pending: startup.syntax_theme.is_some(),
             started: Instant::now(),
         };
@@ -936,6 +941,10 @@ impl eframe::App for EditorApp {
         storage.set_string(
             theme::OPACITY_STORAGE_KEY,
             self.themes.active().palette.background_opacity.to_string(),
+        );
+        storage.set_string(
+            theme::POPUP_OPACITY_STORAGE_KEY,
+            self.themes.active().palette.popup_opacity.to_string(),
         );
         storage.set_string(
             theme::syntax::STORAGE_KEY,

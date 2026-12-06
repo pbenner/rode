@@ -11,6 +11,9 @@ pub struct Palette {
     /// Desktop background opacity, from 0 to 1. Surface painters apply this
     /// separately from the opaque color roles used by text and controls.
     pub background_opacity: f32,
+    /// Opacity of menus, tooltips and floating dialogs, independently of native
+    /// window surfaces. Foreground colors and input fills remain unchanged.
+    pub popup_opacity: f32,
     /// Optional component dimensions, typography and state styling.
     pub ui: Option<InterfaceStyle>,
     /// Static native surface treatment, independent of interface colors.
@@ -74,6 +77,7 @@ impl Default for Palette {
         Self {
             dark_mode: true,
             background_opacity: 1.0,
+            popup_opacity: 1.0,
             ui: None,
             chrome: Chrome::Plain,
             artwork: Artwork::None,
@@ -128,6 +132,11 @@ impl Palette {
     /// document images. Theme colors remain intact for contrast calculations.
     pub fn surface_fill(self, color: Color32) -> Color32 {
         color.gamma_multiply(self.background_opacity)
+    }
+
+    /// Resolve a floating UI surface independently of desktop transparency.
+    pub fn popup_fill(self, color: Color32) -> Color32 {
+        color.gamma_multiply(self.popup_opacity)
     }
 
     /// Apply one named palette color, rejecting unknown keys without changing the palette.

@@ -179,27 +179,46 @@ impl EditorApp {
         self.transparency_menu(ui, ctx);
     }
 
-    /// The same saved opacity controls serve the footer and View menu. Only
-    /// surface fills fade; inputs, menus and foreground colors remain opaque.
+    /// The same saved opacity controls serve the footer and View menu.
+    /// Window surfaces and floating UI have independent opacity; foreground
+    /// colors and inputs retain their normal styling.
     pub(super) fn transparency_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         menus::submenu(ui, Icon::Palette, "Window transparency", |ui| {
-            let mut percent = self.themes.active().palette.background_opacity * 100.;
-            ui.label("Background opacity");
-            let slider = ui.add(crate::keyboard::named(
-                "Background opacity",
-                egui::Slider::new(&mut percent, 0.0..=100.0)
-                    .step_by(1.)
-                    .suffix("%"),
-            ));
-            ui_probe::button(ui, "background-opacity", &slider);
-            if slider.changed() {
-                self.set_background_opacity(percent / 100., ctx);
+            let palette = self.themes.active().palette;
+            for (label, name, opacity, apply) in [
+                (
+                    "Menus and popups",
+                    "popup-opacity",
+                    palette.popup_opacity,
+                    Self::set_popup_opacity as fn(&mut Self, f32, &egui::Context),
+                ),
+                (
+                    "Background opacity",
+                    "background-opacity",
+                    palette.background_opacity,
+                    Self::set_background_opacity,
+                ),
+            ] {
+                let mut percent = opacity * 100.;
+                ui.label(label);
+                let slider = ui.add(crate::keyboard::named(
+                    label,
+                    egui::Slider::new(&mut percent, 0.0..=100.0)
+                        .step_by(1.)
+                        .fixed_decimals(0)
+                        .suffix("%"),
+                ));
+                ui_probe::button(ui, name, &slider);
+                if slider.changed() {
+                    apply(self, percent / 100., ctx);
+                }
             }
             ui.small("Text and controls stay opaque");
             let reset = crate::keyboard::button(ui, "Restore opaque backgrounds");
             ui_probe::button(ui, "background-opacity-reset", &reset);
             if reset.clicked() {
                 self.set_background_opacity(1., ctx);
+                self.set_popup_opacity(1., ctx);
                 ui.close();
             }
         });
@@ -209,6 +228,12 @@ impl EditorApp {
     pub(super) fn set_background_opacity(&mut self, opacity: f32, ctx: &egui::Context) {
         self.themes.set_background_opacity(opacity, ctx);
         self.background_opacity_save_pending = true;
+    }
+
+    /// Apply a floating-UI opacity edit without changing native-window opacity.
+    pub(super) fn set_popup_opacity(&mut self, opacity: f32, ctx: &egui::Context) {
+        self.themes.set_popup_opacity(opacity, ctx);
+        self.popup_opacity_save_pending = true;
     }
 
     /// Apply a known interface theme and mark its preference for saving; expose errors as notices.
@@ -242,12 +267,14 @@ impl EditorApp {
         if !self.theme_save_pending
             && !self.syntax_save_pending
             && !self.background_opacity_save_pending
+            && !self.popup_opacity_save_pending
         {
             return;
         }
         let save_ui = std::mem::take(&mut self.theme_save_pending);
         let save_syntax = std::mem::take(&mut self.syntax_save_pending);
         let save_opacity = std::mem::take(&mut self.background_opacity_save_pending);
+        let save_popups = std::mem::take(&mut self.popup_opacity_save_pending);
         if let Some(storage) = storage {
             if save_ui {
                 storage.set_string(theme::STORAGE_KEY, self.themes.active().id.clone());
@@ -264,9 +291,15 @@ impl EditorApp {
                     self.themes.active().palette.background_opacity.to_string(),
                 );
             }
+            if save_popups {
+                storage.set_string(
+                    theme::POPUP_OPACITY_STORAGE_KEY,
+                    self.themes.active().palette.popup_opacity.to_string(),
+                );
+            }
             storage.flush();
         } else {
-            self.notify("Theme applied, but local preference storage is unavailable. The selection could not be saved.", true);
+            self.notify("Appearance applied, but local preference storage is unavailable. The change could not be saved.", true);
         }
     }
 }

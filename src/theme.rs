@@ -52,6 +52,9 @@ pub const STORAGE_KEY: &str = "color_theme";
 /// Saved desktop background opacity, independent of the selected theme.
 pub const OPACITY_STORAGE_KEY: &str = "background_opacity";
 
+/// Saved opacity of menus and floating UI, independent of native windows.
+pub const POPUP_OPACITY_STORAGE_KEY: &str = "popup_opacity";
+
 /// Initial appearance and missing-preset fallback. Saved/CLI selections still
 /// take precedence; this does not change the base of existing custom themes.
 pub const DEFAULT_THEME_ID: &str = "atelier-dark";
@@ -237,13 +240,31 @@ impl Themes {
     /// colors or syntax caches. Clamp finite values to 0–1; non-finite values
     /// restore the opaque default.
     pub fn set_background_opacity(&mut self, opacity: f32, ctx: &egui::Context) {
+        self.set_opacity(opacity, ctx, |palette, opacity| {
+            palette.background_opacity = opacity
+        });
+    }
+
+    /// Apply menu/dialog opacity without fading text or changing desktop surfaces.
+    pub fn set_popup_opacity(&mut self, opacity: f32, ctx: &egui::Context) {
+        self.set_opacity(opacity, ctx, |palette, opacity| {
+            palette.popup_opacity = opacity
+        });
+    }
+
+    fn set_opacity(
+        &mut self,
+        opacity: f32,
+        ctx: &egui::Context,
+        apply: impl Fn(&mut Palette, f32),
+    ) {
         let opacity = if opacity.is_finite() {
             (opacity.clamp(0., 1.) * 100.).round() / 100.
         } else {
             1.
         };
         for theme in &mut self.entries {
-            theme.palette.background_opacity = opacity;
+            apply(&mut theme.palette, opacity);
         }
         install(ctx, self.active().palette);
     }

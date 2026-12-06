@@ -3,6 +3,7 @@
 
 import ctypes as c
 import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -40,6 +41,15 @@ x11.XGetPixel.restype = c.c_ulong
 x11.XDestroyImage.argtypes = [c.c_void_p]
 
 
+def pixel(ui, x, y):
+    image = x11.XGetImage(display, ui.window, x, y, 1, 1, c.c_ulong(-1), 2)
+    assert image, "Cannot read the fixture window's native ARGB buffer"
+    try:
+        return x11.XGetPixel(image, 0, 0)
+    finally:
+        x11.XDestroyImage(image)
+
+
 def alpha(ui, pane, *, content=False):
     state = ui.layout()
     rect = next(button["rect"] for button in state["buttons"] if button["name"] == pane)
@@ -47,13 +57,17 @@ def alpha(ui, pane, *, content=False):
     # The shared pane's left padding lies outside widget clips and inside its
     # focus trim. Form fields can legitimately cover the entire content width.
     x = rect[2] - 16 if content else rect[0] - 6
-    x, y = round(x * scale), round((rect[1] + rect[3]) / 2 * scale)
-    image = x11.XGetImage(display, ui.window, x, y, 1, 1, c.c_ulong(-1), 2)
-    assert image, "Cannot read the fixture window's native ARGB buffer"
-    try:
-        return (x11.XGetPixel(image, 0, 0) >> 24) & 255
-    finally:
-        x11.XDestroyImage(image)
+    return (pixel(ui, round(x * scale), round((rect[1] + rect[3]) / 2 * scale)) >> 24) & 255
+
+
+def menu_gray(ui):
+    state = ui.layout()
+    rect = next(
+        button["rect"] for button in state["buttons"] if button["name"] == "interface-theme:samurai"
+    )
+    scale = state["pixels_per_point"]
+    value = pixel(ui, round((rect[0] - 4) * scale), round((rect[1] + rect[3]) / 2 * scale))
+    return (value >> 16) & 255
 
 
 def expect_alpha(ui, pane, expected):
@@ -86,21 +100,23 @@ def transparency_menu(ui):
     ui.control("background-opacity")
 
 
-def set_opacity(ui, preferences, percent):
-    previous = round(float(read_preferences(preferences).get("background_opacity", "1")) * 100)
-    transparency_menu(ui)
-    ui.hint("Background opacity")
+def set_opacity(ui, preferences, percent, *, popup=False, close=True, open_menu=True):
+    setting = "popup_opacity" if popup else "background_opacity"
+    label = "Menus and popups" if popup else "Background opacity"
+    previous = round(float(read_preferences(preferences).get(setting, "1")) * 100)
+    if open_menu:
+        transparency_menu(ui)
+    ui.hint(label)
     for _ in range(abs(previous - percent)):
         key("Left" if percent < previous else "Right")
     ui.wait(
-        lambda: (
-            float(read_preferences(preferences).get("background_opacity", "nan")) == percent / 100
-        ),
+        lambda: float(read_preferences(preferences).get(setting, "nan")) == percent / 100,
         f"Opacity {percent}% was not saved while the application was running",
     )
-    key("Escape")
-    key("Escape")
-    ui.absent("background-opacity")
+    if close:
+        key("Escape")
+        key("Escape")
+        ui.absent("background-opacity")
 
 
 with fixture_directory(prefix="rode-transparency-") as base:
@@ -109,6 +125,17 @@ with fixture_directory(prefix="rode-transparency-") as base:
     source = root / "main.txt"
     source.write_text("original\n")
     environment = fixture_environment(base)
+    theme_directory = Path(environment["XDG_CONFIG_HOME"]) / "rode/themes"
+    theme_directory.mkdir(parents=True)
+    (theme_directory / "opacity.json").write_text(
+        json.dumps(
+            {
+                "name": "Opacity contrast",
+                "base": "carbon",
+                "colors": {"background": "#c0c0c0", "panel": "#202020"},
+            }
+        )
+    )
     subprocess.run(["git", "init", "-q", str(root)], env=environment, check=True, timeout=10)
     preferences = Path(environment["XDG_DATA_HOME"]) / "rode/app.ron"
     args = [str(BINARY), "--theme", "carbon", str(source)]
@@ -161,6 +188,35 @@ with fixture_directory(prefix="rode-transparency-") as base:
             lambda: read_preferences(preferences).get("background_opacity") == "1",
             "Opaque reset was not saved",
         )
+        # A menu must reveal editor content even when the native window itself
+        # is opaque. Measure a stable open parent menu, avoiding opening fades.
+        theme("Opacity contrast", ui=ui)
+        transparency_menu(ui)
+        ui.wait(lambda: menu_gray(ui) == 32, "The opaque menu was not painted")
+        set_opacity(ui, preferences, 50, popup=True, close=False, open_menu=False)
+        ui.wait(
+            lambda: 52 < menu_gray(ui) < 190,
+            "The menu did not reveal the light editor behind its dark background",
+        )
+        screenshot(ui.window, "translucent-menus.png")
+        assert read_preferences(preferences)["background_opacity"] == "1"
+        set_opacity(ui, preferences, 85, close=False, open_menu=False)
+        ui.click("background-opacity-reset")
+        key("Escape")
+        ui.absent("background-opacity")
+        expect_alpha(ui, "pane-Editor", 255)
+        ui.wait(
+            lambda: all(
+                read_preferences(preferences).get(setting) == "1"
+                for setting in ("background_opacity", "popup_opacity")
+            ),
+            "Opaque reset did not save both appearance settings",
+        )
+        transparency_menu(ui)
+        ui.wait(lambda: menu_gray(ui) == 32, "Reset did not restore the opaque menu fill")
+        key("Escape")
+        key("Escape")
+        ui.absent("background-opacity")
         print(
-            "Opacity: native alpha, theme changes, live detached windows, terminal, restart and reset passed."
+            "Opacity: native alpha, theme changes, live detached windows, terminal, restart/reset and translucent menus passed."
         )

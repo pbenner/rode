@@ -118,7 +118,7 @@ pub fn card_frame(palette: Palette) -> egui::Frame {
 pub fn dialog_frame(style: &egui::Style, palette: Palette) -> egui::Frame {
     let metrics = palette.ui.unwrap_or_default();
     egui::Frame::popup(style)
-        .fill(palette.panel)
+        .fill(palette.popup_fill(palette.panel))
         .stroke(Stroke::new(
             metrics.border_width,
             if palette.chrome.is_decorated() {

@@ -1089,12 +1089,68 @@ fn background_opacity_preserves_colors_edits_and_saved_theme_choices() {
 }
 
 #[test]
+fn popup_opacity_changes_floating_surfaces_and_saves_only_its_own_preference() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    let palette = app.themes.active().palette;
+    assert_eq!(palette.popup_opacity, 1.);
+    app.set_popup_opacity(0.85, &ctx);
+    let style = ctx.style();
+    let fill = palette.panel.gamma_multiply(0.85);
+    for frame in [
+        egui::Frame::menu(&style),
+        egui::Frame::popup(&style),
+        egui::Frame::window(&style),
+        theme::dialog_frame(&style, app.themes.active().palette),
+    ] {
+        assert_eq!(frame.fill, fill);
+    }
+    assert_eq!(style.visuals.panel_fill, palette.background);
+    assert_eq!(style.visuals.widgets.inactive.fg_stroke.color, palette.text);
+    assert_eq!(style.visuals.text_edit_bg_color, Some(palette.background));
+    assert_eq!(app.themes.active().palette.background_opacity, 1.);
+    // Another running window may have changed desktop opacity. A menu-only
+    // edit must not overwrite that unrelated saved value with this view's copy.
+    let mut storage = MemoryStorage::default();
+    storage
+        .0
+        .insert(theme::OPACITY_STORAGE_KEY.into(), "0.6".into());
+    app.persist_theme_choice(Some(&mut storage));
+    assert_eq!(storage.0[theme::POPUP_OPACITY_STORAGE_KEY], "0.85");
+    assert_eq!(storage.0[theme::OPACITY_STORAGE_KEY], "0.6");
+    assert_eq!(storage.1, 1);
+    app.persist_theme_choice(Some(&mut storage));
+    assert_eq!(storage.1, 1);
+    app.select_theme("carbon", &ctx);
+    assert_eq!(app.themes.active().palette.popup_opacity, 0.85);
+    let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+    cc.storage = Some(&storage);
+    let mut restored = EditorApp::new(&cc, Startup::default());
+    assert_eq!(restored.themes.active().palette.background_opacity, 0.6);
+    assert_eq!(restored.themes.active().palette.popup_opacity, 0.85);
+    assert!(!restored.popup_opacity_save_pending);
+    restored.set_background_opacity(1., &cc.egui_ctx);
+    assert_eq!(restored.themes.active().palette.popup_opacity, 0.85);
+    restored.set_popup_opacity(0., &cc.egui_ctx);
+    assert_eq!(
+        cc.egui_ctx.style().visuals.window_fill,
+        egui::Color32::TRANSPARENT
+    );
+    assert_eq!(
+        cc.egui_ctx.style().visuals.widgets.inactive.fg_stroke.color,
+        restored.themes.active().palette.text
+    );
+}
+
+#[test]
 fn invalid_saved_opacity_keeps_windows_opaque() {
-    for invalid in ["NaN", "inf", "bad", "-1", "2"] {
+    for (key, invalid) in [theme::OPACITY_STORAGE_KEY, theme::POPUP_OPACITY_STORAGE_KEY]
+        .into_iter()
+        .flat_map(|key| ["NaN", "inf", "bad", "-1", "2"].map(|invalid| (key, invalid)))
+    {
         let mut storage = MemoryStorage::default();
-        storage
-            .0
-            .insert(theme::OPACITY_STORAGE_KEY.into(), invalid.into());
+        storage.0.insert(key.into(), invalid.into());
         let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
         cc.storage = Some(&storage);
         let app = EditorApp::new(&cc, Startup::default());
@@ -1102,6 +1158,11 @@ fn invalid_saved_opacity_keeps_windows_opaque() {
             app.themes.active().palette.background_opacity,
             1.,
             "{invalid}"
+        );
+        assert_eq!(
+            app.themes.active().palette.popup_opacity,
+            1.,
+            "{key}: {invalid}"
         );
     }
 }
