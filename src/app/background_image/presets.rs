@@ -11,6 +11,8 @@ pub(super) struct Preset {
     pub license: &'static str,
     pub license_url: &'static str,
     pub bytes: &'static [u8],
+    /// Artwork region in normalized texture coordinates, excluding scan margins.
+    pub content_uv: egui::Rect,
 }
 
 impl Preset {
@@ -23,12 +25,14 @@ impl Preset {
             self.bytes.len() as u64 <= MAX_BYTES,
             "Background image exceeds 32 MiB"
         );
-        crate::images::decode_bytes(self.bytes, "background.jpg", budget, limit)
+        crate::images::decode_bytes(self.bytes, self.id, budget, limit)
             .with_context(|| format!("Cannot decode included background {}", self.name))
     }
 }
 
 const CC0: &str = "https://creativecommons.org/publicdomain/zero/1.0/";
+pub(super) const FULL_IMAGE: egui::Rect =
+    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
 
 pub(super) static ALL: &[Preset] = &[
     Preset {
@@ -40,6 +44,7 @@ pub(super) static ALL: &[Preset] = &[
         license: "Public domain",
         license_url: "https://creativecommons.org/publicdomain/mark/1.0/",
         bytes: include_bytes!("../../../assets/backgrounds/pine-trees.jpg"),
+        content_uv: FULL_IMAGE,
     },
     Preset {
         id: "storm-below-fuji",
@@ -50,6 +55,12 @@ pub(super) static ALL: &[Preset] = &[
         license: "CC0 / public domain",
         license_url: CC0,
         bytes: include_bytes!("../../../assets/backgrounds/storm-below-fuji.jpg"),
+        // The museum scan includes a pale paper/mount border. Keep its original
+        // bytes and use only the printed area in previews and every viewport.
+        content_uv: egui::Rect::from_min_max(
+            egui::pos2(48. / 1969., 48. / 1336.),
+            egui::pos2(1884. / 1969., 1298. / 1336.),
+        ),
     },
     Preset {
         id: "red-road",
@@ -60,6 +71,7 @@ pub(super) static ALL: &[Preset] = &[
         license: "CC0",
         license_url: CC0,
         bytes: include_bytes!("../../../assets/backgrounds/red-road.jpg"),
+        content_uv: FULL_IMAGE,
     },
     Preset {
         id: "urban-light-trails",
@@ -70,6 +82,40 @@ pub(super) static ALL: &[Preset] = &[
         license: "CC0",
         license_url: CC0,
         bytes: include_bytes!("../../../assets/backgrounds/urban-light-trails.jpg"),
+        content_uv: FULL_IMAGE,
+    },
+    Preset {
+        id: "dystopian-megacity",
+        name: "Nightfall Megacity",
+        themes: "Monokai Pro (CE), Carbon and Hologram",
+        credit: "RODE original · AI-generated artwork",
+        source: "https://github.com/pbenner/rode/blob/main/assets/backgrounds/dystopian-megacity.png",
+        license: "MIT",
+        license_url: "https://github.com/pbenner/rode/blob/main/LICENSE",
+        bytes: include_bytes!("../../../assets/backgrounds/dystopian-megacity.png"),
+        content_uv: FULL_IMAGE,
+    },
+    Preset {
+        id: "dystopian-ashlands",
+        name: "Ashland Relay",
+        themes: "Monokai Dimmed, Carbon and Knight Rider",
+        credit: "RODE original · AI-generated artwork",
+        source: "https://github.com/pbenner/rode/blob/main/assets/backgrounds/dystopian-ashlands.png",
+        license: "MIT",
+        license_url: "https://github.com/pbenner/rode/blob/main/LICENSE",
+        bytes: include_bytes!("../../../assets/backgrounds/dystopian-ashlands.png"),
+        content_uv: FULL_IMAGE,
+    },
+    Preset {
+        id: "dystopian-blackwater",
+        name: "Blackwater District",
+        themes: "Monokai Classic, Carbon and Ice",
+        credit: "RODE original · AI-generated artwork",
+        source: "https://github.com/pbenner/rode/blob/main/assets/backgrounds/dystopian-blackwater.png",
+        license: "MIT",
+        license_url: "https://github.com/pbenner/rode/blob/main/LICENSE",
+        bytes: include_bytes!("../../../assets/backgrounds/dystopian-blackwater.png"),
+        content_uv: FULL_IMAGE,
     },
 ];
 

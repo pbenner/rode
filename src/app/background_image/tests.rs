@@ -208,6 +208,11 @@ fn included_pictures_match_reviewed_bytes_and_fit_the_preview_budget() {
     for preset in presets::ALL {
         assert!(ids.insert(preset.id), "Duplicate preset {}", preset.id);
         assert!(
+            presets::FULL_IMAGE.contains_rect(preset.content_uv) && preset.content_uv.is_positive(),
+            "Invalid artwork region for {}",
+            preset.id
+        );
+        assert!(
             notice.contains(preset.source),
             "Missing source for {}",
             preset.id
@@ -218,9 +223,12 @@ fn included_pictures_match_reviewed_bytes_and_fit_the_preview_budget() {
             preset.id
         );
         let decoded = preset.decode(&budget, 2048).unwrap();
+        // Check real detail in both dimensions, retaining native originals
+        // rather than padding/upscaling generated art to a nominal resolution.
+        let [width, height] = decoded.original;
         assert!(
-            decoded.original[0] >= 1920,
-            "Low-resolution preset {}",
+            width >= 1600 && height >= 900 && u64::from(width) * u64::from(height) >= 1_500_000,
+            "Low-resolution preset {}: {width} x {height}",
             preset.id
         );
         assert!(decoded.pixels.size.iter().all(|side| *side <= 2048));
@@ -292,6 +300,7 @@ fn choosing_a_preset_supersedes_a_pending_local_read_and_removal_releases_it() {
     assert!(state.error.is_none(), "{:?}", state.error);
     let loaded = state.loaded.as_ref().expect("Preset worker did not finish");
     assert_eq!(loaded.texture.size(), [1969, 1336]);
+    assert_eq!(loaded.content_uv, presets::ALL[1].content_uv);
     state.remove(&ctx);
     assert_eq!(budget.used(), 0);
     assert!(state.loaded.is_none());
@@ -329,12 +338,31 @@ fn rapid_choices_keep_one_worker_and_load_only_the_latest_pending_path() {
 #[test]
 fn wallpaper_is_cropped_without_distortion_and_painted_below_translucent_panes() {
     assert_eq!(
-        cover_uv(egui::vec2(8., 4.), egui::vec2(100., 100.)),
+        cover_uv(
+            egui::vec2(8., 4.),
+            egui::vec2(100., 100.),
+            presets::FULL_IMAGE
+        ),
         egui::Rect::from_min_max(egui::pos2(0.25, 0.), egui::pos2(0.75, 1.))
     );
     assert_eq!(
-        cover_uv(egui::vec2(4., 8.), egui::vec2(100., 100.)),
+        cover_uv(
+            egui::vec2(4., 8.),
+            egui::vec2(100., 100.),
+            presets::FULL_IMAGE
+        ),
         egui::Rect::from_min_max(egui::pos2(0., 0.25), egui::pos2(1., 0.75))
+    );
+    // Cover calculations use the artwork's aspect ratio, excluding the scan
+    // margins. A square and a wide viewport must crop opposite axes.
+    let artwork = egui::Rect::from_min_max(egui::pos2(0.125, 0.25), egui::pos2(0.875, 0.75));
+    assert_eq!(
+        cover_uv(egui::vec2(8., 8.), egui::vec2(100., 100.), artwork),
+        egui::Rect::from_min_max(egui::pos2(0.25, 0.25), egui::pos2(0.75, 0.75))
+    );
+    assert_eq!(
+        cover_uv(egui::vec2(8., 8.), egui::vec2(200., 100.), artwork),
+        egui::Rect::from_min_max(egui::pos2(0.125, 0.3125), egui::pos2(0.875, 0.6875))
     );
     let directory = tempfile::tempdir().unwrap();
     let path = image_file(directory.path());

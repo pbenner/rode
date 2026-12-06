@@ -116,13 +116,20 @@ The optional background presets retain their own rights status:
   Verne Ho, 2015: historical CC0 releases recorded by Wikimedia Commons,
   published before Unsplash changed its licence in June 2017. Their inclusion
   relies on those CC0 releases, not the current Unsplash licence.
+- **Nightfall Megacity**, **Ashland Relay** and **Blackwater District** are
+  original artwork generated for RODE with the built-in OpenAI image generation
+  tool, distributed under the repository's MIT licence. The unmodified PNGs and
+  exact generation prompts are retained in `assets/backgrounds/`. They are
+  identified as AI-generated artwork in the selector and are not credited as
+  photographs or third-party CC0 releases.
 
-The [asset notice](../packaging/licenses/backgrounds-NOTICE) records source and
-download URLs, dimensions, sizes and SHA-256 hashes. The
+The [asset notice](../packaging/licenses/backgrounds-NOTICE) records sources,
+download URLs or generation prompts, dimensions, sizes and SHA-256 hashes. The
 [CC0 legal text](../packaging/licenses/backgrounds-CC0-1.0) is retained separately.
 Both are embedded in `rode --theme-licenses` and included by the Debian notice
 collector. No creator or museum endorsement is implied. Files retain their
-source colours; RODE only scales and centre-crops them for display. Presets are
+source colours; RODE only scales and crops them for display. The Fuji preset
+omits the museum scan's pale paper border in the wallpaper and preview. Presets are
 disabled by default and need no runtime downloads.
 
 ## Future artwork changes

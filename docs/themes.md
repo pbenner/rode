@@ -154,7 +154,7 @@ Choose one of the **Included backgrounds** or a local raster image, enable
 keep code legible. **Image opacity** independently fades the picture; at 100%
 background opacity the panes cover it completely.
 
-Four optional pictures are included and work offline. The selector shows a
+Seven optional pictures are included and work offline. The selector shows a
 preview, credits and source/licence links. Theme suggestions are just suggestions:
 any picture works with any theme, and changing themes does not replace it.
 
@@ -164,6 +164,14 @@ any picture works with any theme, and changing themes does not replace it.
 | Storm below Mount Fuji | Samurai, Sumi-e | Katsushika Hokusai; The Met, Rogers Fund, 1914 | CC0 / public domain |
 | Red Road | Knight Rider, Carbon | Nicholas Ruggeri | CC0 |
 | Urban Light Trails | Knight Rider, Carbon, SynthWave ’84 | Verne Ho | CC0 |
+| Nightfall Megacity | Monokai Pro (CE), Carbon, Hologram | RODE original (AI-generated) | MIT |
+| Ashland Relay | Monokai Dimmed, Carbon, Knight Rider | RODE original (AI-generated) | MIT |
+| Blackwater District | Monokai Classic, Carbon, Ice | RODE original (AI-generated) | MIT |
+
+The three dystopian scenes feature rain-soaked towers, an abandoned industrial
+relay and a flooded city at night. Their subdued colors and quiet compositions
+work with dark themes. Original PNGs and generation prompts are retained in
+`assets/backgrounds/`; generated artwork stays at its native 1672 × 941 resolution.
 
 These are disabled by default. No pictures are fetched when selecting a preset.
 See the [source and rights record](licensing.md#background-pictures).

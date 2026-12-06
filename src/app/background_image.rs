@@ -15,6 +15,7 @@ mod presets;
 
 struct Loaded {
     texture: egui::TextureHandle,
+    content_uv: egui::Rect,
     _lease: Arc<crate::images::Lease>,
 }
 
@@ -206,6 +207,7 @@ impl State {
         match result {
             Ok(decoded) => {
                 self.loaded = Some(Loaded {
+                    content_uv: self.preset.map_or(presets::FULL_IMAGE, |p| p.content_uv),
                     texture: ctx.load_texture(
                         "Desktop background image",
                         decoded.pixels,
@@ -228,7 +230,7 @@ impl State {
             return;
         }
         let rect = ctx.content_rect();
-        let uv = cover_uv(loaded.texture.size_vec2(), rect.size());
+        let uv = cover_uv(loaded.texture.size_vec2(), rect.size(), loaded.content_uv);
         ctx.layer_painter(egui::LayerId::background()).image(
             loaded.texture.id(),
             rect,
@@ -293,15 +295,16 @@ fn load_image(
         .with_context(|| format!("Cannot decode background image {}", path.display()))
 }
 
-fn cover_uv(image: egui::Vec2, viewport: egui::Vec2) -> egui::Rect {
+fn cover_uv(image: egui::Vec2, viewport: egui::Vec2, content: egui::Rect) -> egui::Rect {
     let aspect = viewport.x.max(1.) / viewport.y.max(1.);
+    let image = image * content.size();
     let image_aspect = image.x.max(1.) / image.y.max(1.);
     let size = if image_aspect > aspect {
         egui::vec2(aspect / image_aspect, 1.)
     } else {
         egui::vec2(1., image_aspect / aspect)
     };
-    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), size)
+    egui::Rect::from_center_size(content.center(), size * content.size())
 }
 
 impl EditorApp {
@@ -367,8 +370,12 @@ impl EditorApp {
         }
         if let Some(loaded) = &self.background_image.loaded {
             let preview = ui.add(
-                egui::Image::new(&loaded.texture)
-                    .max_size(egui::vec2(ui.available_width().min(360.), 120.)),
+                egui::Image::new(egui::load::SizedTexture::new(
+                    loaded.texture.id(),
+                    loaded.texture.size_vec2() * loaded.content_uv.size(),
+                ))
+                .uv(loaded.content_uv)
+                .max_size(egui::vec2(ui.available_width().min(360.), 120.)),
             );
             ui_probe::button(ui, "background-image-preview", &preview);
         }

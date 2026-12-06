@@ -1,0 +1,10 @@
+Generated for RODE with the built-in image_gen tool (2026-12-06).
+The PNG retains the tool's original native resolution; it has not been upscaled.
+
+Use case: stylized-concept.
+Asset type: original high-resolution wallpaper bundled with the RODE code editor.
+Primary request: a dark dystopian industrial wasteland after nightfall, a colossal abandoned relay and power complex with weathered concrete monoliths, skeletal transmission structures, ash-covered ground and rolling low fog. No people are needed.
+Style: exceptional cinematic science-fiction environment concept art with realistic material detail, convincing large scale, subtle atmospheric layers and a refined photographic-painterly finish.
+Composition: wide landscape wallpaper, 16:9, ideally 3840x2160. One coherent scene. Quiet broad shadow space through the center and left for foreground code; distant structures remain visually interesting in a center crop. Sparse details, no clutter or dominant bright object.
+Lighting: near-black graphite, warm dark stone and desaturated rust, one faint amber line of residual light low in the distance beneath heavy smoke-clouds. Ominous stillness, low-key and low contrast but preserve detailed shadows. Distinct from a glossy neon cyberpunk city.
+Constraints: no lettering, signage, logos, watermark, UI, frames, inset pictures, explosions, graphic violence or large bright sun/moon. Opaque image, no transparent background.

@@ -302,7 +302,7 @@ SSH scenes require the requested sandbox. On a restricted host, explicitly pass
 Never capture personal chats, credentials or private projects.
 
 The recorder also shows the missing-runtime Install control without activating
-it, Monokai Classic and Monokai Pro (CE), and all four bundled background
+it, Monokai Classic and Monokai Pro (CE), and four of the bundled background
 pictures. Background scenes use the real selector and wait for its decoded
 preview and saved selection; pane opacity is set to 85% through the UI. Credits
 remain in each picture's caption. Keep the README duration and scene description

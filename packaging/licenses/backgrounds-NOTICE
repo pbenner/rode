@@ -1,9 +1,10 @@
 RODE optional background pictures
 Reviewed and retrieved: 2026-12-06
 
-These assets retain their individual public-domain/CC0 status; the repository MIT
-license does not replace it. Credits do not imply endorsement. Full CC0 legal
-code accompanies this notice in backgrounds-CC0-1.0 (source:
+Imported assets retain their individual public-domain/CC0 status; the repository
+MIT license does not replace it. The original AI-generated dystopian backgrounds
+listed below are distributed under RODE's MIT license. Credits do not imply
+endorsement. Full CC0 legal code accompanies this notice in backgrounds-CC0-1.0 (source:
 https://creativecommons.org/publicdomain/zero/1.0/legalcode.en).
 No images are downloaded at runtime. RODE centre-crops at display time; bundled
 files retain their source colours and pixels.
@@ -30,7 +31,7 @@ License/status: https://creativecommons.org/publicdomain/zero/1.0/
 Dimensions: 1969 x 1336
 Bytes: 2037156
 SHA-256: 5eecfe6970d0cc223a67e4f9dffc25fcd08053e2a0e310cf8fe5538a793d16d5
-Notes: Unmodified original JPEG. The museum API marks object 36492 isPublicDomain=true; Open Access policy: https://www.metmuseum.org/hubs/open-access
+Notes: Unmodified original JPEG. At display time, RODE uses the printed region (48,48)-(1884,1298), with exclusive right/bottom coordinates, to omit the pale scan border in both wallpaper and preview. The museum API marks object 36492 isPublicDomain=true; Open Access policy: https://www.metmuseum.org/hubs/open-access
 
 Time lapse red car light (RODE preset: Red Road)
 Asset: assets/backgrounds/red-road.jpg
@@ -55,4 +56,40 @@ Dimensions: 3840 x 2560
 Bytes: 2519765
 SHA-256: bf50db856abb66fd54770f83cb4b3c0df61610a0e7683b18b4268b11eb6d786a
 Notes: Unmodified Wikimedia 3840-pixel thumbnail. Original photograph: https://unsplash.com/photos/pLbYEglTF2o . Rights basis is the historical CC0 release recorded by Wikimedia Commons, not the current Unsplash license.
+
+Nightfall Megacity
+Asset: assets/backgrounds/dystopian-megacity.png
+Creator/source: Original artwork generated for RODE with the built-in OpenAI image_gen tool, 2026-12-06.
+Rights: Distributed under the repository MIT license; not an imported photograph or a CC0 claim.
+Source: https://github.com/pbenner/rode/blob/main/assets/backgrounds/dystopian-megacity.png
+Generation prompt: assets/backgrounds/dystopian-megacity.prompt.txt
+License: https://github.com/pbenner/rode/blob/main/LICENSE
+Dimensions: 1672 x 941
+Bytes: 1828276
+SHA-256: 49622b6642a835b274b66f77e9d222328c7bb24cea14bd84175a31d1b2be9770
+Notes: Unmodified native PNG, not upscaled. RODE scales and centre-crops at display time.
+
+Ashland Relay
+Asset: assets/backgrounds/dystopian-ashlands.png
+Creator/source: Original artwork generated for RODE with the built-in OpenAI image_gen tool, 2026-12-06.
+Rights: Distributed under the repository MIT license; not an imported photograph or a CC0 claim.
+Source: https://github.com/pbenner/rode/blob/main/assets/backgrounds/dystopian-ashlands.png
+Generation prompt: assets/backgrounds/dystopian-ashlands.prompt.txt
+License: https://github.com/pbenner/rode/blob/main/LICENSE
+Dimensions: 1672 x 941
+Bytes: 1841654
+SHA-256: 0d3ae730a5f1ecf1f5e3590fc353bd764a4254f76f5d9132dff2e590ae01c3da
+Notes: Unmodified native PNG, not upscaled. RODE scales and centre-crops at display time.
+
+Blackwater District
+Asset: assets/backgrounds/dystopian-blackwater.png
+Creator/source: Original artwork generated for RODE with the built-in OpenAI image_gen tool, 2026-12-06.
+Rights: Distributed under the repository MIT license; not an imported photograph or a CC0 claim.
+Source: https://github.com/pbenner/rode/blob/main/assets/backgrounds/dystopian-blackwater.png
+Generation prompt: assets/backgrounds/dystopian-blackwater.prompt.txt
+License: https://github.com/pbenner/rode/blob/main/LICENSE
+Dimensions: 1672 x 941
+Bytes: 1909745
+SHA-256: 82253420411845399728e6777adcb781c2526ac6beca87edf15e718ea10013c4
+Notes: Unmodified native PNG, not upscaled. RODE scales and centre-crops at display time.
 

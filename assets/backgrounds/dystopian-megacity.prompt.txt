@@ -1,0 +1,10 @@
+Generated for RODE with the built-in image_gen tool (2026-12-06).
+The PNG retains the tool's original native resolution; it has not been upscaled.
+
+Use case: stylized-concept.
+Asset type: original high-resolution wallpaper bundled with the RODE code editor.
+Primary request: a dark dystopian near-future megacity at night, rain-soaked brutalist towers and elevated structures receding into deep fog, tiny sparse cold lights reflected in wet ground. No people are needed.
+Style: exceptional cinematic environment concept art, realistic architectural materials and convincing atmosphere, fine restrained detail, painterly photographic finish rather than a game screenshot.
+Composition: wide landscape wallpaper, 16:9, ideally 3840x2160. Cohesive complete scene, not a collage. Large calm shadow areas across the center and left allow code and UI to remain readable; interesting architecture should still read when center-cropped. Avoid a dominant bright focal point.
+Lighting: charcoal and graphite blacks with quiet desaturated blue-gray mist and a few tiny silver-blue lights. Dark but retain subtle shadow detail; avoid a flat black image. Sophisticated, ominous, solitary, no saturated neon wash.
+Constraints: no lettering, signage, logos, watermark, UI, borders, inset pictures, close-up faces, or bright sky. Opaque image, no transparent background.

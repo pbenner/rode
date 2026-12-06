@@ -1,0 +1,10 @@
+Generated for RODE with the built-in image_gen tool (2026-12-06).
+The PNG retains the tool's original native resolution; it has not been upscaled.
+
+Use case: stylized-concept.
+Asset type: original high-resolution wallpaper bundled with the RODE code editor.
+Primary request: an abandoned flooded dystopian city at night, dark still water occupying a former avenue beneath immense decaying concrete buildings and the remnants of elevated walkways. Deep fog conceals the far city; a few dim icy reflections trace the black water. No people are needed.
+Style: exceptional cinematic environment concept art, richly convincing aged concrete and water, elegant composition, realistic atmospheric depth and fine detail, polished photographic-painterly finish.
+Composition: wide landscape wallpaper, 16:9, ideally 3840x2160. One immersive scene, not a collage. Keep broad central and left areas quiet and dark for a code-editor overlay; architecture and water remain pleasing in a center crop. No dominant bright focal point.
+Lighting: blue-black, slate-gray and a whisper of desaturated steel-cyan, subtle layered shadows rather than crushed blacks, soft fog, faint glints, mournful and unsettling. No candy-colored neon or bright sunset.
+Constraints: no text, signs, logos, watermark, UI, decorative borders, inset images, boats with people, bright moon or close-up faces. Opaque image, no transparent background.
