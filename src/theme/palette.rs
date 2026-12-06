@@ -134,6 +134,12 @@ impl Palette {
         color.gamma_multiply(self.background_opacity)
     }
 
+    /// Keep inset content readable with half the window background's transparency.
+    /// Only the fill fades; text, selections and control outlines keep their colors.
+    pub fn inset_fill(self, color: Color32) -> Color32 {
+        color.gamma_multiply((1. + self.background_opacity) / 2.)
+    }
+
     /// Resolve a floating UI surface independently of desktop transparency.
     pub fn popup_fill(self, color: Color32) -> Color32 {
         color.gamma_multiply(self.popup_opacity)

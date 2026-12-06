@@ -74,7 +74,7 @@ pub(super) fn show(
                     }
                     ui.push_id((&prompt.id.to_string(), &question.id), |ui| {
                         egui::Frame::new()
-                            .fill(palette.raised)
+                            .fill(palette.inset_fill(palette.raised))
                             .inner_margin(10)
                             .corner_radius(8)
                             .show(ui, |ui| {

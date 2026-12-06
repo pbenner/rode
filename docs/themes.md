@@ -134,11 +134,13 @@ Both start at **100%** (opaque); try **85%** for a subtle effect. The choices ar
 saved across theme changes and apply to the main window and detached editor/tool
 windows. **Restore opaque backgrounds** resets both controls.
 
-Text, icons, input fields and document images retain their colors. Nested panels
-can appear denser than the editor background. Translucent menus work over RODE's
-content even with opaque native windows. Seeing through native windows to the
-desktop needs support from your window compositor; RODE does not add background
-blur.
+Chat messages, the prompt editor and chat cards use half as much transparency as
+the window background: 60% background opacity gives their fills 80% opacity.
+Text, icons, selections, borders and document images retain their colors. Other
+input fields stay opaque. Nested panels can appear denser than the editor
+background. Translucent menus work over RODE's content even with opaque native
+windows. Seeing through native windows to the desktop needs support from your
+window compositor; RODE does not add background blur.
 
 Dropdowns, nested menus, right-click menus and selectors use a stronger outline
 than pane dividers. Their borders stay opaque when the menu fill is translucent,

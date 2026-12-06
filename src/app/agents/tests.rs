@@ -4,6 +4,125 @@ use super::*;
 use std::collections::BTreeMap;
 
 #[test]
+fn chat_surfaces_follow_transparency_without_fading_their_foreground() {
+    for theme in [
+        theme::Theme::carbon(),
+        theme::Theme::builtin("sumie-light").unwrap(),
+    ] {
+        for (opacity, inset_opacity) in [(1., 1.), (0.6, 0.8), (0., 0.5)] {
+            let ctx = egui::Context::default();
+            let mut palette = theme.palette;
+            palette.background_opacity = opacity;
+            palette.popup_opacity = 0.2;
+            theme::install(&ctx, palette);
+            let mut agents = Agents::load(None);
+            agents.config.provider = Provider::Acp;
+            agents.draft = "Draft content".into();
+            agents.queue.push("Queued content".into()).unwrap();
+            for (id, role, text) in [
+                ("user", Role::User, "User content"),
+                ("assistant", Role::Assistant, "Assistant content"),
+            ] {
+                agents
+                    .chat
+                    .fixture_mut()
+                    .messages
+                    .push_back(agent::protocol::Message {
+                        id: id.into(),
+                        role,
+                        title: id.into(),
+                        text: text.into(),
+                        tool_state: None,
+                    });
+            }
+            let environment = controller::Environment {
+                key: "fixture".into(),
+                plan: sandbox::Plan {
+                    root: "/project".into(),
+                    ..Default::default()
+                },
+                remote: None,
+                python: "python3".into(),
+                has_project: true,
+            };
+            let mut render = || {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(900., 900.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            agents.render(
+                                ui,
+                                ctx,
+                                view::Facts {
+                                    palette,
+                                    root: "/project".into(),
+                                    host: "Local".into(),
+                                    environment: &environment,
+                                    offline: false,
+                                    unsaved: 0,
+                                    modal: false,
+                                },
+                            );
+                        });
+                    },
+                )
+            };
+            render();
+            let output = render();
+            let count = |fill| {
+                output
+                    .shapes
+                    .iter()
+                    .filter(|shape| {
+                        matches!(
+                            &shape.shape, egui::Shape::Rect(rect) if rect.fill == fill
+                                && rect.rect.width() > 100. && rect.rect.height() > 30.
+                        )
+                    })
+                    .count()
+            };
+            assert!(
+                count(palette.raised.gamma_multiply(inset_opacity)) >= 1,
+                "User message stayed opaque: {} at {opacity}",
+                theme.id
+            );
+            assert!(
+                count(palette.background.gamma_multiply(inset_opacity)) >= 2,
+                "Reply or composer stayed opaque: {} at {opacity}",
+                theme.id
+            );
+            assert!(
+                count(palette.panel.gamma_multiply(inset_opacity)) >= 1,
+                "Queue stayed opaque: {} at {opacity}",
+                theme.id
+            );
+            for body in ["User content", "Assistant content", "Draft content"] {
+                let text = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == body => Some(text),
+                        _ => None,
+                    })
+                    .expect(body);
+                assert!(
+                    text.galley.job.sections.iter().all(|section| {
+                        text.override_text_color.unwrap_or(section.format.color).a() == 255
+                    }),
+                    "Chat text faded with its surface: {body}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn rejected_follow_up_keeps_the_draft_attachments_and_prompt_history() {
     let mut agents = Agents::load(None);
     agents.chat = Chat::test_style_view(agent::Personality::Default, agent::Personality::Default);

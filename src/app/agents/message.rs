@@ -242,7 +242,7 @@ pub(super) fn layout(ui: &egui::Ui, text: &str, palette: theme::Palette) -> Mess
                     Tag::CodeBlock(_) => {
                         out.separate(2);
                         out.format.font_id = FontId::monospace(12.);
-                        out.format.background = palette.raised;
+                        out.format.background = palette.inset_fill(palette.raised);
                         out.code = Some(String::new());
                     }
                     Tag::List(start) => {
@@ -370,7 +370,7 @@ pub(super) fn layout(ui: &egui::Ui, text: &str, palette: theme::Palette) -> Mess
                 }
                 let previous = out.format.clone();
                 out.format.font_id = FontId::monospace(12.);
-                out.format.background = palette.raised;
+                out.format.background = palette.inset_fill(palette.raised);
                 out.append(&code);
                 out.format = previous;
             }

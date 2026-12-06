@@ -305,7 +305,7 @@ impl Agents {
                 return;
             }
             if let Some(prompt) = agents.chat.prompts.front() {
-                egui::Frame::new().fill(palette.raised).stroke(Stroke::new(1.0_f32,palette.accent)).inner_margin(8).corner_radius(4).show(ui,|ui| {
+                egui::Frame::new().fill(palette.inset_fill(palette.raised)).stroke(Stroke::new(1.0_f32,palette.accent)).inner_margin(8).corner_radius(4).show(ui,|ui| {
                     egui::ScrollArea::vertical().id_salt("agent-request").max_height((ui.available_height()*0.65).clamp(60.,200.)).show(ui,|ui| {
                         ui.label(RichText::new(&prompt.title).strong().color(palette.accent));
                         if !prompt.summary.is_empty() {
@@ -399,7 +399,7 @@ impl Agents {
                 ui, &mut agents.draft, id,
                 !modal && !agents.composing,
             );
-            let output = composer::editor(ui, &mut agents.draft, id, layout.stretch, footer.extra).inner;
+            let output = composer::editor(ui, &mut agents.draft, id, layout.stretch, footer.extra, palette.inset_fill(palette.background)).inner;
             let at_start = output.cursor_range.is_some_and(|range| range.is_empty() && range.primary.index == 0);
             let response = output.response;
             if agents.focus && !modal {

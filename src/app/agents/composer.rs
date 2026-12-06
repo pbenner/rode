@@ -347,12 +347,14 @@ impl State {
 /// Scroll only the draft. Text edits and cursor movement use TextEdit's native
 /// scroll requests; a size change also reveals the caret, while manual wheel
 /// scrolling remains undisturbed on unchanged frames.
+/// The supplied fill affects only the outer frame, leaving text and focus paint opaque.
 pub(super) fn editor(
     ui: &mut egui::Ui,
     text: &mut String,
     id: egui::Id,
     stretch: f32,
     toolbar_extra: f32,
+    fill: egui::Color32,
 ) -> egui::containers::scroll_area::ScrollAreaOutput<egui::text_edit::TextEditOutput> {
     let font = egui::FontSelection::Default.resolve(ui.style());
     let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
@@ -366,7 +368,7 @@ pub(super) fn editor(
     let visual = ui.visuals().widgets.inactive;
     let frame = egui::Frame::new()
         .inner_margin(0)
-        .fill(ui.visuals().extreme_bg_color)
+        .fill(fill)
         .stroke(visual.bg_stroke)
         .corner_radius(visual.corner_radius);
     let area = frame.show(ui, |ui| {
@@ -453,7 +455,8 @@ mod tests {
             ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.memory_mut(|memory| memory.request_focus(id));
-                    let output = editor(ui, &mut text, id, 0., 0.);
+                    let fill = ui.visuals().extreme_bg_color;
+                    let output = editor(ui, &mut text, id, 0., 0., fill);
                     assert!(output.inner.response.has_focus());
                 });
             })
@@ -493,7 +496,8 @@ mod tests {
                         |ctx| {
                             egui::CentralPanel::default().show(ctx, |ui| {
                                 ui.memory_mut(|memory| memory.request_focus(id));
-                                let area = editor(ui, &mut draft, id, 0., 0.);
+                                let fill = ui.visuals().extreme_bg_color;
+                                let area = editor(ui, &mut draft, id, 0., 0., fill);
                                 viewport = area.inner_rect;
                                 offset = area.state.offset.y;
                                 let _ = ui.button("Send");
@@ -577,7 +581,8 @@ mod tests {
                             memory.request_focus(if focused { id } else { id.with("other") })
                         });
                         self.state.recall(ui, &mut self.draft, id, enabled);
-                        output = Some(editor(ui, &mut self.draft, id, 0., 0.).inner);
+                        let fill = ui.visuals().extreme_bg_color;
+                        output = Some(editor(ui, &mut self.draft, id, 0., 0., fill).inner);
                     });
                 },
             );
@@ -914,7 +919,8 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let id = egui::Id::new("agent-composer");
                     ui.memory_mut(|m| m.request_focus(id));
-                    let output = editor(ui, draft, id, stretch, 0.);
+                    let fill = ui.visuals().extreme_bg_color;
+                    let output = editor(ui, draft, id, stretch, 0., fill);
                     let cursor = output.inner.cursor_range.unwrap().primary;
                     view = Some(View {
                         viewport: output.inner_rect,

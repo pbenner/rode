@@ -87,11 +87,11 @@ fn show_message(ui: &mut egui::Ui, message: &Message, palette: theme::Palette) {
             });
         } else {
             egui::Frame::new()
-                .fill(if message.role == Role::User {
+                .fill(palette.inset_fill(if message.role == Role::User {
                     palette.raised
                 } else {
                     palette.background
-                })
+                }))
                 .inner_margin(8)
                 .corner_radius(4)
                 .show(ui, |ui| {

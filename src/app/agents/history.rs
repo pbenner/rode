@@ -143,7 +143,7 @@ pub(super) fn ui(
                     // Keep backend diagnostics readable without allowing a
                     // long traceback to displace the conversation list.
                     egui::Frame::new()
-                        .fill(palette.raised)
+                        .fill(palette.inset_fill(palette.raised))
                         .inner_margin(8)
                         .corner_radius(4)
                         .show(ui, |ui| {
@@ -448,7 +448,7 @@ fn confirm(
     action: &mut Action,
     palette: Palette,
 ) {
-    egui::Frame::new().fill(palette.raised).stroke(Stroke::new(1_f32, palette.error.gamma_multiply(0.5)))
+    egui::Frame::new().fill(palette.inset_fill(palette.raised)).stroke(Stroke::new(1_f32, palette.error.gamma_multiply(0.5)))
         .corner_radius(6).inner_margin(12).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.strong(match &selected { Delete::One { .. } => "Delete this conversation?", Delete::All => "Delete all saved conversations?" });

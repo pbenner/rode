@@ -85,7 +85,7 @@ impl Queue {
         let mut action = None;
         let reveal = self.view.reveal.take();
         let panel = egui::Frame::new()
-            .fill(palette.panel)
+            .fill(palette.inset_fill(palette.panel))
             .stroke(egui::Stroke::new(1_f32, palette.border))
             .corner_radius(palette.ui.unwrap_or_default().control_radius)
             .inner_margin(6)
