@@ -338,11 +338,14 @@ impl EditorApp {
     fn background_image_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.label("Included backgrounds");
         let current = self.background_image.preset;
+        let parent_layer = ui.layer_id();
         let menu = crate::keyboard::ComboBox::new("background-presets", "Included backgrounds")
             .selected_text(current.map_or("Choose a picture…", |preset| preset.name))
             .width(ui.available_width().min(360.))
             .truncate()
             .show_ui(ui, |ui| {
+                // Keep the popup above the settings modal when it is reopened or raised.
+                ui.ctx().set_sublayer(parent_layer, ui.layer_id());
                 for preset in presets::ALL {
                     let selected = current.is_some_and(|p| p.id == preset.id);
                     let row = crate::keyboard::selectable_label(ui, selected, preset.name)
@@ -363,10 +366,11 @@ impl EditorApp {
             });
         }
         if let Some(loaded) = &self.background_image.loaded {
-            ui.add(
+            let preview = ui.add(
                 egui::Image::new(&loaded.texture)
                     .max_size(egui::vec2(ui.available_width().min(360.), 120.)),
             );
+            ui_probe::button(ui, "background-image-preview", &preview);
         }
         ui.separator();
         let mut enabled = self.background_image.enabled;

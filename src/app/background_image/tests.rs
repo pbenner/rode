@@ -1,5 +1,77 @@
 use super::*;
 
+#[test]
+fn preset_popup_stays_above_its_reopened_settings_dialog() {
+    let directory = tempfile::tempdir().unwrap();
+    let probe = directory.path().join("popup.json");
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.select_theme("samurai", &ctx);
+    ui_probe::install_at(&ctx, probe.clone());
+
+    let frame = |app: &mut EditorApp, events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1380., 900.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.dialogs(ctx),
+        );
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&probe).unwrap()).unwrap()
+    };
+    let click = |app: &mut EditorApp, name: &str| {
+        let state = frame(app, vec![]);
+        let button = state["buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|button| button["name"] == name)
+            .expect(name);
+        assert_eq!(button["enabled"], true, "{name} is blocked");
+        let bounds: [f32; 4] = serde_json::from_value(button["rect"].clone()).unwrap();
+        let pos = egui::pos2((bounds[0] + bounds[2]) / 2., (bounds[1] + bounds[3]) / 2.);
+        frame(app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                app,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        for _ in 0..3 {
+            frame(app, vec![]);
+        }
+    };
+    for preset in ["pine-trees", "storm-below-fuji"] {
+        app.set_dialog(Dialog::BackgroundSettings);
+        for _ in 0..3 {
+            frame(&mut app, vec![]);
+        }
+        click(&mut app, "background-image-presets");
+        if preset == "storm-below-fuji" {
+            // A raised parent modal must not cover its open child popup.
+            ctx.move_to_top(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("dialog"),
+            ));
+            frame(&mut app, vec![]);
+        }
+        click(&mut app, &format!("background-preset:{preset}"));
+        assert_eq!(app.background_image.preset.unwrap().id, preset);
+        click(&mut app, "background-image-close");
+        assert!(app.dialog == Dialog::None);
+    }
+}
+
 #[derive(Default)]
 struct Storage(BTreeMap<String, String>, usize);
 impl eframe::Storage for Storage {

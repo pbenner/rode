@@ -18,6 +18,7 @@ from pathlib import Path
 from readme_tour import POSTER_SCENE, SCENES
 
 ROOT = Path(__file__).resolve().parent.parent
+GIF_MAX_BYTES = 2 * 1024 * 1024
 
 
 def run(*args):
@@ -120,7 +121,8 @@ def main():
             str(options.output / "rode-tour.mp4"),
         )
         # Keep the preview readable at README width and use the richest palette
-        # that meets its established size budget. MP4/still quality is independent.
+        # that meets its size budget, including the picture scenes. MP4/still
+        # quality is independent.
         gif = options.output / "rode-tour.gif"
         for colors in (96, 80, 64, 56, 48):
             run(
@@ -140,11 +142,11 @@ def main():
                 str(frames[-1][1] * 100),
                 str(gif),
             )
-            if gif.stat().st_size < 1024 * 1024:
-                print(f"GIF preview uses {colors} colors at 880px within its 1 MiB budget")
+            if gif.stat().st_size < GIF_MAX_BYTES:
+                print(f"GIF preview uses {colors} colors at 880px within its 2 MiB budget")
                 break
         else:
-            parser.error("GIF preview exceeds 1 MiB; simplify the tour before publishing")
+            parser.error("GIF preview exceeds 2 MiB; simplify the tour before publishing")
         poster = next(
             frame for scene, (frame, _) in zip(SCENES, frames) if scene[0] == POSTER_SCENE
         )

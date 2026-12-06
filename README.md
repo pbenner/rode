@@ -17,9 +17,11 @@ Also included:
 - [Multi-language highlighting and tools](https://pbenner.github.io/rode/languages/), [Git branches/worktrees, project environments and tasks](https://pbenner.github.io/rode/project-tools/), [Python/native debugging](https://pbenner.github.io/rode/debugger/), and [extensions](https://pbenner.github.io/rode/extensions/).
 - On-demand [CPU/GPU host monitoring](https://pbenner.github.io/rode/project-tools/#host-monitor).
 
-[![RODE feature tour: welcome screen, project navigation, SSH, Markdown and notebook maths, encrypted-folder browsing, agent edit undo, guarded project closing and selected themes](assets/rode-tour.gif)](assets/rode-tour.mp4)
+[![RODE feature tour: project navigation, SSH, Markdown and notebook maths, agent setup and undo, themes and optional background pictures](assets/rode-tour.gif)](assets/rode-tour.mp4)
 
-71-second tour · [MP4 video](assets/rode-tour.mp4) · [Still image](assets/rode-tour.png). Shows the welcome screen, activity-bar navigation, **Project tools**, saved projects in **Connections**, native Markdown/notebook equations, encrypted-folder browsing, **Undo last edits** and guarded **Close project**, plus **Atelier Light**, **Atelier Dark**, **Sumi-e Light**, **Samurai**, and **SynthWave ’84**. Native captures use synthetic profiles, a real notebook kernel and loopback SSH in normal mode; sandbox controls are shown without enforcement. Encrypted-project scenes show storage selection and setup without creating or unlocking a vault. A labelled offline agent fixture makes a real file edit and undoes it without model inference. The Slurm scene requests no allocation.
+90-second tour · [MP4 video](assets/rode-tour.mp4) · [Still image](assets/rode-tour.png). Shows the welcome screen, activity-bar navigation, **Project tools**, saved projects in **Connections**, native Markdown/notebook equations, encrypted-folder browsing, **Install Codex**, **Undo last edits** and guarded **Close project**. The theme gallery includes **Atelier Light/Dark**, **Sumi-e Light**, **Samurai**, **SynthWave ’84**, **Monokai Classic** and **Monokai Pro (CE)**, followed by all four optional background pictures and their opacity controls.
+
+Native captures use synthetic profiles, a real notebook kernel and loopback SSH in normal mode; sandbox controls are shown without enforcement. Agent setup is shown without installing or signing in. A labelled offline agent fixture makes a real file edit and undoes it without model inference. Encrypted-project scenes show storage selection and setup without creating or unlocking a vault. The Slurm scene requests no allocation.
 
 ```sh
 cargo xtask install

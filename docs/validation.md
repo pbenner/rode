@@ -301,6 +301,15 @@ SSH scenes require the requested sandbox. On a restricted host, explicitly pass
 `--sandbox-backend none` to the capture script and retain the Normal-mode caption.
 Never capture personal chats, credentials or private projects.
 
+The recorder also shows the missing-runtime Install control without activating
+it, Monokai Classic and Monokai Pro (CE), and all four bundled background
+pictures. Background scenes use the real selector and wait for its decoded
+preview and saved selection; pane opacity is set to 85% through the UI. Credits
+remain in each picture's caption. Keep the README duration and scene description
+in sync with the freshly encoded assets, not merely with edits to the recorder.
+The 880-pixel GIF preview has a 2 MiB limit, including the picture scenes; the
+full-resolution MP4 and poster retain independent image quality.
+
 The capture manifest records source/artifact identities and frame hashes; encoding
 rejects incomplete or mixed captures. Review all frames and the resulting
 `assets/rode-tour.gif`, MP4 and poster PNG at README size. Check links, duration,

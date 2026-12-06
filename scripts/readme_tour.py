@@ -94,8 +94,16 @@ SCENES = [
         3,
         10,
         "Open or create an encrypted project.",
-        "Choose storage, then unlock | executable overrides stay under Advanced options",
+        "Choose storage and a mount folder | encryption tools and recovery stay grouped",
         "Native setup form | no vault is created or unlocked in this demonstration",
+    ),
+    (
+        "08-agent-setup",
+        4,
+        11,
+        "Set up your coding agent in Chat.",
+        "Automatic executable discovery | Install is visible when the runtime is missing",
+        "Native setup controls | no download, sign-in or model request",
     ),
     (
         "08-agents",
@@ -174,6 +182,16 @@ THEMES = (
         "SynthWave ’84",
         "The adapted SynthWave palette across native chrome and source highlighting",
     ),
+    (
+        "monokai-classic",
+        "Monokai Classic",
+        "The familiar Monokai palette with native editor controls",
+    ),
+    (
+        "monokai-pro",
+        "Monokai Pro (CE)",
+        "The community palette across editor, interface and terminal",
+    ),
 )
 
 SCENES += [
@@ -186,6 +204,36 @@ SCENES += [
         "Actual theme switching | the same source, font size and project",
     )
     for theme_id, name, description in THEMES
+]
+
+# These names/IDs are also used by the recorder's native preset selection.
+BACKGROUNDS = (
+    ("samurai", "pine-trees", "Pine Trees", "Hasegawa Tōhaku | public domain"),
+    ("samurai", "storm-below-fuji", "Storm below Mount Fuji", "Katsushika Hokusai / The Met | CC0"),
+    ("knight-rider", "red-road", "Red Road", "Nicholas Ruggeri | CC0"),
+    ("knight-rider", "urban-light-trails", "Urban Light Trails", "Verne Ho | CC0"),
+)
+
+SCENES += [
+    (
+        "12-background-settings",
+        3,
+        16,
+        "Choose a picture. Keep your code readable.",
+        "Four optional built-in backgrounds | previews, credits and separate opacity controls",
+        "Bundled pictures work offline | local image files remain supported",
+    ),
+    *[
+        (
+            f"12-background-{preset}",
+            2,
+            16,
+            f"Make it yours. {name}",
+            "Native background rendering | 85% pane opacity | text and controls stay opaque",
+            credit,
+        )
+        for _, preset, name, credit in BACKGROUNDS
+    ],
 ]
 
 POSTER_SCENE = "01-editor"
