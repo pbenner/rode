@@ -117,7 +117,7 @@ impl EditorApp {
     /// scrollable menu region keeps oversized fonts from overlapping those actions.
     pub(super) fn titlebar(&mut self, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
-        let frame = theme::frame(palette.panel);
+        let frame = theme::frame(palette.surface_fill(palette.panel));
         let height = (theme::control_height_for_style(ctx, &ctx.style())
             + frame.inner_margin.sum().y)
             .max(48.);
@@ -240,7 +240,9 @@ impl EditorApp {
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(palette.activity_background.unwrap_or(palette.panel))
+                    .fill(
+                        palette.surface_fill(palette.activity_background.unwrap_or(palette.panel)),
+                    )
                     .inner_margin(egui::Margin::symmetric(7, 14)),
             )
             .show(ctx, |ui| {

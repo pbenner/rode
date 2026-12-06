@@ -1035,6 +1035,78 @@ fn word_wrap_persists_immediately_and_preserves_unsaved_source() {
 }
 
 #[test]
+fn background_opacity_preserves_colors_edits_and_saved_theme_choices() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.new_file();
+    app.documents[0].fixture_content().text = "unsaved work".into();
+    let palette = app.themes.active().palette;
+    let version = app.documents[0].version();
+    assert_eq!(palette.background_opacity, 1.);
+    app.set_background_opacity(0.85, &ctx);
+    let translucent = app.themes.active().palette;
+    assert_eq!(translucent.background, palette.background);
+    assert_eq!(translucent.terminal_background, palette.terminal_background);
+    assert_eq!(translucent.text, palette.text);
+    assert_eq!(translucent.surface_fill(translucent.background).a(), 217);
+    assert_eq!(ctx.style().visuals.window_fill, palette.panel);
+    assert_eq!(
+        ctx.style().visuals.text_edit_bg_color,
+        Some(palette.background)
+    );
+    assert_eq!(ctx.style().visuals.widgets.inactive.bg_fill, palette.raised);
+    assert_eq!(
+        eframe::App::clear_color(&app, &ctx.style().visuals),
+        [0.; 4]
+    );
+    let mut storage = MemoryStorage::default();
+    storage.0.insert("font_size".into(), "19".into());
+    app.persist_theme_choice(Some(&mut storage));
+    assert_eq!(storage.0[theme::OPACITY_STORAGE_KEY], "0.85");
+    assert_eq!(storage.0["font_size"], "19");
+    assert_eq!(storage.1, 1);
+    app.persist_theme_choice(Some(&mut storage));
+    assert_eq!(storage.1, 1, "Idle frames must not rewrite opacity");
+    app.select_theme("carbon", &ctx);
+    assert_eq!(app.themes.active().palette.background_opacity, 0.85);
+    assert_eq!(app.documents[0].version(), version);
+    assert_eq!(app.documents[0].text, "unsaved work");
+    let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+    cc.storage = Some(&storage);
+    let restored = EditorApp::new(&cc, Startup::default());
+    assert_eq!(restored.themes.active().palette.background_opacity, 0.85);
+    assert!(!restored.background_opacity_save_pending);
+    app.set_background_opacity(0., &ctx);
+    assert_eq!(
+        app.themes.active().palette.surface_fill(palette.panel),
+        egui::Color32::TRANSPARENT
+    );
+    assert_eq!(
+        ctx.style().visuals.window_fill,
+        app.themes.active().palette.panel
+    );
+}
+
+#[test]
+fn invalid_saved_opacity_keeps_windows_opaque() {
+    for invalid in ["NaN", "inf", "bad", "-1", "2"] {
+        let mut storage = MemoryStorage::default();
+        storage
+            .0
+            .insert(theme::OPACITY_STORAGE_KEY.into(), invalid.into());
+        let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        cc.storage = Some(&storage);
+        let app = EditorApp::new(&cc, Startup::default());
+        assert_eq!(
+            app.themes.active().palette.background_opacity,
+            1.,
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn theme_change_flushes_preferences_without_exiting_or_waiting_for_autosave() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());

@@ -204,6 +204,7 @@ impl EditorApp {
             self.syntax_theme_menu(ui, ctx)
         });
         self.ui_scale_menu(ui, ctx);
+        self.transparency_menu(ui, ctx);
         self.menu_commands(ui, ctx, &[Command::TerminalColors]);
         submenu(ui, Icon::Format, "Editor font size", |ui| {
             ui.label(RichText::new("Editor text only").small().weak());

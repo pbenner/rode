@@ -251,6 +251,7 @@ pub struct EditorApp {
     transfers: transfers::State,
     shared_folders: transfers::Sharing,
     theme_save_pending: bool,
+    background_opacity_save_pending: bool,
     syntax_save_pending: bool,
     started: Instant,
 }
@@ -300,7 +301,12 @@ impl EditorApp {
                 "Syntax theme '{requested_syntax}' is unavailable: {error}. Following the UI theme."
             ));
         }
-        theme::install(&cc.egui_ctx, themes.active().palette);
+        let background_opacity = storage
+            .and_then(|storage| storage.get_string(theme::OPACITY_STORAGE_KEY))
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            .unwrap_or(1.);
+        themes.set_background_opacity(background_opacity, &cc.egui_ctx);
         // Keep a display-relative scale separate from editor text and private
         // egui window state, which another RODE process may save independently.
         let ui_scale = storage
@@ -386,6 +392,7 @@ impl EditorApp {
             shared_folders: Default::default(),
             themes,
             theme_save_pending: startup.theme.is_some(),
+            background_opacity_save_pending: false,
             syntax_save_pending: startup.syntax_theme.is_some(),
             started: Instant::now(),
         };
@@ -795,6 +802,12 @@ fn consume_extensions_shortcut(ctx: &egui::Context) -> bool {
 }
 
 impl eframe::App for EditorApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Never place eframe's default translucent gray behind themed surfaces:
+        // it adds an unrelated tint and compounds their background opacity.
+        [0.; 4]
+    }
+
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.ui_viewport = egui::ViewportId::ROOT;
         self.begin_editor_frame();
@@ -920,6 +933,10 @@ impl eframe::App for EditorApp {
             storage.set_string("sandbox_defaults", options);
         }
         storage.set_string(theme::STORAGE_KEY, self.themes.active().id.clone());
+        storage.set_string(
+            theme::OPACITY_STORAGE_KEY,
+            self.themes.active().palette.background_opacity.to_string(),
+        );
         storage.set_string(
             theme::syntax::STORAGE_KEY,
             self.themes.active_syntax().id.clone(),

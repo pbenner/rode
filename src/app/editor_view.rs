@@ -32,7 +32,7 @@ impl EditorApp {
         let mut change_clicked = None;
         let mut peek_action = None;
         egui::CentralPanel::default()
-            .frame(layout::pane_frame(palette.background))
+            .frame(layout::pane_frame(palette.surface_fill(palette.background)))
             .show(ctx, |ui| {
                 palette.paint_panel(ui);
                 if self.documents.active().is_some() {

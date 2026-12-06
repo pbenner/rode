@@ -134,7 +134,7 @@ impl EditorApp {
         let panel = egui::SidePanel::left(panel_id(viewport, zoom))
             .default_width(DEFAULT_WIDTH)
             .width_range(MIN_WIDTH..=maximum)
-            .frame(layout::pane_frame(palette.panel));
+            .frame(layout::pane_frame(palette.surface_fill(palette.panel)));
         let panel = if zoom {
             panel.exact_width(ctx.available_rect().width())
         } else if let Some(width) = self

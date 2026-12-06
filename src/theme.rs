@@ -49,6 +49,9 @@ pub use surfaces::Chrome;
 /// Shared preference key for the interface palette, separate from syntax selection.
 pub const STORAGE_KEY: &str = "color_theme";
 
+/// Saved desktop background opacity, independent of the selected theme.
+pub const OPACITY_STORAGE_KEY: &str = "background_opacity";
+
 /// Initial appearance and missing-preset fallback. Saved/CLI selections still
 /// take precedence; this does not change the base of existing custom themes.
 pub const DEFAULT_THEME_ID: &str = "atelier-dark";
@@ -228,6 +231,21 @@ impl Themes {
     /// Borrow the active interface theme.
     pub fn active(&self) -> &Theme {
         &self.entries[self.selected]
+    }
+
+    /// Apply one desktop opacity to all loaded themes without altering their
+    /// colors or syntax caches. Clamp finite values to 0–1; non-finite values
+    /// restore the opaque default.
+    pub fn set_background_opacity(&mut self, opacity: f32, ctx: &egui::Context) {
+        let opacity = if opacity.is_finite() {
+            (opacity.clamp(0., 1.) * 100.).round() / 100.
+        } else {
+            1.
+        };
+        for theme in &mut self.entries {
+            theme.palette.background_opacity = opacity;
+        }
+        install(ctx, self.active().palette);
     }
 
     /// Select/install interface colors and rebuild the syntax fallback cache; the caller

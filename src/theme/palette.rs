@@ -8,6 +8,9 @@ use eframe::egui::Color32;
 pub struct Palette {
     /// Native widget appearance, inherited independently of the interface colors.
     pub dark_mode: bool,
+    /// Desktop background opacity, from 0 to 1. Surface painters apply this
+    /// separately from the opaque color roles used by text and controls.
+    pub background_opacity: f32,
     /// Optional component dimensions, typography and state styling.
     pub ui: Option<InterfaceStyle>,
     /// Static native surface treatment, independent of interface colors.
@@ -70,6 +73,7 @@ impl Default for Palette {
     fn default() -> Self {
         Self {
             dark_mode: true,
+            background_opacity: 1.0,
             ui: None,
             chrome: Chrome::Plain,
             artwork: Artwork::None,
@@ -120,6 +124,12 @@ impl Default for Palette {
 }
 
 impl Palette {
+    /// Resolve a window surface fill without fading its foreground, controls or
+    /// document images. Theme colors remain intact for contrast calculations.
+    pub fn surface_fill(self, color: Color32) -> Color32 {
+        color.gamma_multiply(self.background_opacity)
+    }
+
     /// Apply one named palette color, rejecting unknown keys without changing the palette.
     /// The optional control-border override remains distinct from the general border.
     pub(super) fn override_color(&mut self, key: &str, color: Color32) -> Result<()> {

@@ -41,6 +41,18 @@ JetBrains Mono for source/terminal text, with no font installation or downloads.
 [Interface scale and text size](editing.md#interface-and-text-size) remain separate
 controls.
 
+## Window transparency
+
+Use **View → Window transparency**, or the same submenu in the footer's theme
+menu, to adjust **Background opacity**. It starts at **100%** (opaque); try
+**85%** for a subtle effect. The choice is saved across theme changes and applies
+to the main window and detached editor/tool windows.
+
+Window surfaces and the terminal's default background become translucent;
+text, controls, menus and document images retain their colors. Nested panels
+can appear denser than the editor background. Actual desktop transparency needs
+support from your window compositor; RODE does not add background blur.
+
 ## Gallery
 
 ### Atelier

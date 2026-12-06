@@ -1,4 +1,4 @@
-//! Interface scale, theme menus and immediate appearance preference updates.
+//! Interface scale, transparency, theme menus and immediate preference updates.
 //!
 //! Interface and syntax choices remain separate; their writes share the normal
 //! preference merge path and do not alter document contents or editor font size.
@@ -176,6 +176,39 @@ impl EditorApp {
         icons::submenu(ui, Icon::Palette, "Syntax highlighting", |ui| {
             self.syntax_theme_menu(ui, ctx)
         });
+        self.transparency_menu(ui, ctx);
+    }
+
+    /// The same saved opacity controls serve the footer and View menu. Only
+    /// surface fills fade; inputs, menus and foreground colors remain opaque.
+    pub(super) fn transparency_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        menus::submenu(ui, Icon::Palette, "Window transparency", |ui| {
+            let mut percent = self.themes.active().palette.background_opacity * 100.;
+            ui.label("Background opacity");
+            let slider = ui.add(crate::keyboard::named(
+                "Background opacity",
+                egui::Slider::new(&mut percent, 0.0..=100.0)
+                    .step_by(1.)
+                    .suffix("%"),
+            ));
+            ui_probe::button(ui, "background-opacity", &slider);
+            if slider.changed() {
+                self.set_background_opacity(percent / 100., ctx);
+            }
+            ui.small("Text and controls stay opaque");
+            let reset = crate::keyboard::button(ui, "Restore opaque backgrounds");
+            ui_probe::button(ui, "background-opacity-reset", &reset);
+            if reset.clicked() {
+                self.set_background_opacity(1., ctx);
+                ui.close();
+            }
+        });
+    }
+
+    /// Apply a user opacity edit and queue its preference delta together.
+    pub(super) fn set_background_opacity(&mut self, opacity: f32, ctx: &egui::Context) {
+        self.themes.set_background_opacity(opacity, ctx);
+        self.background_opacity_save_pending = true;
     }
 
     /// Apply a known interface theme and mark its preference for saving; expose errors as notices.
@@ -200,17 +233,21 @@ impl EditorApp {
         }
     }
 
-    /// Queue only changed interface/syntax identifiers and request a storage flush.
+    /// Queue only changed appearance keys and request a storage flush.
     /// Unavailable storage is reported while the in-memory theme remains applied.
     pub(super) fn persist_theme_choice(
         &mut self,
         storage: Option<&mut (dyn eframe::Storage + 'static)>,
     ) {
-        if !self.theme_save_pending && !self.syntax_save_pending {
+        if !self.theme_save_pending
+            && !self.syntax_save_pending
+            && !self.background_opacity_save_pending
+        {
             return;
         }
         let save_ui = std::mem::take(&mut self.theme_save_pending);
         let save_syntax = std::mem::take(&mut self.syntax_save_pending);
+        let save_opacity = std::mem::take(&mut self.background_opacity_save_pending);
         if let Some(storage) = storage {
             if save_ui {
                 storage.set_string(theme::STORAGE_KEY, self.themes.active().id.clone());
@@ -219,6 +256,12 @@ impl EditorApp {
                 storage.set_string(
                     theme::syntax::STORAGE_KEY,
                     self.themes.active_syntax().id.clone(),
+                );
+            }
+            if save_opacity {
+                storage.set_string(
+                    theme::OPACITY_STORAGE_KEY,
+                    self.themes.active().palette.background_opacity.to_string(),
                 );
             }
             storage.flush();

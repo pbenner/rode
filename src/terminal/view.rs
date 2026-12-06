@@ -290,7 +290,7 @@ impl Terminal {
                 }
             }
             let painter = ui.painter().with_clip_rect(rect);
-            painter.rect_filled(rect, 0, palette.terminal_background);
+            painter.rect_filled(rect, 0, palette.surface_fill(palette.terminal_background));
             let screen = parser.screen();
             let focused = response.has_focus();
             let cursor = if self.is_alive() && !screen.hide_cursor() && screen.scrollback() == 0 {

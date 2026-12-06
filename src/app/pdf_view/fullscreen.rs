@@ -162,7 +162,11 @@ impl EditorApp {
         }
         let palette = self.themes.active().palette;
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(palette.background).inner_margin(8.))
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.surface_fill(palette.background))
+                    .inner_margin(8.),
+            )
             .show(ctx, |ui| {
                 if self.foreign_modal(ctx) || self.dialog != Dialog::None || self.pending.modal() {
                     ui.disable();

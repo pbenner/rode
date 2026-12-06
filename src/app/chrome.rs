@@ -49,7 +49,7 @@ impl EditorApp {
             .exact_height(27.)
             .frame(
                 egui::Frame::new()
-                    .fill(palette.status_background.unwrap_or(palette.panel))
+                    .fill(palette.surface_fill(palette.status_background.unwrap_or(palette.panel)))
                     .inner_margin(egui::Margin::symmetric(12, 4)),
             )
             .show(ctx, |ui| {

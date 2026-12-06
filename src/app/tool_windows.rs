@@ -15,6 +15,7 @@ pub(in crate::app) enum Surface {
 
 fn detached_builder(title: &str) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
+        .with_transparent(true)
         .with_title(format!("RODE · {title}"))
         .with_inner_size([900., 760.])
         .with_min_inner_size([640., 420.])
@@ -578,7 +579,7 @@ impl EditorApp {
         // actual tool host, so hiding or detaching tools restores editor space.
         if !self.presentation.detached && self.tool_surface() {
             egui::TopBottomPanel::top("workspace-tabs")
-                .frame(theme::frame(palette.panel))
+                .frame(theme::frame(palette.surface_fill(palette.panel)))
                 .show(ctx, |ui| {
                     self.in_editor(egui::ViewportId::ROOT, |app| {
                         app.workspace_tabs(ui, ctx, false)
@@ -592,7 +593,7 @@ impl EditorApp {
             });
         } else {
             egui::CentralPanel::default()
-                .frame(layout::pane_frame(palette.panel))
+                .frame(layout::pane_frame(palette.surface_fill(palette.panel)))
                 .show(ctx, |ui| self.surface_ui(ui, ctx));
         }
     }
@@ -654,10 +655,10 @@ impl EditorApp {
                         app.detached_shortcuts(ctx);
                         let palette = app.themes.active().palette;
                         egui::TopBottomPanel::top("detached-tools-tabs")
-                            .frame(theme::frame(palette.panel))
+                            .frame(theme::frame(palette.surface_fill(palette.panel)))
                             .show(ctx, |ui| app.workspace_tabs(ui, ctx, true));
                         egui::CentralPanel::default()
-                            .frame(layout::pane_frame(palette.panel))
+                            .frame(layout::pane_frame(palette.surface_fill(palette.panel)))
                             .show(ctx, |ui| app.surface_ui(ui, ctx));
                         app.finish_tool_viewport(ctx);
                     }
@@ -694,10 +695,10 @@ impl EditorApp {
                         app.detached_shortcuts(ctx);
                         let palette = app.themes.active().palette;
                         egui::TopBottomPanel::top("detached-tab-header")
-                            .frame(theme::frame(palette.panel))
+                            .frame(theme::frame(palette.surface_fill(palette.panel)))
                             .show(ctx, |ui| app.detached_tab_header(tab, ui, ctx));
                         egui::CentralPanel::default()
-                            .frame(layout::pane_frame(palette.panel))
+                            .frame(layout::pane_frame(palette.surface_fill(palette.panel)))
                             .show(ctx, |ui| {
                                 if app.tab_detached(tab) {
                                     app.tab_content(tab, ui, ctx);

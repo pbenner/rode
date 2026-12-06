@@ -339,6 +339,7 @@ impl EditorApp {
             ctx.show_viewport_immediate(
                 viewport,
                 egui::ViewportBuilder::default()
+                    .with_transparent(true)
                     .with_title(&title)
                     .with_inner_size([1000., 760.])
                     .with_min_inner_size([480., 320.]),
@@ -395,7 +396,7 @@ impl EditorApp {
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(palette.panel)
+                    .fill(palette.surface_fill(palette.panel))
                     .inner_margin(egui::Margin::symmetric(7, 14)),
             )
             .show(ctx, |ui| {

@@ -300,6 +300,9 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         persistence_path: Some(native_state.path.clone()),
         viewport: eframe::egui::ViewportBuilder::default()
+            // X11 needs an alpha-capable visual at creation; painting remains
+            // opaque until the user changes background opacity.
+            .with_transparent(true)
             .with_title("RODE · Rust / SSH / Development Environment")
             .with_inner_size([1380.0, 900.0])
             .with_min_inner_size([850.0, 560.0]),

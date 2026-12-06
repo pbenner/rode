@@ -63,7 +63,7 @@ pub fn install(ctx: &egui::Context, palette: Palette) {
         egui::Visuals::light()
     };
     let visuals = &mut style.visuals;
-    visuals.panel_fill = palette.background;
+    visuals.panel_fill = palette.surface_fill(palette.background);
     visuals.window_fill = palette.panel;
     visuals.extreme_bg_color = palette.background;
     visuals.faint_bg_color = palette.raised;
