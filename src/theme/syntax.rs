@@ -183,6 +183,9 @@ pub(super) fn load(directory: &Path) -> (Vec<SyntaxPalette>, Vec<String>) {
     }));
     for (id, name, glow) in [
         ("monokai-pro", "Monokai Pro (CE)", false),
+        ("one-monokai", "One Monokai", false),
+        ("monokai-vibrant", "Monokai Vibrant", false),
+        ("monokai-dimmed", "Monokai Dimmed", false),
         ("synthwave84", "SynthWave ’84", false),
         ("synthwave84-neon", "SynthWave ’84 — Neon Dreams", true),
     ] {
@@ -342,36 +345,31 @@ pub(super) fn highlight(
     })
 }
 
-/// Resolve registered scope palettes, including the complete pinned SynthWave rules.
+/// Resolve registered scope palettes from embedded upstream theme definitions.
 /// `plain` starts a full custom scope map without unrelated inherited selectors.
 pub(super) fn builtin_theme(id: &str) -> Option<Theme> {
-    match id {
-        "plain" => Some(Theme::default()),
-        "monokai-pro" => Some(
-            SyntaxPalette::parse(
-                id,
-                include_str!("../../themes/syntax/monokai-pro.json"),
-                true,
-            )
-            .expect("embedded Monokai Pro syntax is valid")
+    let json = match id {
+        "plain" => return Some(Theme::default()),
+        "monokai-pro" => include_str!("../../themes/syntax/monokai-pro.json"),
+        "one-monokai" => include_str!("../../themes/syntax/one-monokai.json"),
+        "monokai-vibrant" => include_str!("../../themes/syntax/monokai-vibrant.json"),
+        "monokai-dimmed" => include_str!("../../themes/syntax/monokai-dimmed.json"),
+        "synthwave84" | "synthwave84-neon" => {
+            include_str!("../../themes/syntax/synthwave84.json")
+        }
+        _ => {
+            return PRESETS
+                .iter()
+                .find(|(name, _, _)| *name == id)
+                .map(|(_, _, preset)| presets().get(*preset).clone());
+        }
+    };
+    Some(
+        SyntaxPalette::parse(id, json, true)
+            .expect("embedded syntax theme is valid")
             .theme
             .expect("scope palette"),
-        ),
-        "synthwave84" | "synthwave84-neon" => Some(
-            SyntaxPalette::parse(
-                "synthwave84",
-                include_str!("../../themes/syntax/synthwave84.json"),
-                true,
-            )
-            .expect("embedded SynthWave syntax is valid")
-            .theme
-            .expect("scope palette"),
-        ),
-        _ => PRESETS
-            .iter()
-            .find(|(name, _, _)| *name == id)
-            .map(|(_, _, preset)| presets().get(*preset).clone()),
-    }
+    )
 }
 
 /// Convert an interface token to an opaque syntax foreground.

@@ -86,9 +86,13 @@ class RustPlanTests(unittest.TestCase):
             ) as build,
             patch.object(ci_jobs, "run", return_value=[ci_jobs.Result("failed", 7)]) as run,
             patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch("sys.stderr", new_callable=io.StringIO) as diagnostics,
         ):
             self.assertEqual(rust_tests.workspace_tests(), 1)
         self.assertNotIn("not for logs", output.getvalue())
+        self.assertNotIn("not for logs", diagnostics.getvalue())
+        self.assertIn("execution complete: 1 failed targets", diagnostics.getvalue())
+        self.assertIn("failed target: failed; exit 7", diagnostics.getvalue())
         self.assertEqual(len(run.call_args.args[0]), 4)
         job = run.call_args.args[0][0]
         self.assertEqual(job.cwd, "/fixture/crate")

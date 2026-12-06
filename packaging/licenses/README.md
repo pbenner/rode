@@ -33,3 +33,10 @@ palettes adapt `themes/monokai-pro-ce.json` from that repository. The
 `rode --theme-licenses` output includes this notice, so the existing package
 collector retains it without a separate Cargo manifest entry. See
 [`docs/themes.md`](../../docs/themes.md) for source and adaptation details.
+
+`one-monokai-LICENSE-MIT`, `monokai-vibrant-LICENSE-MIT` and
+`monokai-dimmed-LICENSE-MIT` retain the complete notices for the additional
+Monokai variants. Their pinned source revisions and transformations are recorded
+in [`docs/licensing.md`](../../docs/licensing.md#additional-monokai-variants).
+They are embedded data notices, included through `rode --theme-licenses` and
+the existing package collector, rather than Cargo dependency supplements.

@@ -146,8 +146,11 @@ def workspace_tests():
             command.env.setdefault("RUST_TEST_THREADS", str(threads))
     progress(f"executing tests: {jobs} jobs on {ci_jobs.available_cpus()} available CPUs")
     results = ci_jobs.run(commands, jobs)
-    progress(f"execution complete: {sum(bool(r.exit_code) for r in results)} failed targets")
-    return int(any(result.exit_code for result in results))
+    failed = [result for result in results if result.exit_code]
+    progress(f"execution complete: {len(failed)} failed targets")
+    for result in failed:
+        progress(f"failed target: {result.name}; exit {result.exit_code}")
+    return int(bool(failed))
 
 
 def isolated(command):

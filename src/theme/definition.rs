@@ -18,6 +18,15 @@ pub(super) const MAX_CUSTOM_THEMES: usize = 32;
 
 const EMBEDDED_THEMES: &[(&str, &str)] = &[
     ("monokai-pro", include_str!("../../themes/monokai-pro.json")),
+    ("one-monokai", include_str!("../../themes/one-monokai.json")),
+    (
+        "monokai-vibrant",
+        include_str!("../../themes/monokai-vibrant.json"),
+    ),
+    (
+        "monokai-dimmed",
+        include_str!("../../themes/monokai-dimmed.json"),
+    ),
     ("samurai", include_str!("../../themes/samurai.json")),
     ("sumie-light", include_str!("../../themes/sumie-light.json")),
     ("sumie-dark", include_str!("../../themes/sumie-dark.json")),

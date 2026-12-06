@@ -157,6 +157,28 @@ fn main() -> eframe::Result {
             "\nMonokai Pro (CE) — Monokai\nUpstream: https://github.com/monokai-pro/zed\nRevision: 7b4ebf709abe9870a3fc9bafc1e80796e5f0e97c\n\n{}",
             include_str!("../packaging/licenses/monokai-pro-ce-LICENSE-MIT")
         );
+        for (name, upstream, revision, license) in [
+            (
+                "One Monokai — Joshua Azemoh",
+                "https://github.com/azemoh/vscode-one-monokai",
+                "42444827bc178f289285bb9acc79066ecff18f83",
+                include_str!("../packaging/licenses/one-monokai-LICENSE-MIT"),
+            ),
+            (
+                "Monokai Vibrant — Dylan Marsh",
+                "https://github.com/dylantmarsh/monokai-vibrant",
+                "7ce4e6131aa3b0a0ffd354f7c8b1223711115529",
+                include_str!("../packaging/licenses/monokai-vibrant-LICENSE-MIT"),
+            ),
+            (
+                "Monokai Dimmed — Microsoft Corporation",
+                "https://github.com/microsoft/vscode",
+                "3a1b4ed48dd0c8518f4cbee18e546b51979a71f4",
+                include_str!("../packaging/licenses/monokai-dimmed-LICENSE-MIT"),
+            ),
+        ] {
+            print!("\n{name}\nUpstream: {upstream}\nRevision: {revision}\n\n{license}");
+        }
         return Ok(());
     }
     if args.as_slice() == ["--syntax-licenses"] {
@@ -203,7 +225,7 @@ fn main() -> eframe::Result {
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "RODE — native Rust editor\n\nUsage: rode [FILE|DIRECTORY] [--theme THEME] [--syntax-theme THEME] [--sandbox]\n       rode --ssh HOST [--remote-path PATH] [--user USER] [--port PORT]\n            [--identity FILE] [--jump HOST] [--ssh-config FILE] [--ssh-backend russh|openssh] [--remote-helper PATH] [--no-x11] [--sandbox]\n\nWith no target, the current directory opens in Normal mode unless --sandbox is explicit.\nLocal files open in a tab. Their folder becomes a project when safe to infer one.\nRust SSH is the default and needs no local ssh executable.\nCommon ~/.ssh/config settings are supported; select openssh for advanced configurations.\nAuthentication happens in the terminal. Host services use a matching native Linux helper.\nThemes: atelier-dark (default), atelier-light, phosphor, sumie-light, sumie-dark, monokai-pro, synthwave84, synthwave84-neon, carbon, carbon-edge, code-dark, matrix, amber, ice, neon, afterglow, knight-rider, hologram, telemetry, studio, studio-neutral, studio-hacker, or custom:FILENAME.\nSyntax themes: ui (follow UI), monokai-pro, synthwave84, synthwave84-neon, dracula, catppuccin-mocha, nord, monokai, one-half-dark, or custom:FILENAME.\nEmbedded acknowledgements: rode --syntax-licenses / --theme-licenses."
+            "RODE — native Rust editor\n\nUsage: rode [FILE|DIRECTORY] [--theme THEME] [--syntax-theme THEME] [--sandbox]\n       rode --ssh HOST [--remote-path PATH] [--user USER] [--port PORT]\n            [--identity FILE] [--jump HOST] [--ssh-config FILE] [--ssh-backend russh|openssh] [--remote-helper PATH] [--no-x11] [--sandbox]\n\nWith no target, the current directory opens in Normal mode unless --sandbox is explicit.\nLocal files open in a tab. Their folder becomes a project when safe to infer one.\nRust SSH is the default and needs no local ssh executable.\nCommon ~/.ssh/config settings are supported; select openssh for advanced configurations.\nAuthentication happens in the terminal. Host services use a matching native Linux helper.\nThemes: atelier-dark (default), atelier-light, phosphor, sumie-light, sumie-dark, monokai-pro, one-monokai, monokai-vibrant, monokai-dimmed, synthwave84, synthwave84-neon, carbon, carbon-edge, code-dark, matrix, amber, ice, neon, afterglow, knight-rider, hologram, telemetry, studio, studio-neutral, studio-hacker, or custom:FILENAME.\nSyntax themes: ui (follow UI), monokai-pro, one-monokai, monokai-vibrant, monokai-dimmed, synthwave84, synthwave84-neon, dracula, catppuccin-mocha, nord, monokai, one-half-dark, or custom:FILENAME.\nEmbedded acknowledgements: rode --syntax-licenses / --theme-licenses."
         );
         println!(
             "\nOptional Codex runtime: rode --codex [ARGUMENTS], e.g. rode --codex login.\nUse Install Codex in Agent chat or supply an installed Codex executable."

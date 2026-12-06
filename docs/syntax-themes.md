@@ -8,6 +8,9 @@ Syntax themes control source-code colors and styles independently of the [interf
 | --- | --- | --- |
 | Follow UI theme | `ui` | Matching syntax colors from the selected interface theme; the default |
 | Monokai Pro (CE) | `monokai-pro` | Pink keywords, green functions, cyan types, yellow strings, violet constants and italic grey comments |
+| One Monokai | `one-monokai` | Coral keywords, sage functions, cyan types, warm strings and purple constants |
+| Monokai Vibrant | `monokai-vibrant` | Vivid red keywords, lime functions, yellow strings, pink constants and italic styling |
+| Monokai Dimmed | `monokai-dimmed` | Subdued violet keywords, orange functions, olive strings and blue numbers |
 | SynthWave ’84 | `synthwave84` | Complete original scope rules, pink variables, cyan functions, yellow keywords and orange strings |
 | SynthWave ’84 — Neon Dreams | `synthwave84-neon` | The same rules with bright token cores and native editor halos |
 | Dracula | `dracula` | Pink keywords, purple constants, green functions, yellow strings |
@@ -18,7 +21,7 @@ Syntax themes control source-code colors and styles independently of the [interf
 
 ![Independent syntax palettes with the same Carbon interface](../assets/syntax-themes.png)
 
-These presets use parser scope rules rather than only broad token categories. Monokai Pro (CE) maps the upstream semantic colours to native scopes; the other imported palettes retain their full scope rules. This permits language-specific distinctions such as parameters, decorators, escapes, tags, attributes, and interpolation where the grammar and selected theme define them. Italics and underlines are rendered separately. SynthWave’s optional Neon Dreams halos render in the source and notebook editors. Styling uses the existing monospace font; token backgrounds do not replace the interface background.
+These presets use parser scope rules rather than only broad token categories. Monokai Pro (CE) maps the upstream semantic colours to native scopes; the other imported palettes keep detailed scope rules, adapted to the native renderer where needed. This permits language-specific distinctions such as parameters, decorators, escapes, tags, attributes, and interpolation where the grammar and selected theme define them. Italics and underlines are rendered separately. SynthWave’s optional Neon Dreams halos render in the source and notebook editors. Styling uses the existing monospace font; token backgrounds do not replace the interface background.
 
 Selections apply immediately to open text tabs and are saved without exiting. The independent `syntax_theme` key is stored alongside `color_theme` in `${XDG_DATA_HOME:-~/.local/share}/rode/app.ron`. Multiple windows merge the two preferences independently. There is no theme watcher, download, indexing, or background service.
 
@@ -75,4 +78,4 @@ Select **Syntax theme: Detailed Dracula** in the palette, or use `--syntax-theme
 
 Files are limited to 128 KiB each, 32 custom syntax themes, and a startup scan of at most 1,025 directory entries. Malformed/oversized definitions are reported and skipped while built-ins remain available. An unavailable stored selection falls back to **Follow UI theme**, with a visible warning.
 
-Presets come from the embedded [two-face/bat theme collection](https://docs.rs/two-face/latest/two_face/theme/). `rode --theme-licenses` prints their bundled acknowledgements. Syntax colors use parser scopes; they do not add semantic analysis or language servers.
+Presets come from the embedded [two-face/bat theme collection](https://docs.rs/two-face/latest/two_face/theme/) and the [pinned upstream theme sources](licensing.md). `rode --theme-licenses` prints their bundled acknowledgements. Syntax colors use parser scopes; they do not add semantic analysis or language servers.

@@ -185,6 +185,33 @@ fn glyph_color(shapes: &[egui::epaint::ClippedShape], text: &str) -> Color32 {
         .unwrap_or_else(|| panic!("Missing rendered glyph {text}"))
 }
 
+fn glyph_background(shapes: &[egui::epaint::ClippedShape], text: &str) -> Color32 {
+    let (index, centre) = shapes
+        .iter()
+        .enumerate()
+        .find_map(|(index, shape)| match &shape.shape {
+            egui::Shape::Text(glyph) if glyph.galley.job.text == text => {
+                Some((index, glyph.pos + glyph.galley.size() * 0.5))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Missing rendered glyph {text}"));
+    shapes[..index]
+        .iter()
+        .rev()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect)
+                if rect.fill.a() > 0
+                    && rect.rect.contains(centre)
+                    && shape.clip_rect.contains(centre) =>
+            {
+                Some(rect.fill)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Missing background for glyph {text}"))
+}
+
 #[test]
 fn ncurses_borders_render_supported_glyphs_and_copy_unicode_contents() {
     let ctx = egui::Context::default();
@@ -269,18 +296,21 @@ fn bash_prompt_bold_colors_follow_theme_with_normal_resets_and_backgrounds() {
                 theme.id
             );
         }
-        assert!(
-            output
-                .shapes
-                .iter()
-                .any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == palette.ansi[1]))
-        );
-        assert!(
-            !output
-                .shapes
-                .iter()
-                .any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == palette.ansi[9]))
-        );
+        // ANSI banks may share colours (as in Monokai Pro). Check the paint
+        // behind each cell instead of forbidding that colour anywhere in the frame.
+        for (glyph, expected) in [
+            ("I", palette.ansi[1]),
+            ("J", palette.ansi[1]),
+            ("N", palette.terminal_background),
+            ("K", palette.terminal_background),
+        ] {
+            assert_eq!(
+                glyph_background(&output.shapes, glyph),
+                expected,
+                "{}: {glyph} background",
+                theme.id
+            );
+        }
         assert_eq!(terminal.contents(), original);
         let parser = terminal.parser.lock().unwrap();
         let host = parser.screen().cell(0, 0).unwrap();

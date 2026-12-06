@@ -9,6 +9,9 @@ New installations start with **Atelier Dark**; existing saved and CLI choices wi
 | Theme | CLI ID | Appearance |
 | --- | --- | --- |
 | Monokai Pro (CE) | `monokai-pro` | Warm charcoal surfaces, yellow interface accents, pink keywords, green functions, yellow strings and violet constants |
+| One Monokai | `one-monokai` | One Dark's blue-grey surfaces with blue controls, coral keywords, sage functions and warm strings |
+| Monokai Vibrant | `monokai-vibrant` | Deep charcoal surfaces, lime controls and functions, vivid red keywords, yellow strings and italic styling |
+| Monokai Dimmed | `monokai-dimmed` | Neutral charcoal surfaces, orange controls, muted violet keywords, olive strings and blue numbers |
 | Samurai | `samurai` | Obsidian-gray surfaces, silver-steel controls, gold interface details and silver-gray samurai illustrations |
 | Sumi-e Light | `sumie-light` | Warm washi-paper surfaces, deep ink text, vermilion accents and an original pine-and-crane ink illustration |
 | Sumi-e Dark | `sumie-dark` | Neutral sumi-black surfaces, paper-white text, restrained gold accents and pale ink illustrations |
@@ -68,6 +71,29 @@ existing text, control and selection contrast requirements.
 
 Copyright © 2025 Monokai. The complete [MIT licence](../packaging/licenses/monokai-pro-ce-LICENSE-MIT)
 is included in `rode --theme-licenses` and packaged third-party notices.
+
+## More Monokai variants
+
+**One Monokai**, **Monokai Vibrant** and **Monokai Dimmed** each include a native
+interface, terminal palette and independent syntax choice. Select one under
+**View → Color theme**, then **Follow UI theme** under **Syntax highlighting**,
+or mix its syntax with another interface. For example:
+
+```sh
+rode . --theme one-monokai --syntax-theme ui
+rode . --theme monokai-vibrant --syntax-theme ui
+rode . --theme monokai-dimmed --syntax-theme ui
+```
+
+These variants adapt their upstream TextMate scope rules. Their editor background
+and characteristic colour families are retained; faint foregrounds and control
+boundaries are lifted and selection fills adjusted to meet RODE's contrast
+requirements. Vibrant's terminal colours are derived from its syntax palette
+because its source does not specify ANSI colours. One Monokai and Dimmed adapt
+their supplied terminal palettes. The built-in **Monokai** syntax choice continues
+to use Monokai Extended independently of these presets.
+
+See [source revisions, licences and adaptation details](licensing.md#additional-monokai-variants).
 
 ## Window transparency
 

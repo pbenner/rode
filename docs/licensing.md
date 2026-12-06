@@ -126,6 +126,30 @@ in packaged third-party notices. See the [theme guide](themes.md#monokai-pro-com
 for the native scope mapping and contrast adjustments. The proprietary VS Code
 extension, its filters and its icons are not redistributed.
 
+## Additional Monokai variants
+
+The following interface and syntax palettes adapt pinned MIT-licensed sources:
+
+| Theme | Source revision | Complete notice |
+| --- | --- | --- |
+| One Monokai | [Joshua Azemoh, `42444827bc178f289285bb9acc79066ecff18f83`](https://github.com/azemoh/vscode-one-monokai/blob/42444827bc178f289285bb9acc79066ecff18f83/themes/OneMonokai-color-theme.json) | [MIT](../packaging/licenses/one-monokai-LICENSE-MIT) |
+| Monokai Vibrant | [Dylan Marsh, `7ce4e6131aa3b0a0ffd354f7c8b1223711115529`](https://github.com/dylantmarsh/monokai-vibrant/blob/7ce4e6131aa3b0a0ffd354f7c8b1223711115529/themes/Monokai%20Vibrant-color-theme.json) | [MIT](../packaging/licenses/monokai-vibrant-LICENSE-MIT) |
+| Monokai Dimmed | [Microsoft, `3a1b4ed48dd0c8518f4cbee18e546b51979a71f4`](https://github.com/microsoft/vscode/blob/3a1b4ed48dd0c8518f4cbee18e546b51979a71f4/extensions/theme-monokai-dimmed/themes/dimmed-monokai-color-theme.json) | [MIT](../packaging/licenses/monokai-dimmed-LICENSE-MIT) |
+
+RODE converts scope arrays into comma-separated selectors, removes JSON comments
+and trailing commas, composites alpha foregrounds against each editor background,
+and lifts foregrounds for readable normal and selected text. Native interface
+roles and ANSI slots use the corresponding source colours where supplied;
+Vibrant's ANSI colours are derived from its syntax colours. Selection and control
+fills are adapted for the shared native widgets. Source foregrounds are retained
+unless contrast requires an adjustment.
+
+The imports use RODE's existing parser scopes and italic/underline rendering.
+Bold metadata is retained; unsupported strikethrough-only rules, token backgrounds
+and VS Code semantic-token overrides are not imported. No upstream extension
+code, icons or fonts are bundled. All three unchanged licence notices are
+included in `rode --theme-licenses` and packaged third-party notices.
+
 ## Optional Claude runtime
 
 The explicit **Install Claude Code** action downloads the pinned upstream native

@@ -845,7 +845,8 @@ fn builtin_palettes_are_readable_and_custom_bases_preserve_their_syntax() {
             ),
             "synthwave84" | "synthwave84-neon" | "ice" | "code-dark" | "afterglow"
             | "knight-rider" | "hologram" | "studio" | "studio-neutral" | "atelier-light"
-            | "sumie-light" | "sumie-dark" | "samurai" => {
+            | "sumie-light" | "sumie-dark" | "samurai" | "one-monokai" | "monokai-vibrant"
+            | "monokai-dimmed" => {
                 assert!(path.b() > path.r(), "{} cool path", builtin.id)
             }
             "neon" => assert!(path.r() > path.g() && path.b() > path.g(), "violet path"),
@@ -916,6 +917,9 @@ fn syntax_palettes_are_independent_and_follow_ui_remains_available() {
     assert_eq!(ctx.style().visuals, visuals);
     for ui in [
         "monokai-pro",
+        "one-monokai",
+        "monokai-vibrant",
+        "monokai-dimmed",
         "phosphor",
         "carbon-edge",
         "code-dark",
@@ -945,6 +949,9 @@ fn syntax_palettes_are_independent_and_follow_ui_remains_available() {
     );
     for syntax in [
         "monokai-pro",
+        "one-monokai",
+        "monokai-vibrant",
+        "monokai-dimmed",
         "dracula",
         "catppuccin-mocha",
         "nord",
@@ -1058,6 +1065,13 @@ fn malformed_or_excessive_syntax_themes_leave_presets_usable() {
     );
     assert!(SyntaxPalette::from_json("custom:large", &" ".repeat(128 * 1024 + 1)).is_err());
     let root = tempfile::tempdir().unwrap();
+    let (builtins, warnings) = Themes::load(&root.path().join("themes"), "carbon");
+    assert!(warnings.is_empty());
+    let builtin_ids: Vec<_> = builtins
+        .syntax_entries
+        .iter()
+        .map(|t| t.id.as_str())
+        .collect();
     let syntax = root.path().join("syntax-themes");
     fs::create_dir(&syntax).unwrap();
     for i in 0..36 {
@@ -1066,7 +1080,24 @@ fn malformed_or_excessive_syntax_themes_leave_presets_usable() {
     fs::write(syntax.join("00.json"), "invalid JSON").unwrap();
     let (mut themes, warnings) = Themes::load(&root.path().join("themes"), "carbon");
     assert!(!warnings.is_empty());
-    assert!(themes.syntax_entries.len() <= 40);
+    assert!(
+        themes
+            .syntax_entries
+            .iter()
+            .filter(|t| t.id.starts_with("custom:"))
+            .count()
+            <= 32
+    );
+    assert_eq!(
+        themes
+            .syntax_entries
+            .iter()
+            .filter(|t| !t.id.starts_with("custom:"))
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        builtin_ids,
+        "Malformed or excess custom themes must not displace built-ins"
+    );
     themes.select_syntax("nord", &Default::default()).unwrap();
     assert_eq!(themes.active_syntax().id, "nord");
 }

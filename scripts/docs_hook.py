@@ -5,6 +5,13 @@ from pathlib import Path
 from mkdocs.structure.files import File
 
 ROOT = Path(__file__).resolve().parent.parent
+THEME_LICENSES = (
+    "synthwave84-LICENSE-MIT",
+    "monokai-pro-ce-LICENSE-MIT",
+    "one-monokai-LICENSE-MIT",
+    "monokai-vibrant-LICENSE-MIT",
+    "monokai-dimmed-LICENSE-MIT",
+)
 
 
 def on_page_markdown(markdown, **_kwargs):
@@ -14,8 +21,7 @@ def on_page_markdown(markdown, **_kwargs):
         "../themes/README.md": "theme-format.md",
         "../themes/syntax/README.md": "synthwave84-source.md",
         "syntax/README.md": "synthwave84-source.md",
-        "../../packaging/licenses/synthwave84-LICENSE-MIT": "licenses/synthwave84-LICENSE-MIT.txt",
-        "../packaging/licenses/monokai-pro-ce-LICENSE-MIT": "licenses/monokai-pro-ce-LICENSE-MIT.txt",
+        "../docs/licensing.md": "licensing.md",
         "../docs/syntax-themes.md": "syntax-themes.md",
         "../docs/themes.md": "themes.md",
         "../docs/development.md": "development.md",
@@ -24,6 +30,12 @@ def on_page_markdown(markdown, **_kwargs):
         "../crates/rode-host-core/src/sandbox_policy.json": "https://github.com/pbenner/rode/blob/main/crates/rode-host-core/src/sandbox_policy.json",
     }.items():
         markdown = markdown.replace(f"]({source})", f"]({destination})")
+    for license_name in THEME_LICENSES:
+        for prefix in ("../", "../../"):
+            markdown = markdown.replace(
+                f"]({prefix}packaging/licenses/{license_name})",
+                f"](licenses/{license_name}.txt)",
+            )
     return markdown.replace("](../assets/", "](images/").replace("](../examples/", "](examples/")
 
 
@@ -39,20 +51,14 @@ def on_files(files, config):
             content=(ROOT / "themes/syntax/README.md").read_text(),
         )
     )
-    files.append(
-        File.generated(
-            config,
-            "licenses/synthwave84-LICENSE-MIT.txt",
-            abs_src_path=str(ROOT / "packaging/licenses/synthwave84-LICENSE-MIT"),
+    for license_name in THEME_LICENSES:
+        files.append(
+            File.generated(
+                config,
+                f"licenses/{license_name}.txt",
+                abs_src_path=str(ROOT / "packaging/licenses" / license_name),
+            )
         )
-    )
-    files.append(
-        File.generated(
-            config,
-            "licenses/monokai-pro-ce-LICENSE-MIT.txt",
-            abs_src_path=str(ROOT / "packaging/licenses/monokai-pro-ce-LICENSE-MIT"),
-        )
-    )
     for definition in sorted((ROOT / "themes").glob("*.json")):
         files.append(File.generated(config, definition.name, abs_src_path=str(definition)))
     for image in sorted((ROOT / "assets").glob("*.png")):

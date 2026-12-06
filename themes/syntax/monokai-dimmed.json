@@ -1,0 +1,319 @@
+{
+  "name": "Monokai Dimmed",
+  "base": "plain",
+  "foreground": "#C5C8C6",
+  "rules": [
+    {
+      "scope": "meta.embedded, source.groovy.embedded, variable.legacy.builtin.python",
+      "foreground": "#C5C8C6"
+    },
+    {
+      "scope": "comment",
+      "foreground": "#9A9B99",
+      "font_style": "normal"
+    },
+    {
+      "scope": "string",
+      "foreground": "#9AA83A",
+      "font_style": "normal"
+    },
+    {
+      "scope": "string source",
+      "foreground": "#D08442",
+      "font_style": "normal"
+    },
+    {
+      "scope": "constant.numeric",
+      "foreground": "#7095BB",
+      "font_style": "normal"
+    },
+    {
+      "scope": "constant.language",
+      "foreground": "#679A9A",
+      "font_style": "normal"
+    },
+    {
+      "scope": "constant.character, constant.other",
+      "foreground": "#8484FF",
+      "font_style": "normal"
+    },
+    {
+      "scope": "support",
+      "foreground": "#D67579",
+      "font_style": "normal"
+    },
+    {
+      "scope": "storage",
+      "foreground": "#A786AF",
+      "font_style": "normal"
+    },
+    {
+      "scope": "entity.name.class, entity.name.type, entity.name.namespace, entity.name.scope-resolution",
+      "foreground": "#CB7B7B",
+      "font_style": "normal"
+    },
+    {
+      "scope": "entity.other.inherited-class, punctuation.separator.namespace.ruby",
+      "foreground": "#D67579",
+      "font_style": "normal"
+    },
+    {
+      "scope": "entity.name.function",
+      "foreground": "#D57B22",
+      "font_style": "normal"
+    },
+    {
+      "scope": "variable.parameter",
+      "foreground": "#7095BB",
+      "font_style": "normal"
+    },
+    {
+      "scope": "support.function",
+      "foreground": "#A786AF",
+      "font_style": "normal"
+    },
+    {
+      "scope": "keyword",
+      "foreground": "#919191",
+      "font_style": "normal"
+    },
+    {
+      "scope": "variable.other, variable.js, punctuation.separator.variable",
+      "foreground": "#7095BB",
+      "font_style": "normal"
+    },
+    {
+      "scope": "invalid",
+      "foreground": "#FF554D",
+      "font_style": "normal"
+    },
+    {
+      "scope": "variable.other.php, variable.other.normal",
+      "foreground": "#7095BB",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.function-call.object",
+      "foreground": "#A786AF",
+      "font_style": "normal"
+    },
+    {
+      "scope": "variable.other.property",
+      "foreground": "#A786AF",
+      "font_style": "normal"
+    },
+    {
+      "scope": "keyword.control, keyword.operator.new.cpp, keyword.operator.delete.cpp, keyword.other.using, keyword.other.directive.using, keyword.other.operator",
+      "foreground": "#A786AF",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.tag",
+      "foreground": "#D0B344",
+      "font_style": "normal"
+    },
+    {
+      "scope": "entity.name.tag",
+      "foreground": "#7095BB",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.doctype, meta.tag.sgml-declaration.doctype, meta.tag.sgml.doctype",
+      "foreground": "#9AA83A",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.tag.inline source, text.html.php.source",
+      "foreground": "#9AA83A",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.tag.other, entity.name.tag.style, entity.name.tag.script, meta.tag.block.script, source.js.embedded punctuation.definition.tag.html, source.css.embedded punctuation.definition.tag.html",
+      "foreground": "#A786AF",
+      "font_style": "normal"
+    },
+    {
+      "scope": "entity.other.attribute-name, meta.tag punctuation.definition.string",
+      "foreground": "#D0B344",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.tag string -source -punctuation, text source text meta.tag string -punctuation",
+      "foreground": "#7095BB",
+      "font_style": "normal"
+    },
+    {
+      "scope": "punctuation.section.embedded -(source string source punctuation.section.embedded), meta.brace.erb.html",
+      "foreground": "#D0B344",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.toc-list.id",
+      "foreground": "#9AA83A"
+    },
+    {
+      "scope": "string.quoted.double.html, punctuation.definition.string.begin.html, punctuation.definition.string.end.html, punctuation.definition.string.end.html source, string.quoted.double.html source",
+      "foreground": "#9AA83A",
+      "font_style": "normal"
+    },
+    {
+      "scope": "punctuation.definition.tag.html, punctuation.definition.tag.begin, punctuation.definition.tag.end",
+      "foreground": "#7095BB",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.selector entity.other.attribute-name.id",
+      "foreground": "#A786AF",
+      "font_style": "normal"
+    },
+    {
+      "scope": "source.css support.type.property-name",
+      "foreground": "#919191",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.property-group support.constant.property-value, meta.property-value support.constant.property-value",
+      "foreground": "#D67579",
+      "font_style": "normal"
+    },
+    {
+      "scope": "variable.language.js",
+      "foreground": "#D67579"
+    },
+    {
+      "scope": "punctuation.definition.template-expression, punctuation.section.embedded.coffee",
+      "foreground": "#D08442"
+    },
+    {
+      "scope": "meta.template.expression",
+      "foreground": "#C5C8C6"
+    },
+    {
+      "scope": "meta.function-call.object.php",
+      "foreground": "#D0B344",
+      "font_style": "normal"
+    },
+    {
+      "scope": "punctuation.definition.string.end.php, punctuation.definition.string.begin.php",
+      "foreground": "#9AA83A"
+    },
+    {
+      "scope": "source.php.embedded.line.html",
+      "foreground": "#919191"
+    },
+    {
+      "scope": "punctuation.section.embedded.begin.php, punctuation.section.embedded.end.php",
+      "foreground": "#D08442",
+      "font_style": "normal"
+    },
+    {
+      "scope": "constant.other.symbol.ruby",
+      "foreground": "#9AA83A",
+      "font_style": "normal"
+    },
+    {
+      "scope": "variable.language.ruby",
+      "foreground": "#D0B344",
+      "font_style": "normal"
+    },
+    {
+      "scope": "keyword.other.special-method.ruby",
+      "foreground": "#D9B700",
+      "font_style": "normal"
+    },
+    {
+      "scope": "punctuation.section.embedded.begin.ruby, punctuation.section.embedded.end.ruby",
+      "foreground": "#D08442"
+    },
+    {
+      "scope": "keyword.other.DML.sql",
+      "foreground": "#D0B344",
+      "font_style": "normal"
+    },
+    {
+      "scope": "meta.diff, meta.diff.header",
+      "foreground": "#E0EDDD",
+      "font_style": "italic"
+    },
+    {
+      "scope": "markup.deleted",
+      "foreground": "#E66B68",
+      "font_style": "normal"
+    },
+    {
+      "scope": "markup.changed",
+      "foreground": "#D8774E",
+      "font_style": "normal"
+    },
+    {
+      "scope": "markup.inserted",
+      "foreground": "#3EA096"
+    },
+    {
+      "scope": "markup.quote",
+      "foreground": "#A786AF"
+    },
+    {
+      "scope": "markup.list",
+      "foreground": "#9AA83A"
+    },
+    {
+      "scope": "markup.bold, markup.italic",
+      "foreground": "#7095BB"
+    },
+    {
+      "scope": "markup.inline.raw",
+      "foreground": "#FF47A3",
+      "font_style": "normal"
+    },
+    {
+      "scope": "markup.heading",
+      "foreground": "#D0B344"
+    },
+    {
+      "scope": "markup.heading.setext",
+      "foreground": "#D0B344",
+      "font_style": "normal"
+    },
+    {
+      "scope": "markup.heading.markdown",
+      "font_style": "bold"
+    },
+    {
+      "scope": "markup.quote.markdown",
+      "font_style": "italic"
+    },
+    {
+      "scope": "markup.bold.markdown",
+      "font_style": "bold"
+    },
+    {
+      "scope": "string.other.link.title.markdown, string.other.link.description.markdown",
+      "foreground": "#AE81FF"
+    },
+    {
+      "scope": "markup.italic.markdown",
+      "font_style": "italic"
+    },
+    {
+      "scope": "token.info-token",
+      "foreground": "#6796E6"
+    },
+    {
+      "scope": "token.warn-token",
+      "foreground": "#CD9731"
+    },
+    {
+      "scope": "token.error-token",
+      "foreground": "#F55F5F"
+    },
+    {
+      "scope": "token.debug-token",
+      "foreground": "#B874E8"
+    },
+    {
+      "scope": "variable.language",
+      "foreground": "#D67579"
+    }
+  ]
+}
