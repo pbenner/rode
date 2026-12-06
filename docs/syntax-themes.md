@@ -9,6 +9,7 @@ Syntax themes control source-code colors and styles independently of the [interf
 | Syntax theme | ID | Appearance |
 | --- | --- | --- |
 | Follow UI theme | `ui` | Matching syntax colors from the selected interface theme; the default |
+| Monokai Classic | `monokai-classic` | Classic pink keywords, lime functions, cyan types, yellow strings and violet constants, with brighter comments and selected text |
 | Monokai Pro (CE) | `monokai-pro` | Pink keywords, green functions, cyan types, yellow strings, violet constants and italic grey comments |
 | One Monokai | `one-monokai` | Coral keywords, sage functions, cyan types, warm strings and purple constants |
 | Monokai Vibrant | `monokai-vibrant` | Vivid red keywords, lime functions, yellow strings, pink constants and italic styling |

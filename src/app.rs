@@ -29,6 +29,7 @@ use crate::{
 mod agents;
 mod appearance;
 mod areas;
+mod background_image;
 mod binary_view;
 mod chrome;
 mod commands;
@@ -160,6 +161,8 @@ enum Dialog {
     Connect,
     Folder,
     Open,
+    BackgroundSettings,
+    BackgroundImage,
     AgentAttachLocal,
     AgentAttachHost,
     Save(u64),
@@ -246,6 +249,7 @@ pub struct EditorApp {
     ui_scale: f32,
     ui_scale_save_pending: bool,
     themes: theme::Themes,
+    background_image: background_image::State,
     terminal_colors: terminal_colors::State,
     extension_panels: extension_panels::State,
     transfers: transfers::State,
@@ -324,6 +328,7 @@ impl EditorApp {
         let markdown_images = Arc::new(markdown::Images::default());
         cc.egui_ctx.add_texture_loader(markdown_images.clone());
         let mut app = Self {
+            background_image: background_image::State::load(storage),
             crash_recovery: None,
             vaults: Default::default(),
             latex: Default::default(),
@@ -452,6 +457,7 @@ impl EditorApp {
             return;
         };
         self.persist_theme_choice(Some(&mut storage));
+        self.background_image.store(&mut storage);
         self.persist_ui_scale(Some(&mut storage));
         self.persist_word_wrap(Some(&mut storage));
         self.persist_project_preferences(Some(&mut storage));
@@ -814,6 +820,8 @@ impl eframe::App for EditorApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.background_image.tick(ctx, &self.image_budget);
+        self.background_image.paint(ctx);
         self.ui_viewport = egui::ViewportId::ROOT;
         self.begin_editor_frame();
         self.activate_editor(egui::ViewportId::ROOT);
@@ -900,6 +908,7 @@ impl eframe::App for EditorApp {
             self.persist_agent_preferences(frame.storage_mut());
             self.persist_extensions(frame.storage_mut());
             if let Some(storage) = frame.storage_mut() {
+                self.background_image.store(storage);
                 self.areas.store(storage);
                 self.sandbox_presets.store(storage);
                 self.tunnels.store(storage);
@@ -924,6 +933,7 @@ impl eframe::App for EditorApp {
             return;
         }
         self.navigation.bindings.store(storage);
+        self.background_image.store(storage);
         self.areas.store(storage);
         self.terminal_colors.store(storage);
         self.workbench.store(storage);

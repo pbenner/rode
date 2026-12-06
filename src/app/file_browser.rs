@@ -432,12 +432,18 @@ pub(super) fn is_file_dialog(dialog: &Dialog) -> bool {
     matches!(
         dialog,
         Dialog::Open
+            | Dialog::BackgroundImage
             | Dialog::HexOpen
             | Dialog::Save(_)
             | Dialog::NotebookImage(_)
             | Dialog::AgentAttachLocal
             | Dialog::AgentAttachHost
     )
+}
+/// Explicit desktop appearance/attachment pickers never browse an SSH host or
+/// borrow the project's sandbox grants.
+fn desktop_dialog(dialog: &Dialog) -> bool {
+    matches!(dialog, Dialog::AgentAttachLocal | Dialog::BackgroundImage)
 }
 /// Destination pickers retain filenames while browsing; export never becomes a document save.
 fn is_save_dialog(dialog: &Dialog) -> bool {
@@ -473,7 +479,7 @@ impl EditorApp {
             Job::BrowseFiles {
                 token,
                 path,
-                local: self.dialog == Dialog::AgentAttachLocal,
+                local: desktop_dialog(&self.dialog),
             },
             ctx,
         );

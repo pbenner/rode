@@ -653,6 +653,7 @@ impl EditorApp {
                         app.workbench_windows(ctx);
                     } else {
                         app.detached_shortcuts(ctx);
+                        app.background_image.paint(ctx);
                         let palette = app.themes.active().palette;
                         egui::TopBottomPanel::top("detached-tools-tabs")
                             .frame(theme::frame(palette.surface_fill(palette.panel)))
@@ -693,6 +694,7 @@ impl EditorApp {
                         }
                     } else {
                         app.detached_shortcuts(ctx);
+                        app.background_image.paint(ctx);
                         let palette = app.themes.active().palette;
                         egui::TopBottomPanel::top("detached-tab-header")
                             .frame(theme::frame(palette.surface_fill(palette.panel)))

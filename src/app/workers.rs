@@ -89,7 +89,7 @@ impl EditorApp {
     }
 
     /// Capture host, plan, generation and resource guards before spawning blocking work. The
-    /// raw-host exceptions are preparation/discovery and explicit desktop attachment selection;
+    /// raw-host exceptions are preparation/discovery and explicit desktop attachment/appearance selection;
     /// project-host file pickers retain active project restrictions.
     pub(super) fn dispatch(&mut self, request: Request, job: Job, ctx: &egui::Context) {
         let raw = matches!(

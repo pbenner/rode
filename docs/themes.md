@@ -9,6 +9,7 @@ Menus list built-in and custom themes alphabetically by name, ignoring case.
 
 | Theme | CLI ID | Appearance |
 | --- | --- | --- |
+| Monokai Classic | `monokai-classic` | Olive-charcoal surfaces, lime controls, pink keywords, cyan types, yellow strings and violet constants |
 | Monokai Pro (CE) | `monokai-pro` | Warm charcoal surfaces, yellow interface accents, pink keywords, green functions, yellow strings and violet constants |
 | One Monokai | `one-monokai` | One Dark's blue-grey surfaces with blue controls, coral keywords, sage functions and warm strings |
 | Monokai Vibrant | `monokai-vibrant` | Deep charcoal surfaces, lime controls and functions, vivid red keywords, yellow strings and italic styling |
@@ -52,6 +53,27 @@ All presets include their fonts and assets: Inter for interface labels and
 JetBrains Mono for source/terminal text, with no font installation or downloads.
 [Interface scale and text size](editing.md#interface-and-text-size) remain separate
 controls.
+
+## Monokai Classic
+
+Choose **Monokai Classic** and **Follow UI theme** for matching interface, code
+and terminal colours:
+
+```sh
+rode . --theme monokai-classic --syntax-theme ui
+```
+
+This preset adapts VS Code's MIT-licensed implementation of classic Monokai,
+originally created by Wimer Hazenberg. It retains the `#272822` editor background,
+warm white text, lime functions, cyan types, yellow strings and violet constants.
+Comments and pink keywords are brighter for readable selected text; controls,
+line numbers and terminal bright colours meet RODE's contrast requirements.
+
+The independent **Monokai Classic** syntax choice uses `monokai-classic` too.
+The existing **Monokai** syntax choice remains Monokai Extended and saved choices
+are unchanged. [Source revisions, adaptations and licence notices](licensing.md#additional-monokai-variants)
+cover the theme data. Artwork from monokai.com is separately copyrighted and is
+not bundled.
 
 ## Monokai Pro community edition
 
@@ -118,6 +140,34 @@ content even with opaque native windows. Seeing through native windows to the
 desktop needs support from your window compositor; RODE does not add background
 blur.
 
+### Background images
+
+Open **App settings → Background image…**, or **View → Window transparency →
+Background image…**. The footer's appearance menu exposes the same controls.
+Choose a local raster image, enable **Show background image**, and lower
+**Background opacity** to reveal it behind the panes. Start around **85%** to
+keep code legible. **Image opacity** independently fades the picture; at 100%
+background opacity the panes cover it completely.
+
+The image fills each native window without distortion, cropping equally at the
+edges when its aspect ratio differs. Text, controls, selections and document
+previews keep their normal rendering. Arbitrary images behind translucent code
+can reduce contrast; the palette contrast checks apply to opaque backgrounds.
+
+**Reload** rereads an edited file. Disable the image to release its texture while
+keeping its path, or **Remove** to clear the selection. The path, enabled state
+and image opacity are saved on this computer, independently of themes and
+projects. During SSH work the picker and image still belong to this computer;
+the file is not sent to the remote host. Theme artwork remains separate.
+
+Loading and decoding run off the UI thread, with one active load and stale-result
+protection. PNG, JPEG, WebP and the other supported raster preview formats use
+their static first frame. Source files are limited to 32 MiB, decoded images to
+64 MiB/16 megapixels and 16,384 pixels per side, and retained pixels share the
+preview memory budget. Large images are reduced to the GPU texture limit, at
+most 4,096 pixels per side. Missing, corrupt or oversized files show an error in
+the background settings. There are no downloads or automatic file watchers.
+
 ## Gallery
 
 ### Atelier
@@ -164,8 +214,9 @@ Open **View → Terminal colors…** or **Terminal: Colors and contrast**. Adjus
 foreground/background and 16 ANSI swatches; overrides are saved per interface
 theme. **Reset to theme defaults** removes that theme's custom choices.
 
-**Minimum text contrast** defaults to **4.5:1** in non-Monokai presets. Monokai Pro
-(CE), One Monokai, Monokai Vibrant and Monokai Dimmed retain **1:1** (off).
+**Minimum text contrast** defaults to **4.5:1** in non-Monokai presets. Monokai
+Classic, Monokai Pro (CE), One Monokai, Monokai Vibrant and Monokai Dimmed use
+**1:1** (off).
 Saved user overrides take precedence; use **Reset to theme defaults** to apply
 the current defaults. Correction affects rendered text, including RGB/256-color
 text, while preserving backgrounds and graphics. Some midtone

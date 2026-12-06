@@ -12,7 +12,7 @@ syntax colours. Choose **Theme: Monokai Pro (CE)** or use
 `--theme monokai-pro --syntax-theme ui`. See the
 [theme guide](../docs/themes.md) for source attribution and contrast adaptations.
 
-One Monokai, Monokai Vibrant and Monokai Dimmed provide additional matching
+Monokai Classic, One Monokai, Monokai Vibrant and Monokai Dimmed provide matching
 interface, syntax and terminal palettes. Their independent syntax choices use
 the same IDs as their interface themes. The existing **Monokai** syntax choice
 remains Monokai Extended. Source revisions and notices are recorded in the
@@ -24,7 +24,7 @@ Samurai adds an obsidian-gray Japanese armor-and-ink palette with silver-steel c
 
 Independent code palettes are selected under **View → Syntax highlighting** or **Syntax theme: …** in the command palette. Monokai Pro (CE) maps the upstream semantic colours to native syntax scopes. SynthWave ’84, Dracula, Catppuccin Mocha, Nord, Monokai, and One Half Dark retain their full scope rules. See [independent syntax themes and custom rules](../docs/syntax-themes.md). The existing `syntax` category overrides below apply when **Follow UI theme** is selected.
 
-UI theme changes are saved immediately with local app preferences and restored on startup. On Linux these live in `${XDG_DATA_HOME:-~/.local/share}/rode/app.ron`, under the `color_theme` key. The optional `--theme ID` argument overrides the stored choice for startup; that choice is saved on normal exit or when another theme is selected. Built-in IDs are `monokai-pro`, `one-monokai`, `monokai-vibrant`, `monokai-dimmed`, `samurai`, `sumie-light`, `sumie-dark`, `synthwave84`, `synthwave84-neon`, `atelier-dark`, `atelier-light`, `phosphor`, `carbon`, `carbon-edge`, `code-dark`, `matrix`, `amber`, `ice`, `neon`, `afterglow`, `knight-rider`, `hologram`, `telemetry`, `studio`, `studio-neutral`, and `studio-hacker`. A custom theme in `violet.json` has ID `custom:violet`, independent of its display name.
+UI theme changes are saved immediately with local app preferences and restored on startup. On Linux these live in `${XDG_DATA_HOME:-~/.local/share}/rode/app.ron`, under the `color_theme` key. The optional `--theme ID` argument overrides the stored choice for startup; that choice is saved on normal exit or when another theme is selected. Built-in IDs are `monokai-classic`, `monokai-pro`, `one-monokai`, `monokai-vibrant`, `monokai-dimmed`, `samurai`, `sumie-light`, `sumie-dark`, `synthwave84`, `synthwave84-neon`, `atelier-dark`, `atelier-light`, `phosphor`, `carbon`, `carbon-edge`, `code-dark`, `matrix`, `amber`, `ice`, `neon`, `afterglow`, `knight-rider`, `hologram`, `telemetry`, `studio`, `studio-neutral`, and `studio-hacker`. A custom theme in `violet.json` has ID `custom:violet`, independent of its display name.
 
 ## Custom themes
 
@@ -147,7 +147,7 @@ Built-in palettes set `terminal_foreground` and ANSI entry 7 (White) to the UI t
 
 The optional `ansi` array overrides the terminal's first 16 indexed colors in standard order: black, red, green, yellow, blue, magenta, cyan, white, followed by their bright variants. All 16 entries are required if the array is supplied. Extended 256-color indices and explicit RGB colors use their standard values before contrast correction.
 
-The optional `terminal.minimum_contrast` is a number from **1** to **21**, inherited from the base theme when omitted. Non-Monokai built-ins default to **4.5**; Monokai Pro (CE), One Monokai, Monokai Vibrant and Monokai Dimmed retain **1** (off). Custom themes inherit their base setting, and saved user overrides remain authoritative. Rendered text below this ratio is mixed toward white or black against its actual cell background, including inverted cells and RGB/256-color prompts. Backgrounds, spaces, Powerline separators and box/block glyphs are preserved. Unattainable ratios use whichever of black/white has the best contrast. **1** disables correction for exact terminal colors.
+The optional `terminal.minimum_contrast` is a number from **1** to **21**, inherited from the base theme when omitted. Non-Monokai built-ins default to **4.5**; Monokai Classic, Monokai Pro (CE), One Monokai, Monokai Vibrant and Monokai Dimmed use **1** (off). Custom themes inherit their base setting, and saved user overrides remain authoritative. Rendered text below this ratio is mixed toward white or black against its actual cell background, including inverted cells and RGB/256-color prompts. Backgrounds, spaces, Powerline separators and box/block glyphs are preserved. Unattainable ratios use whichever of black/white has the best contrast. **1** disables correction for exact terminal colors.
 
 **View → Terminal colors…** also lets users override foreground/background, individual ANSI colors and minimum contrast without editing JSON. These desktop preferences are saved immediately per theme ID; they take precedence over theme files. **Reset to theme defaults** restores the file/base values. Switching palettes or adjusting terminal colors does not restart a shell or change its prompt/environment.
 

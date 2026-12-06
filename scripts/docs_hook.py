@@ -6,6 +6,7 @@ from mkdocs.structure.files import File
 
 ROOT = Path(__file__).resolve().parent.parent
 THEME_LICENSES = (
+    "monokai-classic-LICENSE-MIT",
     "synthwave84-LICENSE-MIT",
     "monokai-pro-ce-LICENSE-MIT",
     "one-monokai-LICENSE-MIT",

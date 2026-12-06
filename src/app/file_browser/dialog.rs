@@ -9,18 +9,20 @@ impl EditorApp {
         let save = is_save_dialog(&self.dialog);
         if self.file_browser.needs_load {
             self.file_browser.needs_load = false;
-            let directory = if is_save_dialog(&self.dialog) && self.dialog_input.starts_with('/') {
+            let directory = if self.dialog == Dialog::BackgroundImage {
+                self.background_image_directory()
+            } else if is_save_dialog(&self.dialog) && self.dialog_input.starts_with('/') {
                 parent(&self.dialog_input)
             } else {
                 self.workspace
                     .as_ref()
-                    .filter(|w| self.dialog != Dialog::AgentAttachLocal || w.remote.is_none())
+                    .filter(|w| !desktop_dialog(&self.dialog) || w.remote.is_none())
                     .map(|w| w.root.clone())
                     .or_else(|| {
                         self.documents
                             .active()
                             .filter(|_| {
-                                self.dialog != Dialog::AgentAttachLocal
+                                !desktop_dialog(&self.dialog)
                                     || self.workspace.as_ref().is_none_or(|w| w.remote.is_none())
                             })
                             .and_then(|d| d.path.as_deref())
@@ -38,8 +40,9 @@ impl EditorApp {
             }
             self.file_browser.directory = directory.clone();
             if let Some(entries) = self.explorer_state.directories.get(&directory).filter(|_| {
-                self.dialog != Dialog::AgentAttachLocal
-                    || self.workspace.as_ref().is_none_or(|w| w.remote.is_none())
+                self.dialog != Dialog::BackgroundImage
+                    && (!desktop_dialog(&self.dialog)
+                        || self.workspace.as_ref().is_none_or(|w| w.remote.is_none()))
             }) {
                 self.file_browser.entries.clone_from(entries);
             }
@@ -48,7 +51,7 @@ impl EditorApp {
         let host = self
             .workspace
             .as_ref()
-            .filter(|_| self.dialog != Dialog::AgentAttachLocal)
+            .filter(|_| !desktop_dialog(&self.dialog))
             .and_then(|w| w.remote.as_ref())
             .map_or_else(
                 || "THIS MACHINE".into(),
@@ -57,7 +60,7 @@ impl EditorApp {
         let host = if let Some(workspace) = self
             .workspace
             .as_ref()
-            .filter(|_| self.dialog != Dialog::AgentAttachLocal)
+            .filter(|_| !desktop_dialog(&self.dialog))
         {
             format!("{host} · {}", workspace.plan.label())
         } else {
@@ -98,9 +101,12 @@ impl EditorApp {
                 Dialog::Save(_) => "Save file as",
                 Dialog::NotebookImage(_) => "Save image",
                 Dialog::HexOpen => "Open as hex / inspect binary",
+                Dialog::BackgroundImage => "Choose background image",
                 _ => "Open file",
             },
-            if matches!(self.dialog, Dialog::NotebookImage(_)) {
+            if self.dialog == Dialog::BackgroundImage {
+                "Local raster image, up to 32 MiB. It stays on this computer, including during SSH work."
+            } else if matches!(self.dialog, Dialog::NotebookImage(_)) {
                 "Save the full-resolution original. Existing files are kept."
             } else if is_save_dialog(&self.dialog) {
                 "Browse folders or enter a destination path. Select a file to reuse its name."
@@ -167,8 +173,9 @@ impl EditorApp {
                 if let Some(error) = &self.file_browser.error {
                     ui.colored_label(palette.error, error);
                 }
-                if self.dialog == Dialog::AgentAttachLocal
-                    && self.workspace.as_ref().is_some_and(|w| w.remote.is_some())
+                if self.dialog == Dialog::BackgroundImage
+                    || (self.dialog == Dialog::AgentAttachLocal
+                        && self.workspace.as_ref().is_some_and(|w| w.remote.is_some()))
                 {
                     self.file_browser.rows(&HashMap::new(), &[]);
                 } else {
@@ -278,6 +285,7 @@ impl EditorApp {
                 let label = match self.dialog {
                     Dialog::Save(_) | Dialog::NotebookImage(_) => "Save",
                     Dialog::HexOpen => "Open as hex",
+                    Dialog::BackgroundImage => "Use image",
                     Dialog::AgentAttachLocal | Dialog::AgentAttachHost => "Attach",
                     _ => "Open",
                 };
@@ -316,7 +324,11 @@ impl EditorApp {
                 let cancel = crate::keyboard::button(ui, "Cancel");
                 ui_probe::button(ui, "file-dialog-cancel", &cancel);
                 if cancel.clicked() {
-                    self.dialog = Dialog::None;
+                    self.dialog = if self.dialog == Dialog::BackgroundImage {
+                        Dialog::BackgroundSettings
+                    } else {
+                        Dialog::None
+                    };
                 }
             },
         );
@@ -334,6 +346,7 @@ impl EditorApp {
                     self.focus_editor(ctx);
                 }
                 Dialog::HexOpen => self.open_hex(path, ctx),
+                Dialog::BackgroundImage => self.choose_background_image(&path, ctx),
                 Dialog::AgentAttachLocal | Dialog::AgentAttachHost => {
                     self.attach_agent_file(path, dialog == Dialog::AgentAttachLocal, ctx)
                 }

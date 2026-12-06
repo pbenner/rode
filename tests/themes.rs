@@ -887,7 +887,7 @@ fn builtin_palettes_are_readable_and_custom_bases_preserve_their_syntax() {
             "synthwave84" | "synthwave84-neon" | "ice" | "code-dark" | "afterglow"
             | "knight-rider" | "hologram" | "studio" | "studio-neutral" | "atelier-light"
             | "sumie-light" | "sumie-dark" | "samurai" | "one-monokai" | "monokai-vibrant"
-            | "monokai-dimmed" => {
+            | "monokai-dimmed" | "monokai-classic" => {
                 assert!(path.b() > path.r(), "{} cool path", builtin.id)
             }
             "neon" => assert!(path.r() > path.g() && path.b() > path.g(), "violet path"),
@@ -957,6 +957,7 @@ fn syntax_palettes_are_independent_and_follow_ui_remains_available() {
     assert_eq!(themes.active().palette, palette);
     assert_eq!(ctx.style().visuals, visuals);
     for ui in [
+        "monokai-classic",
         "monokai-pro",
         "one-monokai",
         "monokai-vibrant",
@@ -989,6 +990,7 @@ fn syntax_palettes_are_independent_and_follow_ui_remains_available() {
         linked
     );
     for syntax in [
+        "monokai-classic",
         "monokai-pro",
         "one-monokai",
         "monokai-vibrant",

@@ -362,6 +362,7 @@ impl EditorApp {
     /// Returning a window waits for its native edits and ordered command tail.
     /// Removing the presentation earlier would destroy its input replay queue.
     fn editor_window_ui(&mut self, ctx: &egui::Context) {
+        self.background_image.paint(ctx);
         let viewport = ctx.viewport_id();
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

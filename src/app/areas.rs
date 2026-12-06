@@ -183,9 +183,9 @@ impl EditorApp {
         let palette = self.themes.active().palette;
         egui::CentralPanel::default()
             .frame(layout::pane_frame(if area == Area::Welcome {
-                palette.background
+                palette.surface_fill(palette.background)
             } else {
-                palette.panel
+                palette.surface_fill(palette.panel)
             }))
             .show(ctx, |ui| self.area_content(area, ui, ctx));
     }
@@ -228,6 +228,10 @@ impl EditorApp {
         crate::keyboard::menu_button(ui, "Interface theme", |ui| self.theme_menu(ui, ctx));
         crate::keyboard::menu_button(ui, "Syntax theme", |ui| self.syntax_theme_menu(ui, ctx));
         self.ui_scale_menu(ui, ctx);
+        self.transparency_menu(ui, ctx);
+        if crate::keyboard::button(ui, "Background image…").clicked() {
+            self.set_dialog(Dialog::BackgroundSettings);
+        }
         ui.horizontal_wrapped(|ui| {
             if crate::keyboard::button(ui, "Keyboard shortcuts…").clicked() {
                 self.set_dialog(Dialog::Shortcuts);

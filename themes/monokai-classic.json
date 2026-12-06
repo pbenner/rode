@@ -1,0 +1,51 @@
+{
+  "name": "Monokai Classic",
+  "base": "phosphor",
+  "appearance": "dark",
+  "chrome": "plain",
+  "colors": {
+    "background": "#272822",
+    "panel": "#1E1F1C",
+    "raised": "#34352F",
+    "border": "#414339",
+    "control_border": "#99947C",
+    "text": "#F8F8F2",
+    "muted": "#B5B3A3",
+    "accent": "#A6E22E",
+    "cursor": "#F8F8F0",
+    "activity_background": "#272822",
+    "status_background": "#414339",
+    "success": "#A6E22E",
+    "error": "#FC8AB3",
+    "selection": "#30312B",
+    "hover": "#3E3D32",
+    "active": "#414339",
+    "gutter": "#90908A",
+    "frame_accent": "#A6E22E",
+    "heading": "#F8F8F2",
+    "terminal_background": "#272822",
+    "terminal_foreground": "#F8F8F2"
+  },
+  "syntax_theme": "monokai-classic",
+  "ansi": [
+    "#333333",
+    "#C4265E",
+    "#86B42B",
+    "#B3B42B",
+    "#6A7EC8",
+    "#8C6BC8",
+    "#56ADBC",
+    "#F8F8F2",
+    "#8E8E8E",
+    "#FA4989",
+    "#A6E22E",
+    "#E2E22E",
+    "#819AFF",
+    "#AE81FF",
+    "#66D9EF",
+    "#F8F8F2"
+  ],
+  "terminal": {
+    "minimum_contrast": 1
+  }
+}

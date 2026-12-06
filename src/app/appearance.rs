@@ -214,6 +214,12 @@ impl EditorApp {
                 }
             }
             ui.small("Text and controls stay opaque");
+            let image = crate::keyboard::button(ui, "Background image…");
+            ui_probe::button(ui, "background-image-settings", &image);
+            if image.clicked() {
+                self.set_dialog(Dialog::BackgroundSettings);
+                ui.close();
+            }
             let reset = crate::keyboard::button(ui, "Restore opaque backgrounds");
             ui_probe::button(ui, "background-opacity-reset", &reset);
             if reset.clicked() {

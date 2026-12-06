@@ -51,8 +51,8 @@ pub(super) fn editor(palette: Palette, ui: &egui::Ui) {
     gradient(
         ui.painter(),
         bottom,
-        palette.background,
-        palette.editor_gradient.unwrap_or(palette.background),
+        palette.surface_fill(palette.background),
+        palette.surface_fill(palette.editor_gradient.unwrap_or(palette.background)),
         true,
     );
 }

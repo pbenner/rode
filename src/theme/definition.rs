@@ -17,6 +17,10 @@ pub(super) const MAX_THEME_BYTES: u64 = 64 * 1024;
 pub(super) const MAX_CUSTOM_THEMES: usize = 32;
 
 const EMBEDDED_THEMES: &[(&str, &str)] = &[
+    (
+        "monokai-classic",
+        include_str!("../../themes/monokai-classic.json"),
+    ),
     ("monokai-pro", include_str!("../../themes/monokai-pro.json")),
     ("one-monokai", include_str!("../../themes/one-monokai.json")),
     (

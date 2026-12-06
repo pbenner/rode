@@ -132,6 +132,7 @@ The following interface and syntax palettes adapt pinned MIT-licensed sources:
 
 | Theme | Source revision | Complete notice |
 | --- | --- | --- |
+| Monokai Classic | [Microsoft, `3a1b4ed48dd0c8518f4cbee18e546b51979a71f4`](https://github.com/microsoft/vscode/blob/3a1b4ed48dd0c8518f4cbee18e546b51979a71f4/extensions/theme-monokai/themes/monokai-color-theme.json) | [MIT](../packaging/licenses/monokai-classic-LICENSE-MIT) |
 | One Monokai | [Joshua Azemoh, `42444827bc178f289285bb9acc79066ecff18f83`](https://github.com/azemoh/vscode-one-monokai/blob/42444827bc178f289285bb9acc79066ecff18f83/themes/OneMonokai-color-theme.json) | [MIT](../packaging/licenses/one-monokai-LICENSE-MIT) |
 | Monokai Vibrant | [Dylan Marsh, `7ce4e6131aa3b0a0ffd354f7c8b1223711115529`](https://github.com/dylantmarsh/monokai-vibrant/blob/7ce4e6131aa3b0a0ffd354f7c8b1223711115529/themes/Monokai%20Vibrant-color-theme.json) | [MIT](../packaging/licenses/monokai-vibrant-LICENSE-MIT) |
 | Monokai Dimmed | [Microsoft, `3a1b4ed48dd0c8518f4cbee18e546b51979a71f4`](https://github.com/microsoft/vscode/blob/3a1b4ed48dd0c8518f4cbee18e546b51979a71f4/extensions/theme-monokai-dimmed/themes/dimmed-monokai-color-theme.json) | [MIT](../packaging/licenses/monokai-dimmed-LICENSE-MIT) |
@@ -147,8 +148,34 @@ unless contrast requires an adjustment.
 The imports use RODE's existing parser scopes and italic/underline rendering.
 Bold metadata is retained; unsupported strikethrough-only rules, token backgrounds
 and VS Code semantic-token overrides are not imported. No upstream extension
-code, icons or fonts are bundled. All three unchanged licence notices are
+code, icons or fonts are bundled. All four unchanged licence notices are
 included in `rode --theme-licenses` and packaged third-party notices.
+
+Monokai Classic uses VS Code's implementation of Wimer Hazenberg's original
+Monokai scheme. Its package explicitly declares MIT at the same revision. The
+editor background remains `#272822`; selection uses opaque `#30312B`. These
+syntax foregrounds are adjusted to meet 4.5:1 on both surfaces:
+
+| Source | RODE |
+| --- | --- |
+| `#88846F` | `#9B9886` |
+| `#75715E` | `#9B988A` |
+| `#F92672` | `#FB6098` |
+| `#F44747` | `#F66B6B` |
+| `#6796E6` | `#6998E6` |
+| `#B267E6` | `#BD7CE9` |
+| `#AE81FFA0` | `#A28EC4` (composited, then lightened) |
+
+Its terminal uses the source ANSI palette, with normal white matched to the
+default text and bright black/red lifted for contrast. Native controls use lime
+accents, brighter secondary labels and a lighter error pink. Scope order and
+supported style metadata are retained.
+
+This licence covers the imported theme implementation. It does not cover the
+separate artwork at monokai.com: pages such as
+[Release](https://monokai.com/artworks/release/) and
+[A Notion is Formed](https://monokai.com/artworks/a-notion-is-formed/) explicitly
+reserve all rights. Those images and animations are not included in RODE.
 
 ## Optional Claude runtime
 

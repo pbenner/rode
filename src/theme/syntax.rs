@@ -182,6 +182,7 @@ pub(super) fn load(directory: &Path) -> (Vec<SyntaxPalette>, Vec<String>) {
         glow: false,
     }));
     for (id, name, glow) in [
+        ("monokai-classic", "Monokai Classic", false),
         ("monokai-pro", "Monokai Pro (CE)", false),
         ("one-monokai", "One Monokai", false),
         ("monokai-vibrant", "Monokai Vibrant", false),
@@ -350,6 +351,7 @@ pub(super) fn highlight(
 pub(super) fn builtin_theme(id: &str) -> Option<Theme> {
     let json = match id {
         "plain" => return Some(Theme::default()),
+        "monokai-classic" => include_str!("../../themes/syntax/monokai-classic.json"),
         "monokai-pro" => include_str!("../../themes/syntax/monokai-pro.json"),
         "one-monokai" => include_str!("../../themes/syntax/one-monokai.json"),
         "monokai-vibrant" => include_str!("../../themes/syntax/monokai-vibrant.json"),

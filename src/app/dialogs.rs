@@ -133,6 +133,7 @@ impl EditorApp {
                             | Dialog::NewTunnel
                             | Dialog::Connect
                             | Dialog::Slurm
+                            | Dialog::BackgroundSettings
                     )
                 {
                     // These forms own scrolling and keep their actions visible.
@@ -196,7 +197,9 @@ impl EditorApp {
             Dialog::Slurm => self.slurm_dialog(ui, ctx),
             Dialog::AgentSessions => self.background_agents_dialog(ui, ctx),
             Dialog::TerminalExit => self.terminal_exit_dialog(ui, ctx),
+            Dialog::BackgroundSettings => self.background_image_dialog(ui, ctx),
             Dialog::Open
+            | Dialog::BackgroundImage
             | Dialog::HexOpen
             | Dialog::Save(_)
             | Dialog::NotebookImage(_)

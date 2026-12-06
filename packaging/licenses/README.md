@@ -34,7 +34,7 @@ palettes adapt `themes/monokai-pro-ce.json` from that repository. The
 collector retains it without a separate Cargo manifest entry. See
 [`docs/themes.md`](../../docs/themes.md) for source and adaptation details.
 
-`one-monokai-LICENSE-MIT`, `monokai-vibrant-LICENSE-MIT` and
+`monokai-classic-LICENSE-MIT`, `one-monokai-LICENSE-MIT`, `monokai-vibrant-LICENSE-MIT` and
 `monokai-dimmed-LICENSE-MIT` retain the complete notices for the additional
 Monokai variants. Their pinned source revisions and transformations are recorded
 in [`docs/licensing.md`](../../docs/licensing.md#additional-monokai-variants).
