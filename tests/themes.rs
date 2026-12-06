@@ -438,6 +438,59 @@ fn component_controls_have_consistent_height_at_multiple_scales() {
 }
 
 #[test]
+fn dropdown_frames_keep_visible_edges_across_themes_and_opacity_settings() {
+    let ctx = egui::Context::default();
+    for theme in Theme::builtins() {
+        for opacity in [1., 0.85, 0.] {
+            let mut palette = theme.palette;
+            palette.popup_opacity = opacity;
+            rode::theme::install(&ctx, palette);
+            let mut style = (*ctx.style()).clone();
+            // Top-level menus and nested menus apply this modifier. It may
+            // remove row outlines, but must preserve the enclosing boundary.
+            egui::containers::menu::menu_style(&mut style);
+            for frame in [egui::Frame::menu(&style), egui::Frame::popup(&style)] {
+                assert!(frame.stroke.width >= 1., "{}: menu width", theme.id);
+                assert_eq!(frame.stroke.color.a(), 255, "{}: menu edge", theme.id);
+                assert_eq!(frame.fill, palette.popup_fill(palette.panel));
+                for backdrop in [palette.panel, palette.background, palette.raised] {
+                    assert!(
+                        contrast(frame.stroke.color, backdrop) >= 3.,
+                        "{}: dropdown boundary against {backdrop:?}",
+                        theme.id
+                    );
+                }
+            }
+            assert_eq!(
+                style.visuals.widgets.noninteractive.bg_stroke.color, palette.border,
+                "Menu clarity must not brighten decorative separators"
+            );
+        }
+    }
+    for (width, expected) in [(0.5, 1.), (2., 2.)] {
+        let theme = Theme::from_json(
+            "custom:menu",
+            &format!(
+                r##"{{"name":"Menu outline","base":"carbon","colors":{{"control_border":"#91A2B3"}},"ui":{{"border_width":{width}}}}}"##
+            ),
+        )
+        .unwrap();
+        rode::theme::install(&ctx, theme.palette);
+        let frame = egui::Frame::menu(&ctx.style());
+        assert_eq!(frame.stroke.width, expected);
+        assert_eq!(
+            frame.stroke.color,
+            theme.palette.control_border.unwrap().to_opaque()
+        );
+        assert_eq!(
+            ctx.style().visuals.widgets.inactive.bg_stroke.width,
+            width,
+            "The minimum menu width must not alter ordinary control metrics"
+        );
+    }
+}
+
+#[test]
 fn component_themes_keep_controls_and_secondary_labels_readable_in_every_state() {
     for theme in Theme::builtins() {
         let palette = theme.palette;

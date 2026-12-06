@@ -140,6 +140,10 @@ content even with opaque native windows. Seeing through native windows to the
 desktop needs support from your window compositor; RODE does not add background
 blur.
 
+Dropdowns, nested menus, right-click menus and selectors use a stronger outline
+than pane dividers. Their borders stay opaque when the menu fill is translucent,
+so the edge remains distinct from the surrounding interface.
+
 ### Background images
 
 Open **App settings → Background image…**, or **View → Window transparency →

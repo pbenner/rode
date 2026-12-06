@@ -131,11 +131,14 @@ The `colors` object accepts:
 
 The `syntax` object accepts `comment`, `keyword`, `type`, `function`, `string`, `number`, `constant`, `variable`, `operator`, `punctuation`, `builtin`, and `attribute`. These map to the existing parser's scopes; this is syntax coloring, not semantic analysis. Phosphor's root syntax colors live in `phosphor.json` and use the same data parser as the derived themes. Its mint/jade/gold palette and custom variants retain coordinated colors for categories without an explicit override.
 
-Built-ins keep divider borders quiet while `control_border` gives inputs a
-readable boundary. Normal, hover, pressed and open states are checked separately:
-7:1 primary interface text, 4.5:1 secondary and status text, and 3:1 input
-boundaries. Line numbers meet 4.5:1 against the editor. Matching syntax palettes
-meet 4.5:1 over editor and selection fills, including the Neon Dreams gradient.
+Built-ins keep divider borders quiet while `control_border` gives inputs and
+dropdown menus a readable boundary. Native menu outlines use this colour at
+full opacity and `ui.border_width` with a minimum of one logical point; ordinary
+control widths remain unchanged. Normal, hover, pressed and open states are
+checked separately: 7:1 primary interface text, 4.5:1 secondary and status text,
+and 3:1 input and menu boundaries. Line numbers meet 4.5:1 against the editor.
+Matching syntax palettes meet 4.5:1 over editor and selection fills, including
+the Neon Dreams gradient.
 SynthWave's faint scope colours and pink neon text are lifted to meet the same
 threshold; its selectors and halo hues are retained. Filled primary-action text
 reaches 7:1 in native palettes and 4.5:1 with SynthWave's original accent. Custom

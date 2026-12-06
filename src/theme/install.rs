@@ -87,7 +87,13 @@ pub fn install(ctx: &egui::Context, palette: Palette) {
     visuals.window_highlight_topmost = false;
     visuals.window_corner_radius = metrics.popup_radius.into();
     visuals.menu_corner_radius = metrics.popup_radius.into();
-    visuals.window_stroke = Stroke::new(metrics.border_width, palette.border);
+    // Native menus, submenus, context menus and ComboBoxes all take their
+    // outer frame from window_stroke. The quiet divider colour is too faint
+    // here; keep an opaque control outline at least one logical point wide.
+    visuals.window_stroke = Stroke::new(
+        metrics.border_width.max(1.),
+        palette.control_border.unwrap_or(palette.border).to_opaque(),
+    );
     let shadow = egui::epaint::Shadow {
         offset: [0, 8],
         blur: 24,
