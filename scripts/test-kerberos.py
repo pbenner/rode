@@ -42,8 +42,13 @@ def wait_port(number, child):
     raise RuntimeError("Fixture daemon did not start listening")
 
 
-def wait_expired(klist, cache, environment, *, timeout=10):
-    """Observe the private ticket's expiry; setup may already have consumed its lifetime."""
+def wait_expired(klist, kvno, cache, environment, *, timeout=10):
+    """Observe unusable credentials, including Kerberos's whole-second boundary.
+
+    klist rejects endtime == now, but service-ticket acquisition can still accept
+    that TGT. Confirm an actual expiry error without caching a service ticket or
+    treating a broken KDC, missing principal or corrupt cache as expiry.
+    """
     if not Path(cache).is_file():
         raise RuntimeError("Expired-ticket fixture cache is missing")
     deadline = time.monotonic() + timeout
@@ -54,12 +59,24 @@ def wait_expired(klist, cache, environment, *, timeout=10):
             capture_output=True,
             timeout=max(0.001, min(5, deadline - time.monotonic())),
         )
-        if result.returncode == 1:
-            return
-        if result.returncode != 0:
+        if result.returncode not in (0, 1):
             raise RuntimeError(
                 f"Ticket expiry probe failed: {result.returncode}: {result.stderr!r}"
             )
+        if result.returncode == 1:
+            acquisition = subprocess.run(
+                [kvno, "--no-store", "-c", f"FILE:{cache}", "host/127.0.0.1@RODE.TEST"],
+                env=environment | {"LC_ALL": "C"},
+                capture_output=True,
+                timeout=max(0.001, min(5, deadline - time.monotonic())),
+            )
+            if acquisition.returncode == 1 and b"Ticket expired" in acquisition.stderr:
+                return
+            if acquisition.returncode != 0:
+                raise RuntimeError(
+                    "Cannot verify ticket expiry through service-ticket acquisition: "
+                    f"{acquisition.returncode}: {acquisition.stderr!r}"
+                )
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise RuntimeError("Expired-ticket fixture is still valid")
@@ -71,7 +88,16 @@ def main():
     os.umask(0o077)
     tools = {
         name: tool(name)
-        for name in ("krb5kdc", "kdb5_util", "kadmin.local", "kinit", "klist", "sshd", "ssh-keygen")
+        for name in (
+            "krb5kdc",
+            "kdb5_util",
+            "kadmin.local",
+            "kinit",
+            "klist",
+            "kvno",
+            "sshd",
+            "ssh-keygen",
+        )
     }
     user = pwd.getpwuid(os.getuid()).pw_name
     children = []
@@ -221,7 +247,7 @@ Host *
  PasswordAuthentication no
  KbdInteractiveAuthentication no
 """)
-            wait_expired(tools["klist"], root / "expired.ccache", env)
+            wait_expired(tools["klist"], tools["kvno"], root / "expired.ccache", env)
             env.update(RODE_TEST_KERBEROS_DIR=str(root), RODE_TEST_KLIST=tools["klist"])
             if binary := env.get("RODE_KERBEROS_TEST_BINARY"):
                 command = [binary, "--ignored", "--nocapture"]

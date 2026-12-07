@@ -666,6 +666,21 @@ class NativeUI:
             capture, f"Screenshot geometry disagrees with the layout: {filename}", timeout=timeout
         )
 
+    def wait_pixels(self, filename, control, check, message, *, timeout=12):
+        """Await expected painted content, not just layout or input acknowledgement.
+
+        Native snapshots precede GPU presentation. Valid geometry can still
+        contain the previous frame or a closing popup. Recapture observations
+        until the pixel check passes; never repeat the action that triggered it.
+        """
+        deadline = time.monotonic() + timeout
+
+        def painted():
+            image = self.pixels(filename, control, timeout=max(0.001, deadline - time.monotonic()))
+            return image if check(image) else None
+
+        return self.wait(painted, f"{message}. Screenshot: {ARTIFACTS / filename}", timeout=timeout)
+
     def hint(self, label):
         """Focus one uniquely named visible control using its observed hint code."""
         self.navigate("a")

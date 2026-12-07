@@ -300,12 +300,16 @@ def run(remote=False):
                     "Reload lost the selected page",
                 )
                 ui.command("Theme: Matrix")
-                assert color(ui, label + "-matrix.png", "green"), "Theme tinted PDF content"
+                ui.wait(
+                    lambda: color(ui, label + "-matrix.png", "green"),
+                    "PDF content did not retain its color after switching themes",
+                )
                 pdf.write_bytes(b"%PDF-1.4\nbroken\n")
                 ui.command("PDF: Reload preview")
                 ui.control("notice-dismiss")
-                assert color(ui, label + "-failed-reload.png", "green"), (
-                    "Failed reload lost previous page"
+                ui.wait(
+                    lambda: color(ui, label + "-failed-reload.png", "green"),
+                    "Failed reload lost previous page",
                 )
                 ui.command("PDF: Toggle fullscreen")
                 ui.control("pdf-fullscreen")

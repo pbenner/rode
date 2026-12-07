@@ -13,9 +13,8 @@ from ui_harness import fixture_directory, fixture_environment, key, screenshot, 
 FIXTURE = Path(__file__).resolve().parent.parent / "tests/fixtures/word.docx"
 
 
-def red_heading(ui, label):
-    """Acknowledge actual new page pixels, rather than stale page-ready controls."""
-    pixels = ui.pixels(label + "-reload.png", "image-preview")
+def red_heading(pixels):
+    """Require the recolored heading, excluding sparse red chrome or antialiasing."""
     return (
         sum(
             count
@@ -93,16 +92,31 @@ def run(remote=False):
             ui.control("pdf-page-ready:1")
             path.write_bytes(recolor(original))
             ui.command("Word: Reload preview")
-            ui.wait(lambda: red_heading(ui, label), "Word reload did not display the new heading")
+            ui.wait_pixels(
+                label + "-reload.png",
+                "image-preview",
+                red_heading,
+                "Word reload did not display the new heading",
+            )
             ui.command("Theme: Matrix")
-            assert red_heading(ui, label), "The interface theme tinted the Word page"
+            ui.wait_pixels(
+                label + "-theme.png",
+                "image-preview",
+                red_heading,
+                "The Word heading did not retain its color after switching themes",
+            )
             # A previous toast must not acknowledge the asynchronous reload error.
             ui.dismiss_notice()
             ui.absent("notice-dismiss")
             path.write_bytes(b"broken DOCX package")
             ui.command("Word: Reload preview")
             ui.control("notice-dismiss")
-            assert red_heading(ui, label), "A failed reload discarded the previous Word page"
+            ui.wait_pixels(
+                label + "-failed-reload.png",
+                "image-preview",
+                red_heading,
+                "A failed reload discarded the previous Word page",
+            )
             ui.command("Word: Toggle fullscreen")
             ui.control("pdf-fullscreen")
             key("w", ("Control_L",))

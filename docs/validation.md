@@ -265,7 +265,9 @@ When adding a fixture, reuse `scripts/ui_fixture.py`, `scripts/ui_harness.py` an
 - Keep screenshots and probes observational. A failed screenshot must not prevent
   saving logs/state, and fixture probes must not repair broken application behavior.
 - Keep behavior checks independent of appearance defaults. Pixel checks use
-  `NativeUI.pixels()` with named control bounds and the observed DPI. Palette and
+  `NativeUI.pixels()` with named control bounds and the observed DPI. After an
+  action, use `NativeUI.wait_pixels()` to await expected painted content: layout
+  snapshots and input receipts precede GPU presentation. Palette and
   outline comparisons explicitly select their theme and opaque fills; asset color
   expectations use `theme_color()` rather than copied RGB values. Fresh-start and
   transparency checks retain the real defaults. Timing samples and deliberately

@@ -26,37 +26,88 @@ class TicketExpiryTests(unittest.TestCase):
 
     def test_already_expired_tickets_continue_without_any_delay(self):
         with (
-            patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1)) as probe,
+            patch(
+                "subprocess.run",
+                side_effect=[
+                    subprocess.CompletedProcess([], 1),
+                    subprocess.CompletedProcess([], 1, stderr=b"kvno: Ticket expired"),
+                ],
+            ) as probe,
             patch("time.sleep") as sleep,
         ):
-            self.wait("klist", self.cache, {"KRB5_CONFIG": "private"})
-        probe.assert_called_once()
-        self.assertEqual(probe.call_args.kwargs["env"], {"KRB5_CONFIG": "private"})
+            self.wait("klist", "kvno", self.cache, {"KRB5_CONFIG": "private", "LC_ALL": "de_DE"})
+        self.assertEqual(probe.call_count, 2)
+        self.assertEqual(
+            probe.call_args_list[0].kwargs["env"], {"KRB5_CONFIG": "private", "LC_ALL": "de_DE"}
+        )
+        self.assertEqual(probe.call_args.kwargs["env"], {"KRB5_CONFIG": "private", "LC_ALL": "C"})
+        self.assertEqual(
+            probe.call_args.args[0],
+            ["kvno", "--no-store", "-c", f"FILE:{self.cache}", "host/127.0.0.1@RODE.TEST"],
+        )
         sleep.assert_not_called()
 
     def test_valid_tickets_are_observed_until_they_expire(self):
         with (
             patch(
                 "subprocess.run",
-                side_effect=[subprocess.CompletedProcess([], n) for n in (0, 0, 1)],
+                side_effect=[
+                    *[subprocess.CompletedProcess([], n) for n in (0, 0, 1)],
+                    subprocess.CompletedProcess([], 1, stderr=b"kvno: Ticket expired"),
+                ],
             ) as probe,
             patch("time.sleep") as sleep,
         ):
-            self.wait("klist", self.cache, {})
-        self.assertEqual(probe.call_count, 3)
+            self.wait("klist", "kvno", self.cache, {})
+        self.assertEqual(probe.call_count, 4)
         self.assertEqual(sleep.call_count, 2)
         self.assertTrue(all(call.args[0] <= 0.05 for call in sleep.call_args_list))
+
+    def test_klist_expiry_cannot_acknowledge_a_ticket_still_accepted_for_acquisition(self):
+        with (
+            patch(
+                "subprocess.run",
+                side_effect=[
+                    subprocess.CompletedProcess([], 1),
+                    subprocess.CompletedProcess([], 0),
+                    subprocess.CompletedProcess([], 1),
+                    subprocess.CompletedProcess([], 1, stderr=b"kvno: Ticket expired"),
+                ],
+            ) as probe,
+            patch("time.sleep") as sleep,
+        ):
+            self.wait("klist", "kvno", self.cache, {})
+        self.assertEqual(probe.call_count, 4)
+        sleep.assert_called_once()
+        self.assertLessEqual(sleep.call_args.args[0], 0.05)
+
+    def test_acquisition_failures_other_than_expiry_are_fixture_errors(self):
+        for code, error in [(1, b"Cannot contact any KDC"), (1, b"Server not found"), (-9, b"")]:
+            with (
+                self.subTest(error=error),
+                patch(
+                    "subprocess.run",
+                    side_effect=[
+                        subprocess.CompletedProcess([], 1),
+                        subprocess.CompletedProcess([], code, stderr=error),
+                    ],
+                ),
+                patch("time.sleep") as sleep,
+                self.assertRaisesRegex(RuntimeError, "Cannot verify ticket expiry"),
+            ):
+                self.wait("klist", "kvno", self.cache, {})
+            sleep.assert_not_called()
 
     def test_probe_errors_and_missing_caches_cannot_masquerade_as_expired_tickets(self):
         with patch(
             "subprocess.run", return_value=subprocess.CompletedProcess([], -9, stderr=b"killed")
         ):
             with self.assertRaisesRegex(RuntimeError, "probe failed"):
-                self.wait("klist", self.cache, {})
+                self.wait("klist", "kvno", self.cache, {})
         self.cache.unlink()
         with patch("subprocess.run") as probe:
             with self.assertRaisesRegex(RuntimeError, "cache is missing"):
-                self.wait("klist", self.cache, {})
+                self.wait("klist", "kvno", self.cache, {})
         probe.assert_not_called()
 
     def test_non_expiring_tickets_fail_at_the_deadline(self):
@@ -66,7 +117,7 @@ class TicketExpiryTests(unittest.TestCase):
             patch("time.sleep") as sleep,
             self.assertRaisesRegex(RuntimeError, "still valid"),
         ):
-            self.wait("klist", self.cache, {}, timeout=1)
+            self.wait("klist", "kvno", self.cache, {}, timeout=1)
         sleep.assert_not_called()
 
 

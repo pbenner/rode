@@ -21,9 +21,9 @@ from ui_harness import (
 FIXTURE = Path(__file__).resolve().parent.parent / "tests/fixtures/slides.pptx"
 
 
-def green_slide(ui, label):
-    """Observe rendered pixels so cached controls cannot falsely acknowledge a reload."""
-    red, green, blue = ui.pixels(label + "-reload.png", "image-preview").at()
+def green_slide(pixels):
+    """Require the slide's own fill, independent of the interface palette."""
+    red, green, blue = pixels.at()
     return green > 150 and red < 80 and blue < 120
 
 
@@ -232,8 +232,10 @@ def run(remote=False):
             presentation.write_bytes(updated)
             ui.command("PPTX: Reload preview")
             ui.control("pdf-page-ready:1")
-            ui.wait(
-                lambda: green_slide(ui, label),
+            ui.wait_pixels(
+                label + "-reload.png",
+                "image-preview",
+                green_slide,
                 "Reloaded presentation did not show new slide pixels",
             )
             ui.control("pdf-text-ready:1")
@@ -246,7 +248,12 @@ def run(remote=False):
             )
             ui.command("Theme: Matrix")
             ui.control("preview-format:PPTX")
-            assert green_slide(ui, label), "The editor theme tinted the slide"
+            ui.wait_pixels(
+                label + "-theme.png",
+                "image-preview",
+                green_slide,
+                "The slide did not retain its color after switching themes",
+            )
             presentation.write_bytes(
                 replace_parts(updated, b"JetBrains Mono", b"RODE Missing Corporate Font 72f4b02b")
             )
@@ -259,7 +266,12 @@ def run(remote=False):
             ui.command("PPTX: Reload preview")
             ui.control("notice-dismiss")
             ui.control("pdf-page-ready:1")
-            assert green_slide(ui, label), "A failed reload discarded the previous slide"
+            ui.wait_pixels(
+                label + "-failed-reload.png",
+                "image-preview",
+                green_slide,
+                "A failed reload discarded the previous slide",
+            )
             ui.command("PPTX: Toggle fullscreen")
             ui.control("pdf-fullscreen")
             key("w", ("Control_L",))

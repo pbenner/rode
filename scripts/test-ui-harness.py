@@ -142,6 +142,75 @@ class PixelImageTests(unittest.TestCase):
         self.assertEqual((image.left, image.at()), (1, (52, 53, 54)))
         self.assertEqual(capture.call_count, 2)
 
+    def test_painted_content_waits_past_stale_or_popup_frames_without_repeating_input(self):
+        process = Mock()
+        process.poll.return_value = None
+        ui = NativeUI(0x123, process, "log", "state")
+        expected = PixelImage(1, 1, bytes((232, 37, 37)))
+        with (
+            patch.object(
+                ui,
+                "pixels",
+                side_effect=[
+                    PixelImage(1, 1, bytes((32, 72, 232))),
+                    PixelImage(1, 1, bytes((32, 32, 32))),
+                    expected,
+                ],
+            ) as capture,
+            patch("ui_harness.time.sleep") as sleep,
+            patch("ui_harness.key") as key,
+            patch("ui_harness.click") as click,
+        ):
+            image = ui.wait_pixels(
+                "theme.png",
+                "image-preview",
+                lambda image: image.at() == expected.at(),
+                "No red page",
+            )
+        self.assertIs(image, expected)
+        self.assertEqual(capture.call_count, 3)
+        self.assertTrue(
+            all(call.args == ("theme.png", "image-preview") for call in capture.call_args_list)
+        )
+        self.assertEqual(sleep.call_args_list, [call(0.05), call(0.05)])
+        key.assert_not_called()
+        click.assert_not_called()
+
+    def test_already_painted_content_continues_without_a_settling_delay(self):
+        process = Mock()
+        process.poll.return_value = None
+        ui = NativeUI(0x123, process, "log", "state")
+        expected = PixelImage(1, 1, bytes((232, 37, 37)))
+        with (
+            patch.object(ui, "pixels", return_value=expected) as capture,
+            patch("ui_harness.time.sleep") as sleep,
+        ):
+            self.assertIs(
+                ui.wait_pixels("page.png", "image-preview", lambda image: True, "No page"),
+                expected,
+            )
+        capture.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_persistent_color_errors_fail_at_the_deadline_with_the_screenshot_path(self):
+        process = Mock()
+        process.poll.return_value = None
+        ui = NativeUI(0x123, process, "log", "state")
+        with (
+            patch.object(ui, "pixels", return_value=PixelImage(1, 1, b"123")) as capture,
+            patch("ui_harness.time.monotonic", side_effect=[0, 0, 0, 0.2, 2]),
+            patch("ui_harness.time.sleep"),
+            self.assertRaisesRegex(AssertionError, r"Page stayed tinted.*Screenshot: .*theme\.png"),
+        ):
+            ui.wait_pixels(
+                "theme.png",
+                "image-preview",
+                lambda image: image.at() == (232, 37, 37),
+                "Page stayed tinted",
+                timeout=1,
+            )
+        capture.assert_called_once_with("theme.png", "image-preview", timeout=0.8)
+
     def test_palette_expectations_follow_asset_inheritance_and_reject_missing_roles(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
