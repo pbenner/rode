@@ -27,7 +27,7 @@ from ui_harness import (
 )
 
 
-def run():
+def run(*, theme=None):
     with fixture_directory(prefix="rode-readiness-ui-") as directory:
         base = Path(directory)
         project = base / "project"
@@ -42,10 +42,14 @@ def run():
             XDG_DATA_HOME=str(base / "data"),
             RODE_UI_TEST_STATE=str(state),
         )
-        log_path = ARTIFACTS / "native.log"
+        label = theme or "default"
+        log_path = ARTIFACTS / (label + ".log")
         with log_path.open("w") as log:
             process = subprocess.Popen(
-                [str(BINARY), str(project)], env=environment, stdout=log, stderr=log
+                [str(BINARY), str(project), *(["--theme", theme] if theme else [])],
+                env=environment,
+                stdout=log,
+                stderr=log,
             )
             # pidfds ensure a terminated fixture's PID can never target another process.
             try:
@@ -84,6 +88,10 @@ def run():
                 wait_for_project(window, process, log_path, project)
                 focus_window(window)
                 ui = NativeUI(window, process, log_path, state, project)
+                # Exercise the real translucent defaults as well as an explicit
+                # light/opaque appearance; neither should change input semantics.
+                if theme:
+                    ui.restore_opaque_backgrounds()
                 controller.start()
                 ui.open_file("first.txt")
                 ui.control("source-editor", focused=True)
@@ -91,7 +99,7 @@ def run():
                 key("End", ("Control_L",))
                 text("first line\nsecond line\n")
                 ui.source("initial\nfirst line\nsecond line\n", changed_after=before)
-                text("paced input\n", paced=True)
+                text("paced input\n", per_key=True)
                 expected = "initial\nfirst line\nsecond line\npaced input\n"
                 ui.source(expected, changed_after=before)
                 # The final Enter above belongs to the editor, never the new palette.
@@ -113,7 +121,7 @@ def run():
                 )
             except Exception:
                 if window is not None and process.poll() is None:
-                    screenshot(window, "failure.png")
+                    screenshot(window, label + "-failure.png")
                 raise
             finally:
                 stopping.set()
@@ -126,3 +134,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+    run(theme="atelier-light")

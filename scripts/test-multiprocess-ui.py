@@ -17,7 +17,6 @@ from ui_harness import (
     ARTIFACTS,
     BINARY,
     NativeUI,
-    click,
     click_button,
     close_window,
     display,
@@ -103,6 +102,10 @@ with fixture_directory(prefix="rode-multiprocess-ui-") as base:
         base, XDG_CONFIG_HOME=str(base / "config"), XDG_DATA_HOME=str(base / "data")
     )
     saved = base / "data/rode/app.ron"
+    # Concurrent writes are tested from a known value, independently of the
+    # application's current default font size.
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(json.dumps({"font_size": "15"}))
     connections = base / "config/rode/connections.json"
     processes, windows, states = [], [], []
     log_path = ARTIFACTS / "windows.log"
@@ -122,7 +125,7 @@ with fixture_directory(prefix="rode-multiprocess-ui-") as base:
             focus(windows[0])
             theme("carbon", ui=NativeUI(windows[0], processes[0], log_path, states[0], roots[0]))
             focus(windows[1])
-            click(195, 25)
+            control(windows[1], "menu-view")
             screenshot(windows[1], "font-menu.png")
             key("Escape")
             # Focus code first: the project terminal may open during startup.

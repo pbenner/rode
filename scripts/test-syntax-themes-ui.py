@@ -15,13 +15,13 @@ from ui_harness import (
     ARTIFACTS,
     BINARY,
     background,
-    click,
     close_window,
     fixture_directory,
     fixture_environment,
     key,
     screenshot,
     text,
+    theme_color,
     wait_for_effect,
 )
 
@@ -81,10 +81,11 @@ fn dispatch<'a>(packet: &Packet<'a>) -> Option<String> {
                     ui.open_file("main.rs")
                     if restart:
                         assert saved("syntax_theme", "nord") and saved("color_theme", "carbon")
-                        background(window, "restored-nord.png", (16, 16, 16))
+                        background(ui, "restored-nord.png", theme_color("carbon", "background"))
                         close_window(window, process)
                         continue
-                    click(550, 200)
+                    ui.restore_opaque_backgrounds()
+                    ui.click("source-editor")
                     key("End", ("Control_L",))
                     text("\n// dirty_syntax_marker")
                     frames = set()
@@ -110,17 +111,11 @@ fn dispatch<'a>(packet: &Packet<'a>) -> Option<String> {
                         )
                         ui.control("source-syntax-ready")
                         filename = identity.replace(":", "-") + ".png"
-                        background(window, filename, (16, 16, 16))
-                        pixels = subprocess.check_output(
-                            [
-                                "convert",
-                                str(ARTIFACTS / filename),
-                                "-crop",
-                                "950x350+365+130",
-                                "rgb:-",
-                            ]
-                        )
-                        frames.add(pixels)
+                        background(ui, filename, theme_color("carbon", "background"))
+                        # Inspect source pixels only; sidebar, fonts and pane
+                        # placement must not determine syntax-theme detection.
+                        pixels = ui.pixels(filename, "source-editor")
+                        frames.add(pixels.rgb)
                     assert len(frames) == 7, "Unchanged source retained stale syntax colors"
                     command("Syntax theme: Nord")
                     command("Save file")
@@ -131,10 +126,10 @@ fn dispatch<'a>(packet: &Packet<'a>) -> Option<String> {
                         "fn dispatch" in source.read_text()
                         and "let timeout_ms" in source.read_text()
                     )
-                    click(200, 24)
+                    ui.click("menu-view")
                     screenshot(window, "view-menu.png")
                     key("Escape")
-                    click(1310, 886)
+                    ui.click("appearance-menu")
                     screenshot(window, "status-menu.png")
                     key("Escape")
                     close_window(window, process)

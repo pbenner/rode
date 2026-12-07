@@ -1589,9 +1589,13 @@ fn offline_approvals_wait_and_wrong_policy_or_stale_answers_are_rejected() {
             },
         );
         drop(view);
+        wait(|| {
+            fixture
+                .infos()
+                .iter()
+                .any(|agent| agent.id == info.id && !agent.attached)
+        });
         fs::write(fixture.root.join("continue"), "").unwrap();
-        std::thread::sleep(Duration::from_millis(250));
-        assert!(!fixture.root.join("work-done").exists());
         assert!(
             fixture
                 .rpc(&Request::EndAgent {
@@ -1602,6 +1606,7 @@ fn offline_approvals_wait_and_wrong_policy_or_stale_answers_are_rejected() {
         );
         let mut view = fixture.attach(&info);
         view.until(|s| s.chat.prompts.len() == 1);
+        assert!(!fixture.root.join("work-done").exists());
         view.send(Action::Answer {
             id: "stale".into(),
             result: question.choices[0].result.clone(),

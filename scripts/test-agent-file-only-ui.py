@@ -17,8 +17,6 @@ from ui_harness import (
     BINARY,
     ROOT,
     NativeUI,
-    click,
-    click_button,
     close_window,
     decode_ron_string,
     fixture_directory,
@@ -95,10 +93,11 @@ with fixture_directory(prefix="rode-agent-files-ui-") as base:
             window = wait_for_window(process, log_path)
             wait_for_project(window, process, log_path, root)
             focus_window(window)
+            ui = NativeUI(window, process, log_path, base / "ui-state.json", root)
             key("a", ("Control_L", "Shift_L"))
 
             def control(name):
-                click_button(window, process, log_path, base / "ui-state.json", name)
+                ui.click(name)
 
             control("agent-settings")
             control("agent-codex-executable")
@@ -122,8 +121,8 @@ with fixture_directory(prefix="rode-agent-files-ui-") as base:
             screenshot(window, "file-only-permissions.png")
             key("Escape")
             assert not (root / "file-agent-rpc.jsonl").exists(), "Selecting access started an agent"
-            click(1280, 785)
-            text("Edit project files without commands.")
+            ui.click("agent-composer")
+            ui.fill("agent-composer", "Edit project files without commands.")
             key("Return")
             wait(
                 (root / "ui-created.txt").exists, "Native file tool did not create the project file"
@@ -142,7 +141,7 @@ with fixture_directory(prefix="rode-agent-files-ui-") as base:
             assert not (root / "forbidden").exists()
             assert (root / "ui-created.txt").read_text() == "Native file-only edit.\n"
             screenshot(window, "file-only-complete.png")
-            NativeUI(window, process, log_path, base / "ui-state.json", root).resize(760, 900)
+            ui.resize(760, 900)
             screenshot(window, "file-only-compact.png")
             close_window(window, process)
         except Exception:

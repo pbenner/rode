@@ -4,13 +4,12 @@
 import json
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/latex-ui")
 from ui_fixture import native_session, project_args
-from ui_harness import ARTIFACTS, fixture_directory, fixture_environment, key, screenshot, text
+from ui_harness import fixture_directory, fixture_environment, key, screenshot, text
 
 
 def guarded_tools(ui, source, original, label):
@@ -45,8 +44,7 @@ def guarded_tools(ui, source, original, label):
 
 def build_preview(ui, source, label):
     def rendered(color, name):
-        screenshot(ui.window, name)
-        raw = subprocess.check_output(["convert", str(ARTIFACTS / name), "-depth", "8", "rgb:-"])
+        colors = ui.pixels(name, "image-preview").colors()
         # PDF engines round the fixture's 0.9 channel to either 229 or 230.
         # Accept that one-byte quantization while still requiring a large,
         # document-colored region rather than interface text or a loading label.
@@ -55,7 +53,7 @@ def build_preview(ui, source, label):
             if color == "red"
             else [(0, 0, 255), (38, 38, 229), (38, 38, 230)]
         )
-        return sum(raw.count(bytes(rgb)) for rgb in choices) > 8000
+        return sum(colors[rgb] for rgb in choices) > 8000
 
     ui.command("LaTeX: Build and preview PDF")
     pdf = ui.project_root / "build/latex/main.pdf"

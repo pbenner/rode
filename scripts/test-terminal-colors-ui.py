@@ -7,7 +7,6 @@ import shlex
 import shutil
 import subprocess
 import time
-from collections import Counter
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(
@@ -18,6 +17,7 @@ from ui_harness import (
     ARTIFACTS,
     BINARY,
     ROOT,
+    PixelImage,
     close_window,
     fixture_directory,
     fixture_environment,
@@ -43,7 +43,7 @@ def wait_for(check, message):
 
 
 def window_for(process, title="RODE"):
-    window = wait_for_window(process, ARTIFACTS / "bash-prompt.log")
+    window = wait_for_window(process, ARTIFACTS / "bash-prompt.log", title=title)
     focus_window(window)
     return window
 
@@ -102,22 +102,12 @@ def terminal_crop(*, columns=None, rows=None):
     left, top, right, bottom = (
         round(value * state["pixels_per_point"]) for value in (left, top, right, bottom)
     )
-    return f"{max(1, right - left)}x{max(1, bottom - top)}{left:+}{top:+}"
+    return left, top, right, bottom
 
 
 def bright_pixels(filename):
     """Count readable neutral glyph pixels in the three deliberately dark lines."""
-    rgb = subprocess.check_output(
-        [
-            "convert",
-            str(ARTIFACTS / filename),
-            "-crop",
-            terminal_crop(columns=12, rows=3),
-            "-depth",
-            "8",
-            "rgb:-",
-        ]
-    )
+    rgb = PixelImage.read(ARTIFACTS / filename).crop(terminal_crop(columns=12, rows=3)).rgb
     return sum(min(rgb[i : i + 3]) > 90 for i in range(0, len(rgb), 3))
 
 
@@ -135,11 +125,8 @@ def prompt_colors(window, filename, palette, crop=None, failed=False):
 
     def painted():
         screenshot(window, filename)
-        command = ["convert", str(ARTIFACTS / filename)]
-        if crop:
-            command += ["-crop", crop]
-        rgb = subprocess.check_output(command + ["-depth", "8", "rgb:-"])
-        colors = Counter(tuple(rgb[i : i + 3]) for i in range(0, len(rgb), 3))
+        image = PixelImage.read(ARTIFACTS / filename)
+        colors = (image.crop(crop) if crop else image).colors()
         background = tuple(
             bytes.fromhex(palette["colors"]["terminal_background"].removeprefix("#"))
         )
@@ -200,6 +187,8 @@ with fixture_directory(prefix="rode-terminal-colors-") as directory:
             try:
                 ui = project_ui(process, environment, root, log.name)
                 window = ui.window
+                if run == "initial":
+                    ui.restore_opaque_backgrounds()
                 key("t", ("Control_L", "Shift_L"))
                 ui.terminal_input()
                 wait_for(lambda: (root / "dark-ready").exists(), "Dark-text fixture did not start")
@@ -348,6 +337,7 @@ PS1='`if [ $? = 0 ]; then echo "\[\033[01;32m\]âœ”"; else echo "\[\033[01;31m\]â
         try:
             ui = project_ui(process, prompt_environment, root, log.name)
             window = ui.window
+            ui.restore_opaque_backgrounds()
             key("t", ("Control_L", "Shift_L"))
             ui.terminal_input()
             text("echo $$ > palette-before.pid\n")

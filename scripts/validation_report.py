@@ -132,9 +132,14 @@ def toolchain(environment):
             ]
     results = {}
     for name, command in commands.items():
+        # A version observation must not depend on mise's network update check.
+        # Limit the override to this probe; real tool tests keep their settings.
+        probe_environment = (
+            environment | {"MISE_DISABLE_UPDATE_WARNING": "1"} if name == "mise" else environment
+        )
         try:
             result = subprocess.run(
-                command, env=environment, capture_output=True, text=True, timeout=5
+                command, env=probe_environment, capture_output=True, text=True, timeout=5
             )
             results[name] = dict(
                 command=command,

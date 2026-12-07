@@ -5,14 +5,13 @@ Run with scripts/ui_display.py --screen 3200x2200x24. The 2x case needs
 room for the doubled window; controls use acknowledged native geometry.
 """
 
+import json
 import os
-import subprocess
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(Path(__file__).resolve().parent.parent / "target/scale-ui")
 from ui_fixture import native_session
 from ui_harness import (
-    ARTIFACTS,
     BINARY,
     assert_pane_outline,
     fixture_directory,
@@ -41,19 +40,8 @@ def header_height(ui, filename, dpi, expected=None):
     """
 
     def painted():
-        screenshot(ui.window, filename, timeout=3)
-        pixels = subprocess.check_output(
-            [
-                "convert",
-                str(ARTIFACTS / filename),
-                "-crop",
-                f"1x250+{3 * dpi}+0",
-                "-depth",
-                "8",
-                "rgb:-",
-            ],
-            timeout=3,
-        )
+        image = ui.pixels(filename)
+        pixels = image.crop((3 * dpi, 0, 3 * dpi + 1, min(250, image.height))).rgb
         first = pixels[:3]
         for row in range(3 * dpi, len(pixels) // 3):
             if pixels[3 * row : 3 * row + 3] != first:
@@ -80,9 +68,14 @@ with fixture_directory(prefix="rode-scale-ui-") as directory:
             RODE_UI_TEST_STATE=str(state_path),
         )
         saved = base / "data/rode/app.ron"
+        # Test zoom steps from explicit starting values; default font/theme
+        # changes are exercised by fresh-start tests, not this arithmetic check.
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(json.dumps({"font_size": "15", "ui_scale": "1"}))
         # A flat fill lets the pixel check compare every outline edge directly.
         args = [str(BINARY), str(root), "--theme", "carbon"]
         with native_session(args, environment, root, f"dpi-{dpi}") as ui:
+            ui.restore_opaque_backgrounds()
             ui.open_file("main.txt")
             ui.navigate("f")
             assert_pane_outline(ui, "Explorer", f"dpi-{dpi}-explorer-focus.png")

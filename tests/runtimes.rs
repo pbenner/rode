@@ -19,12 +19,14 @@ mod capabilities;
 struct Fixture {
     root: tempfile::TempDir,
     ids: Vec<(String, String)>,
+    probe_backpressure: bool,
 }
 impl Fixture {
     fn new() -> Self {
         Self {
             root: tempfile::tempdir().unwrap(),
             ids: vec![],
+            probe_backpressure: false,
         }
     }
     fn runtime(&self) -> std::path::PathBuf {
@@ -106,16 +108,33 @@ impl Fixture {
             root: self.root.path().to_string_lossy().into(),
             ..Default::default()
         };
+        let mut argv = vec![
+            "env".into(),
+            format!("RODE_SESSION_DIR={}", self.runtime().display()),
+            env!("CARGO_BIN_EXE_rode-sessiond").into(),
+            "attach-runtime".into(),
+            info.id.clone(),
+            info.policy.clone(),
+        ];
+        if self.probe_backpressure {
+            let relay = self.root.path().join("backpressure_relay.py");
+            fs::write(&relay, include_str!("fixtures/backpressure_relay.py")).unwrap();
+            argv.splice(
+                0..0,
+                [
+                    "python3".into(),
+                    relay.to_string_lossy().into(),
+                    self.root
+                        .path()
+                        .join("view-backpressured")
+                        .to_string_lossy()
+                        .into(),
+                ],
+            );
+        }
         let session = process::Session::start(
             process::Launch {
-                argv: vec![
-                    "env".into(),
-                    format!("RODE_SESSION_DIR={}", self.runtime().display()),
-                    env!("CARGO_BIN_EXE_rode-sessiond").into(),
-                    "attach-runtime".into(),
-                    info.id.clone(),
-                    info.policy.clone(),
-                ],
+                argv,
                 plan,
                 remote: None,
                 python: "off".into(),
@@ -594,6 +613,7 @@ fn debugger_pause_stack_variables_and_terminal_survive_detach_with_epoch_guards(
 fn slow_debugger_views_keep_their_terminal_and_controls_during_output_bursts() {
     for detach_after_stall in [false, true] {
         let mut fixture = Fixture::new();
+        fixture.probe_backpressure = true;
         let root = fixture.root.path();
         let file = root.join("main.py");
         fs::write(&file, "answer=42\n").unwrap();
@@ -639,8 +659,8 @@ fn slow_debugger_views_keep_their_terminal_and_controls_during_output_bursts() {
         });
         let epoch = epoch.unwrap();
         fs::write(fixture.root.path().join("release-output"), "go").unwrap();
-        // Simulate a busy UI without draining its bounded transport.
-        std::thread::sleep(Duration::from_secs(2));
+        // Do not drain the view until its actual bounded transport blocks.
+        until(|| fixture.root.path().join("view-backpressured").exists());
         let session = if detach_after_stall {
             drop(session);
             until(|| fixture.infos().iter().all(|runtime| !runtime.attached));

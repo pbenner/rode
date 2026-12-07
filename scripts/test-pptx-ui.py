@@ -3,16 +3,13 @@
 
 import io
 import os
-import re
 import shutil
-import subprocess
 import zipfile
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(Path(__file__).resolve().parent.parent / "target/pptx-ui")
 from ui_fixture import native_session, project_args
 from ui_harness import (
-    ARTIFACTS,
     fixture_directory,
     fixture_environment,
     key,
@@ -26,19 +23,7 @@ FIXTURE = Path(__file__).resolve().parent.parent / "tests/fixtures/slides.pptx"
 
 def green_slide(ui, label):
     """Observe rendered pixels so cached controls cannot falsely acknowledge a reload."""
-    state = ui.layout()
-    canvas = next(button for button in state["buttons"] if button["name"] == "image-preview")
-    left, top, right, bottom = canvas["rect"]
-    scale = state["pixels_per_point"]
-    x, y = round((left + right) * scale / 2), round((top + bottom) * scale / 2)
-    filename = label + "-reload.png"
-    screenshot(ui.window, filename)
-    pixel = subprocess.check_output(
-        ["convert", str(ARTIFACTS / filename), "-format", f"%[pixel:p{{{x},{y}}}]", "info:"],
-        text=True,
-        timeout=3,
-    )
-    red, green, blue = map(int, re.findall(r"\d+", pixel)[:3])
+    red, green, blue = ui.pixels(label + "-reload.png", "image-preview").at()
     return green > 150 and red < 80 and blue < 120
 
 

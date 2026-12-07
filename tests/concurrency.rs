@@ -49,7 +49,7 @@ fn simultaneous_existing_file_saves_have_one_winner_across_native_helpers() {
         .open(&path)
         .unwrap();
     assert_eq!(unsafe { libc::flock(locked.as_raw_fd(), libc::LOCK_EX) }, 0);
-    let children: Vec<_> = (0..8)
+    let mut children: Vec<_> = (0..8)
         .map(|i| {
             writer(
                 &Request::Write {
@@ -61,7 +61,39 @@ fn simultaneous_existing_file_saves_have_one_winner_across_native_helpers() {
             )
         })
         .collect();
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    // The helpers retry nonblocking locks, so /proc/locks has no waiter to
+    // observe. A descriptor for this inode acknowledges that a writer reached
+    // the protected file; do not hold its finite lock deadline for a fixed sleep.
+    use std::{
+        os::unix::fs::MetadataExt,
+        time::{Duration, Instant},
+    };
+    let inode = locked.metadata().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let arrived = children.iter().any(|child| {
+            fs::read_dir(format!("/proc/{}/fd", child.id())).is_ok_and(|entries| {
+                entries.filter_map(Result::ok).any(|entry| {
+                    fs::metadata(entry.path())
+                        .is_ok_and(|file| file.dev() == inode.dev() && file.ino() == inode.ino())
+                })
+            })
+        });
+        if arrived {
+            break;
+        }
+        for child in &mut children {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "A writer exited while the inode was locked"
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "No writer reached the locked inode"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "original",

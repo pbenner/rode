@@ -16,7 +16,6 @@ from ui_fixture import project_ui
 from ui_harness import (
     ARTIFACTS,
     BINARY,
-    click,
     close_window,
     fixture_directory,
     fixture_environment,
@@ -136,9 +135,10 @@ def run(remote=False):
                 ui.value("project-dialog-path-value", str(shortcut))
                 ui.click("vault-cancel")
                 ui.open_file("main.txt")
-                click(600, 250)
+                ui.click("source-editor")
                 key("End", ("Control_L",))
                 text("\nunsaved-vault-marker")
+                ui.source(source.read_text() + "\nunsaved-vault-marker")
                 command("Project: Open encrypted project")
                 ui.control("project-dialog-path", focused=True)
                 ui.control("project-dialog-ready")

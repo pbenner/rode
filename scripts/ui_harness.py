@@ -187,17 +187,17 @@ def pointer_input_target():
 def delivered_input(kind, count=1, *, target=_FOCUSED_INPUT):
     """Send once, then await the actual release; an unrelated repaint is insufficient.
 
-    Legacy supplied binaries without receipts retain pacing. Controlled GUI
-    pauses defer receipts until resume, keeping forced input batching covered.
+    External clients without receipts still require effect acknowledgements in
+    their scenarios. Controlled GUI pauses defer receipts until resume.
     """
     if target is _FOCUSED_INPUT:
         target = input_target()
     if target is None:
-        yield False
+        yield
         return
     before = target.counts()[kind]
     goal = max(before, target.pending.get(kind, 0)) + count
-    yield True
+    yield
     if _delayed_inputs.get(target.process.pid):
         target.pending[kind] = goal
     else:
@@ -221,21 +221,19 @@ def _key_events(name, modifiers=()):
         event(modifier, 0)
 
 
-def key(name, modifiers=(), *, paced=False):
+def key(name, modifiers=()):
     """Send one shortcut and await native delivery; callers acknowledge effects."""
-    with delivered_input("keys") as acknowledged:
+    with delivered_input("keys"):
         _key_events(name, modifiers)
         x11.XFlush(display)
-        if paced or not acknowledged:
-            time.sleep(0.08)
 
 
-def text(value, *, paced=False):
+def text(value, *, per_key=False):
     """Deliver real key events in order, flushing the whole text as one batch.
 
     Callers still acknowledge the complete field/buffer value before dependent
-    actions. ``paced`` exercises per-character delivery in targeted regressions;
-    normal fixtures need not wait 80 ms for every character of a temporary path.
+    actions. ``per_key`` flushes and acknowledges each character separately;
+    neither mode adds a fixed delay.
     """
     specials = {
         " ": ("space", False),
@@ -271,18 +269,16 @@ def text(value, *, paced=False):
     }
     if not value:
         return
-    if paced:
+    if per_key:
         for char in value:
             name, shift = specials.get(char, (char.lower(), char.isupper()))
-            key(name, ("Shift_L",) if shift else (), paced=True)
+            key(name, ("Shift_L",) if shift else ())
         return
-    with delivered_input("keys", len(value)) as acknowledged:
+    with delivered_input("keys", len(value)):
         for char in value:
             name, shift = specials.get(char, (char.lower(), char.isupper()))
             _key_events(name, ("Shift_L",) if shift else ())
         x11.XFlush(display)
-        if not acknowledged:
-            time.sleep(0.08)
 
 
 def move_pointer(x, y):
@@ -297,14 +293,10 @@ def click(x, y, *, button=1):
     # A click can focus a different application window. Resolve its actual
     # destination below the pointer rather than borrowing keyboard focus.
     target = pointer_input_target()
-    with delivered_input(
-        "wheels" if button in (4, 5, 6, 7) else "buttons", target=target
-    ) as acknowledged:
+    with delivered_input("wheels" if button in (4, 5, 6, 7) else "buttons", target=target):
         xtest.XTestFakeButtonEvent(display, button, 1, 0)
         xtest.XTestFakeButtonEvent(display, button, 0, 0)
         x11.XFlush(display)
-        if not acknowledged:
-            time.sleep(0.2)
 
 
 def mouse_button(x, y, button, pressed):
@@ -312,13 +304,9 @@ def mouse_button(x, y, button, pressed):
     if button not in (1, 2, 3):
         raise ValueError("Use click() for wheel gestures")
     move_pointer(x, y)
-    with delivered_input(
-        "presses" if pressed else "buttons", target=pointer_input_target()
-    ) as acknowledged:
+    with delivered_input("presses" if pressed else "buttons", target=pointer_input_target()):
         xtest.XTestFakeButtonEvent(display, button, int(pressed), 0)
         x11.XFlush(display)
-        if not acknowledged:
-            time.sleep(0.08)
 
 
 def read_json_lines(path):
@@ -614,6 +602,68 @@ class NativeUI:
     def command(self, value, *, keyboard=False):
         palette_command(
             self.window, self.process, self.log_path, self.state_path, value, keyboard=keyboard
+        )
+
+    def restore_opaque_backgrounds(self):
+        """Set flat fills through the UI before calibrated color/edge checks.
+
+        Preserve the selected theme and wallpaper. Close only an observed
+        remaining parent menu, so Escape cannot leak into the document or PTY.
+        """
+        self.click("appearance-menu")
+        self.click("submenu:Window transparency")
+        self.click("background-opacity-reset")
+        self.absent("background-opacity")
+        if any(
+            button["name"] == "submenu:Window transparency" and button["enabled"]
+            for button in self.layout()["buttons"]
+        ):
+            key("Escape")
+            self.absent("submenu:Window transparency")
+
+    def pixels(self, filename, control=None, *, timeout=12):
+        """Capture painted RGB in observed window/control bounds, including DPI.
+
+        Retry observations during a resize, never input. Read the capture's own
+        dimensions so a stale layout cannot silently reinterpret its pixels.
+        This does not change the theme, opacity, wallpaper or application state.
+        """
+        deadline = time.monotonic() + timeout
+
+        def remaining():
+            return max(0.001, deadline - time.monotonic())
+
+        def geometry(state):
+            bounds = None
+            if control is not None:
+                bounds = next((b["rect"] for b in state["buttons"] if b["name"] == control), None)
+            return state["size"], state["pixels_per_point"], bounds
+
+        def capture():
+            state = self.layout(
+                lambda state: (
+                    control is None or any(button["name"] == control for button in state["buttons"])
+                ),
+                f"No visible pixel region: {control}",
+                timeout=remaining(),
+            )
+            signature = geometry(state)
+            screenshot(self.window, filename, timeout=remaining())
+            captured = PixelImage.read(ARTIFACTS / filename, timeout=remaining())
+            if signature != geometry(self.layout(timeout=remaining())):
+                return None
+            scale = state["pixels_per_point"]
+            if (captured.width, captured.height) != tuple(
+                round(value * scale) for value in state["size"]
+            ):
+                return None
+            if control is not None:
+                rect = next(b["rect"] for b in state["buttons"] if b["name"] == control)
+                captured = captured.crop([round(value * scale) for value in rect])
+            return captured
+
+        return self.wait(
+            capture, f"Screenshot geometry disagrees with the layout: {filename}", timeout=timeout
         )
 
     def hint(self, label):
@@ -1237,6 +1287,80 @@ def screenshot(window, name, *, timeout=10):
     )
 
 
+@dataclass(frozen=True)
+class PixelImage:
+    """Validated, pixel-aligned RGB capture with its physical window origin."""
+
+    width: int
+    height: int
+    rgb: bytes
+    left: int = 0
+    top: int = 0
+
+    def __post_init__(self):
+        if self.width <= 0 or self.height <= 0 or len(self.rgb) != self.width * self.height * 3:
+            raise AssertionError("Screenshot dimensions disagree with its RGB data")
+
+    @classmethod
+    def read(cls, path, *, timeout=5):
+        """Decode the actual dimensions and bytes in one bounded ImageMagick call."""
+        output = subprocess.check_output(
+            [
+                "convert",
+                str(path),
+                "-format",
+                "%w %h\n",
+                "-write",
+                "info:-",
+                "-depth",
+                "8",
+                "rgb:-",
+            ],
+            timeout=timeout,
+        )
+        header, rgb = output.split(b"\n", 1)
+        width, height = map(int, header.split())
+        return cls(width, height, rgb)
+
+    def crop(self, rect):
+        """Crop physical bounds; invalid/off-screen regions cannot pass as empty images."""
+        left, top, right, bottom = rect
+        if not (0 <= left < right <= self.width and 0 <= top < bottom <= self.height):
+            raise AssertionError(f"Pixel region is outside the screenshot: {rect}")
+        rgb = b"".join(
+            self.rgb[(y * self.width + left) * 3 : (y * self.width + right) * 3]
+            for y in range(top, bottom)
+        )
+        return PixelImage(right - left, bottom - top, rgb, self.left + left, self.top + top)
+
+    def at(self, horizontal=0.5, vertical=0.5):
+        """Sample a relative position inside this region, independent of pane placement."""
+        if not (0 <= horizontal < 1 and 0 <= vertical < 1):
+            raise ValueError("Pixel sample fractions must be in [0, 1)")
+        offset = (int(vertical * self.height) * self.width + int(horizontal * self.width)) * 3
+        return tuple(self.rgb[offset : offset + 3])
+
+    def colors(self):
+        """Count aligned RGB pixels; byte-pattern counts can cross pixel boundaries."""
+        return Counter(zip(self.rgb[::3], self.rgb[1::3], self.rgb[2::3]))
+
+
+def theme_color(identity, role):
+    """Read an expected asset color, following base assets without duplicating RGBs.
+
+    Intrinsic Rust palette colors have no asset definition; targeted checks of
+    those colors supply their explicit reference values instead.
+    """
+    visited = set()
+    while identity not in visited:
+        visited.add(identity)
+        palette = json.loads((ROOT / "themes" / f"{identity}.json").read_text())
+        if color := palette.get("colors", {}).get(role):
+            return tuple(bytes.fromhex(color.removeprefix("#")))
+        identity = palette["base"]
+    raise AssertionError(f"No asset definition for {role} in {sorted(visited)}")
+
+
 def pane_outline_coverage(raw, width, height, rect, scale):
     """Measure all four rendered edges on a flat panel, including fractional DPI.
 
@@ -1306,7 +1430,10 @@ def pane_outline_coverage(raw, width, height, rect, scale):
 
 
 def assert_pane_outline(ui, pane, filename):
-    """Require a complete native focus rectangle; use a theme with flat panel fill."""
+    """Require a complete focus rectangle over an opaque, flat panel.
+
+    Call restore_opaque_backgrounds before this calibrated pixel comparison.
+    """
     last = {}
 
     def painted():
@@ -1317,14 +1444,8 @@ def assert_pane_outline(ui, pane, filename):
         )
         rect = next(button["rect"] for button in state["buttons"] if button["name"] == name)
         scale = state["pixels_per_point"]
-        width, height = [round(value * scale) for value in state["size"]]
-        screenshot(ui.window, filename)
-        raw = subprocess.check_output(
-            ["convert", str(ARTIFACTS / filename), "-depth", "8", "rgb:-"], timeout=10
-        )
-        if len(raw) != width * height * 3:
-            return False
-        last.update(pane_outline_coverage(raw, width, height, rect, scale))
+        image = ui.pixels(filename)
+        last.update(pane_outline_coverage(image.rgb, image.width, image.height, rect, scale))
         return all(coverage >= 0.99 for coverage in last.values())
 
     try:
@@ -1416,22 +1537,20 @@ def saved_theme(directory, expected):
     raise AssertionError(f"Theme {expected!r} was not saved immediately to {preferences}")
 
 
-def background(window, filename, expected):
-    """Require the theme's painted pixel, rather than sleeping before one screenshot."""
+def background(ui, filename, expected, *, control="pane-Editor"):
+    """Observe an opaque theme pixel without sleeping before one screenshot.
+
+    Call restore_opaque_backgrounds first when comparing palette colors.
+    """
     actual = None
 
     def matches():
         nonlocal actual
-        screenshot(window, filename)
-        pixel = subprocess.check_output(
-            ["convert", str(ARTIFACTS / filename), "-format", "%[pixel:p{1300,400}]", "info:"],
-            text=True,
-        )
-        actual = tuple(map(int, re.findall(r"\d+", pixel)[:3]))
+        actual = ui.pixels(filename, control).at(0.95, 0.5)
         return actual == expected
 
     try:
-        wait_for_effect(matches, f"Theme background did not become {expected}", timeout=10)
+        ui.wait(matches, f"Theme background did not become {expected}", timeout=10)
     except AssertionError as error:
         raise AssertionError(f"{filename}: background {actual}, expected {expected}") from error
 

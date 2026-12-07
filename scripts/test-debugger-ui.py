@@ -260,8 +260,12 @@ def run(remote=False, isolated=False):
                     "Debug PTY input was not delivered completely",
                 )
                 assert (project / "input-result").read_text() == "RODE"
-                # No background RPC or busy redraw loop while stopped and idle.
-                time.sleep(0.5)
+                # The producer's file precedes terminal replay. Wait until the
+                # desktop has consumed its final output before checking idle RPCs.
+                ui.control("terminal-output-ended")
+                # Paused replay is the readiness barrier. The interval below
+                # measures the absence of idle RPCs, rather than awaiting startup.
+                ui.paused_debugger()
 
                 def process_stats():
                     fields = (

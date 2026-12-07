@@ -566,6 +566,29 @@ class ValidationTests(unittest.TestCase):
 
 
 class ProvenanceTests(unittest.TestCase):
+    def test_version_probe_disables_mise_update_checks_without_changing_test_settings(self):
+        environment = {"RODE_TEST_MISE": "fixture-mise", "MISE_DISABLE_UPDATE_WARNING": "0"}
+
+        def probe(command, **kwargs):
+            self.assertEqual(kwargs["timeout"], 5)
+            # Model a blocked update endpoint; only a genuinely offline version
+            # observation can succeed. No longer timeout/retry behavior is used.
+            if command[0] == "fixture-mise":
+                if kwargs["env"].get("MISE_DISABLE_UPDATE_WARNING") != "1":
+                    raise subprocess.TimeoutExpired(command, 5)
+            else:
+                self.assertEqual(kwargs["env"]["MISE_DISABLE_UPDATE_WARNING"], "0")
+            return subprocess.CompletedProcess(command, 0, "stable version\n", "")
+
+        with (
+            patch.object(validation_report.subprocess, "run", side_effect=probe),
+            patch.object(validation_report.shutil, "which", return_value=None),
+        ):
+            before = validation_report.toolchain(environment)
+            self.assertEqual(before, validation_report.toolchain(environment))
+        self.assertEqual(environment["MISE_DISABLE_UPDATE_WARNING"], "0")
+        self.assertEqual(before["tools"]["mise"]["version"], "stable version")
+
     def test_version_identity_ignores_stderr_warnings_but_keeps_stderr_only_versions(self):
         release = "mise 1.0"
         warning = "initial warning"

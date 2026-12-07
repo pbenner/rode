@@ -3,44 +3,25 @@
 
 import io
 import os
-import subprocess
 import zipfile
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(Path(__file__).resolve().parent.parent / "target/docx-ui")
 from ui_fixture import native_session, project_args
-from ui_harness import ARTIFACTS, fixture_directory, fixture_environment, key, screenshot, text
+from ui_harness import fixture_directory, fixture_environment, key, screenshot, text
 
 FIXTURE = Path(__file__).resolve().parent.parent / "tests/fixtures/word.docx"
 
 
 def red_heading(ui, label):
     """Acknowledge actual new page pixels, rather than stale page-ready controls."""
-    state = ui.layout()
-    canvas = next(
-        (button for button in state["buttons"] if button["name"] == "image-preview"), None
-    )
-    # Reload can replace the view before its new rasterized page is available.
-    # Keep waiting for actual heading pixels through that intermediate layout.
-    if canvas is None:
-        return False
-    left, top, right, bottom = (round(n * state["pixels_per_point"]) for n in canvas["rect"])
-    name = label + "-reload.png"
-    screenshot(ui.window, name)
-    raw = subprocess.check_output(
-        [
-            "convert",
-            str(ARTIFACTS / name),
-            "-crop",
-            f"{right - left}x{bottom - top}+{left}+{top}",
-            "-depth",
-            "8",
-            "rgb:-",
-        ],
-        timeout=5,
-    )
+    pixels = ui.pixels(label + "-reload.png", "image-preview")
     return (
-        sum(r > 150 and g < 110 and b < 110 for r, g, b in zip(raw[::3], raw[1::3], raw[2::3]))
+        sum(
+            count
+            for (red, green, blue), count in pixels.colors().items()
+            if red > 150 and green < 110 and blue < 110
+        )
         > 100
     )
 

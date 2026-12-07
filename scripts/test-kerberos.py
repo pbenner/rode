@@ -42,6 +42,30 @@ def wait_port(number, child):
     raise RuntimeError("Fixture daemon did not start listening")
 
 
+def wait_expired(klist, cache, environment, *, timeout=10):
+    """Observe the private ticket's expiry; setup may already have consumed its lifetime."""
+    if not Path(cache).is_file():
+        raise RuntimeError("Expired-ticket fixture cache is missing")
+    deadline = time.monotonic() + timeout
+    while True:
+        result = subprocess.run(
+            [klist, "-s", "-c", f"FILE:{cache}"],
+            env=environment,
+            capture_output=True,
+            timeout=max(0.001, min(5, deadline - time.monotonic())),
+        )
+        if result.returncode == 1:
+            return
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"Ticket expiry probe failed: {result.returncode}: {result.stderr!r}"
+            )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("Expired-ticket fixture is still valid")
+        time.sleep(min(0.05, remaining))
+
+
 def main():
     os.chdir(Path(__file__).resolve().parent.parent)
     os.umask(0o077)
@@ -197,12 +221,7 @@ Host *
  PasswordAuthentication no
  KbdInteractiveAuthentication no
 """)
-            time.sleep(2)
-            expired = subprocess.run(
-                [tools["klist"], "-s", "-c", f"FILE:{root}/expired.ccache"], env=env
-            )
-            if expired.returncode == 0:
-                raise RuntimeError("Expired-ticket fixture is still valid")
+            wait_expired(tools["klist"], root / "expired.ccache", env)
             env.update(RODE_TEST_KERBEROS_DIR=str(root), RODE_TEST_KLIST=tools["klist"])
             if binary := env.get("RODE_KERBEROS_TEST_BINARY"):
                 command = [binary, "--ignored", "--nocapture"]

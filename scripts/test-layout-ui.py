@@ -23,6 +23,7 @@ from ui_harness import (
     screenshot,
     stop_process,
     text,
+    theme_color,
     wait_for_project,
     wait_for_window,
     x11,
@@ -88,7 +89,7 @@ def terminal_focus(ui):
     )
 
 
-def active_line(ui, filename, width, height, accent, minimum=80):
+def active_line(ui, filename, accent, minimum=80):
     def painted():
         # Follow the rendered tab instead of assuming a theme's top margin.
         layout = ui.layout()
@@ -99,16 +100,13 @@ def active_line(ui, filename, width, height, accent, minimum=80):
         tab = controls["editor-tab:" + active]
         pane = controls["pane-Editor"]
         scale = layout["pixels_per_point"]
+        image = ui.pixels(filename)
+        width, height = image.width, image.height
         top = max(0, round(tab[1] * scale))
         bottom = min(height, round(tab[3] * scale))
         left = max(0, round(max(pane[0], tab[0]) * scale))
         right = min(width, round(min(pane[2], tab[2]) * scale))
-        screenshot(ui.window, filename)
-        data = subprocess.check_output(
-            ["convert", str(ARTIFACTS / filename), "-depth", "8", "rgb:-"]
-        )
-        if len(data) != width * height * 3:
-            return False
+        data = image.rgb
         # A theme may put the accent at either edge or inside a rounded tab.
         # Require a continuous-width marker inside this active tab, rather
         # than counting unrelated accents across the whole editor header.
@@ -170,6 +168,7 @@ with fixture_directory(prefix="rode-layout-ui-") as base:
             wait_for_project(window, process, log_path, root)
             focus_window(window)
             ui = NativeUI(window, process, log_path, base / "ui-state.json", root)
+            ui.restore_opaque_backgrounds()
             for name in names:
                 ui.open_file(name)
             ui.navigate("f")
@@ -227,7 +226,7 @@ with fixture_directory(prefix="rode-layout-ui-") as base:
             key("Return")
             wait_for(renamed.exists, "Save As did not finish")
             screenshot(window, "tabs-carbon.png")
-            active_line(ui, "tabs-carbon.png", 1380, 900, (220, 163, 37), minimum=240)
+            active_line(ui, "tabs-carbon.png", theme_color("carbon", "accent"), minimum=240)
             ui.hint("All open editors")
             key("Return")
             screenshot(window, "open-editors.png")
@@ -323,9 +322,7 @@ with fixture_directory(prefix="rode-layout-ui-") as base:
             active_line(
                 ui,
                 "minimum-window.png",
-                850,
-                560,
-                (220, 163, 37),
+                theme_color("carbon", "accent"),
                 minimum=140,
             )
             key("Escape")
@@ -338,7 +335,8 @@ with fixture_directory(prefix="rode-layout-ui-") as base:
             ui.resize(1380, 900)
             ui.command("Theme: Phosphor")
             screenshot(window, "tabs-phosphor.png")
-            active_line(ui, "tabs-phosphor.png", 1380, 900, (125, 235, 164))
+            # Phosphor uses the intrinsic Rust palette rather than an asset color.
+            active_line(ui, "tabs-phosphor.png", (125, 235, 164))
             key("t", ("Control_L", "Shift_L"))
             terminal_focus(ui)
             screenshot(window, "terminal-full-height.png")

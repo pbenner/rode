@@ -3,16 +3,13 @@
 
 import json
 import os
-import re
 import shutil
-import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/marp-ui")
 from ui_fixture import native_session, project_args
 from ui_harness import (
-    ARTIFACTS,
     close_window,
     fixture_directory,
     fixture_environment,
@@ -35,29 +32,16 @@ def preview_and_export(ui, project, source, original, label, real):
 
     def slide(number):
         filename = label + f"-slide-{number}.png"
-        screenshot(ui.window, filename)
+        pixels = ui.pixels(filename, "image-preview")
         if not real:
-            sample = subprocess.check_output(
-                [
-                    "convert",
-                    str(ARTIFACTS / filename),
-                    "-format",
-                    "%[pixel:p{840,600}]",
-                    "info:",
-                ],
-                text=True,
-            )
-            red, green, blue = map(int, re.findall(r"\d+", sample)[:3])
+            red, green, blue = pixels.at()
             return (
                 (red > 180 and green < 100 and blue < 100)
                 if number == 1
                 else (blue > 180 and red < 100)
             )
-        pixels = subprocess.check_output(
-            ["convert", str(ARTIFACTS / filename), "-depth", "8", "rgb:-"]
-        )
         wanted = ((28, 35, 49), (22, 59, 44))[number - 1]
-        return pixels.count(bytes(wanted)) > 15000
+        return pixels.colors()[wanted] > 15000
 
     ui.wait(lambda: slide(1), "Marp first slide was not rendered", timeout=35)
     assert source.read_text() == original, "Preview saved or changed the source"

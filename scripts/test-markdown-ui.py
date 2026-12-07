@@ -49,17 +49,8 @@ def wait_for(check, message):
     raise AssertionError(message)
 
 
-def colors(window, name):
-    screenshot(window, name)
-    raw = subprocess.check_output(["convert", str(ARTIFACTS / name), "-depth", "8", "rgb:-"])
-    counts = {}
-    for y in range(160, 850):
-        # Remote startup may collapse the explorer; include the full document
-        # area so a correctly rendered image beside the tool rail is observed.
-        for x in range(60, 1370):
-            color = raw[(y * 1380 + x) * 3 : (y * 1380 + x) * 3 + 3]
-            counts[color] = counts.get(color, 0) + 1
-    return counts
+def colors(ui, name):
+    return ui.pixels(name, "markdown-preview").colors()
 
 
 def run(remote=False):
@@ -165,9 +156,7 @@ fn main() { println!("ready"); }
                 ui.navigate("e")
                 key("r", ("Control_L", "Shift_L"))
                 wait_for(
-                    lambda: (
-                        colors(window, label + "-preview.png").get(bytes((224, 40, 64)), 0) > 500
-                    ),
+                    lambda: colors(ui, label + "-preview.png").get((224, 40, 64), 0) > 500,
                     "The Markdown preview did not render its relative image",
                 )
                 assert source.read_text() == original, "Preview silently saved the source"
@@ -186,9 +175,9 @@ fn main() { println!("ready"); }
                     "Keyboard activation did not copy the display equation",
                 )
                 if isolated:
-                    assert (
-                        colors(window, label + "-sandbox.png").get(bytes((241, 91, 132)), 0) == 0
-                    ), "Markdown image bypassed the sandbox"
+                    assert colors(ui, label + "-sandbox.png").get((241, 91, 132), 0) == 0, (
+                        "Markdown image bypassed the sandbox"
+                    )
                 expected = original + "\n## Unsaved section\n"
                 key("s", ("Control_L",))
                 wait_for(
@@ -227,7 +216,7 @@ fn main() { println!("ready"); }
                 ui.absent("command-palette-input")
                 ui.control("markdown-preview")
                 theme("carbon", ui=ui)
-                colors(window, label + "-carbon.png")
+                colors(ui, label + "-carbon.png")
                 ui.resize(850, 560)
                 screenshot(window, label + "-compact.png")
                 key("f", ("Control_L",))

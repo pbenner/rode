@@ -2,14 +2,72 @@
 """SSH quoting, helper isolation and shell probes without a daemon, account or display."""
 
 import os
+import runpy
 import shlex
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ssh_fixture import config_token, configure, isolated_path, shell_probe
+
+
+class TicketExpiryTests(unittest.TestCase):
+    def setUp(self):
+        self.wait = runpy.run_path(str(Path(__file__).with_name("test-kerberos.py")))[
+            "wait_expired"
+        ]
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.cache = Path(self.directory.name) / "expired.ccache"
+        self.cache.touch()
+
+    def test_already_expired_tickets_continue_without_any_delay(self):
+        with (
+            patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1)) as probe,
+            patch("time.sleep") as sleep,
+        ):
+            self.wait("klist", self.cache, {"KRB5_CONFIG": "private"})
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.kwargs["env"], {"KRB5_CONFIG": "private"})
+        sleep.assert_not_called()
+
+    def test_valid_tickets_are_observed_until_they_expire(self):
+        with (
+            patch(
+                "subprocess.run",
+                side_effect=[subprocess.CompletedProcess([], n) for n in (0, 0, 1)],
+            ) as probe,
+            patch("time.sleep") as sleep,
+        ):
+            self.wait("klist", self.cache, {})
+        self.assertEqual(probe.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertTrue(all(call.args[0] <= 0.05 for call in sleep.call_args_list))
+
+    def test_probe_errors_and_missing_caches_cannot_masquerade_as_expired_tickets(self):
+        with patch(
+            "subprocess.run", return_value=subprocess.CompletedProcess([], -9, stderr=b"killed")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                self.wait("klist", self.cache, {})
+        self.cache.unlink()
+        with patch("subprocess.run") as probe:
+            with self.assertRaisesRegex(RuntimeError, "cache is missing"):
+                self.wait("klist", self.cache, {})
+        probe.assert_not_called()
+
+    def test_non_expiring_tickets_fail_at_the_deadline(self):
+        with (
+            patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)),
+            patch("time.monotonic", side_effect=[0, 0, 2]),
+            patch("time.sleep") as sleep,
+            self.assertRaisesRegex(RuntimeError, "still valid"),
+        ):
+            self.wait("klist", self.cache, {}, timeout=1)
+        sleep.assert_not_called()
 
 
 class SSHFixtureTests(unittest.TestCase):

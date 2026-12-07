@@ -6,9 +6,11 @@ import io
 import json
 import os
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +31,41 @@ from fixture_support import (
 
 
 class FixtureSupportTests(unittest.TestCase):
+    def test_backpressure_relay_reports_a_full_pipe_and_preserves_bytes_and_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "blocked"
+            payload = b"relay payload\n" * (1024 * 1024)
+            relay = Path(__file__).resolve().parent.parent / "tests/fixtures/backpressure_relay.py"
+            child = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(relay),
+                    str(marker),
+                    sys.executable,
+                    "-c",
+                    "import sys; sys.stdout.buffer.write(b'relay payload\\n' * (1024 * 1024)); "
+                    "sys.stdout.buffer.flush(); sys.stdout.buffer.write(sys.stdin.buffer.readline())",
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            try:
+                deadline = time.monotonic() + 10
+                while not marker.exists():
+                    self.assertIsNone(child.poll(), "Relay exited before its pipe filled")
+                    self.assertLess(time.monotonic(), deadline, "No backpressure acknowledgement")
+                    time.sleep(0.01)
+                self.assertEqual(marker.read_text(), "blocked")
+                output, errors = child.communicate(b"input survived\n", timeout=10)
+                self.assertEqual((child.returncode, errors), (0, b""))
+                self.assertEqual(output, payload + b"input survived\n")
+            finally:
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.communicate(timeout=5)
+
     def test_desktop_setup_failure_cleans_registered_services_and_keeps_original_error(self):
         scripts = Path(__file__).resolve().parent
         for cleanup_error in (None, RuntimeError("service cleanup failed")):
@@ -312,7 +349,17 @@ class FixtureSupportTests(unittest.TestCase):
             self.assertEqual(fixture_artifacts(root, sources[0]), sources[0])
 
     def test_home_is_private_under_permissive_umasks_without_changing_the_parent(self):
-        script = "from pathlib import Path; from fixture_support import fixture_environment; import sys; env=fixture_environment(sys.argv[1]); assert Path(env['HOME']).stat().st_mode & 0o777 == 0o700"
+        script = """
+from pathlib import Path
+from fixture_support import fixture_environment
+import sys
+env = fixture_environment(sys.argv[1])
+home = Path(env['HOME'])
+# Reproduce a dependency creating a nested font cache before RODE starts.
+(home / '.cache/fontconfig').mkdir(parents=True)
+assert home.stat().st_mode & 0o777 == 0o700
+assert (home / '.cache').stat().st_mode & 0o777 == 0o700
+"""
         for mask in (0o002, 0o022, 0o077):
             with tempfile.TemporaryDirectory() as directory:
                 subprocess.run(
@@ -336,6 +383,23 @@ class FixtureSupportTests(unittest.TestCase):
             home.symlink_to(other, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "non-symlink"):
                 fixture_environment(base)
+
+    def test_existing_unsafe_or_redirected_home_caches_are_rejected_not_repaired(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            home = private_directory(base / "home")
+            cache = home / ".cache"
+            cache.mkdir(mode=0o775)
+            cache.chmod(0o775)
+            with self.assertRaisesRegex(ValueError, "0700"):
+                fixture_environment(base)
+            self.assertEqual(cache.stat().st_mode & 0o777, 0o775)
+            cache.rmdir()
+            target = private_directory(base / "other-cache")
+            cache.symlink_to(target, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "non-symlink"):
+                fixture_environment(base)
+            self.assertEqual(list(target.iterdir()), [])
 
     def test_ron_storage_decodes_quoted_unicode_paths_before_the_nested_json(self):
         payload = {"project ' with spaces λ": {"path": 'backslash\\ and "quote"'}}

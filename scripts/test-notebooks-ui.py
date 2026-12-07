@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from fixture_support import private_directory
+
 ROOT = Path(__file__).resolve().parent.parent
 os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/notebook-ui")
 from test_capabilities import skip
@@ -723,6 +725,8 @@ def run(remote=False):
         # IPython writes its profile on the execution host. Grant that fixture
         # directory explicitly while keeping the sibling access probe hidden.
         host_home = Path(os.environ["RODE_TEST_SSH_HOME"] if remote else environment["HOME"])
+        # The execution host can have a different HOME from the desktop fixture.
+        private_directory(host_home / ".cache")
         profile = host_home / ".ipython"
         profile.mkdir(exist_ok=True)
         font_caches = {

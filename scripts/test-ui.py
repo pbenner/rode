@@ -25,6 +25,7 @@ from ui_harness import (
     screenshot,
     text,
     theme,
+    theme_color,
     wait_for_project,
     wait_for_window,
 )
@@ -128,11 +129,14 @@ fn run_step(step: usize) {
         ui.absent("ssh-field-Host / alias")
         ui.terminal_input()
         text("RODE_THEME_SESSION=kept\n")
+        # Startup above exercises the real defaults; exact palette samples
+        # below need opaque fills instead of colors blended with wallpaper.
+        ui.restore_opaque_backgrounds()
         theme("carbon", ui=ui)
         saved_theme(directory, "carbon")
         ui.navigate("e")
         ui.document(path)
-        background(window, "carbon.png", (16, 16, 16))
+        background(ui, "carbon.png", theme_color("carbon", "background"))
         # The status-bar menu contains built-ins plus the custom fixture.
         # Exercise the visible UI control as well as command-palette selection.
         click_button(
@@ -152,30 +156,32 @@ fn run_step(step: usize) {
             "interface-theme:phosphor",
         )
         saved_theme(directory, "phosphor")
-        background(window, "phosphor.png", (13, 18, 20))
-        for preset, color in [
-            ("carbon-edge", (16, 16, 16)),
-            ("matrix", (6, 12, 8)),
-            ("amber", (16, 12, 7)),
-            ("ice", (8, 15, 26)),
-            ("neon", (17, 11, 27)),
-            ("afterglow", (19, 18, 25)),
-            ("knight-rider", (9, 10, 12)),
-            ("hologram", (7, 18, 31)),
-            ("telemetry", (5, 15, 18)),
-            ("studio", (23, 26, 33)),
-            ("studio-neutral", (26, 27, 30)),
-            ("studio-hacker", (16, 21, 18)),
+        # Phosphor's intrinsic base lives in Rust; pin that reference in this
+        # targeted appearance check rather than guessing it from another theme.
+        background(ui, "phosphor.png", (13, 18, 20))
+        for preset in [
+            "carbon-edge",
+            "matrix",
+            "amber",
+            "ice",
+            "neon",
+            "afterglow",
+            "knight-rider",
+            "hologram",
+            "telemetry",
+            "studio",
+            "studio-neutral",
+            "studio-hacker",
         ]:
             theme(preset.replace("-", " "), ui=ui)
             saved_theme(directory, preset)
-            background(window, preset + ".png", color)
+            background(ui, preset + ".png", theme_color(preset, "background"))
         theme("Code Dark", ui=ui)
         saved_theme(directory, "code-dark")
-        background(window, "code-dark.png", (30, 30, 30))
+        background(ui, "code-dark.png", theme_color("code-dark", "background"))
         theme("smoke custom", ui=ui)
         saved_theme(directory, "custom:smoke")
-        background(window, "custom.png", (21, 18, 26))
+        background(ui, "custom.png", (21, 18, 26))
         click_button(
             window,
             process,
@@ -211,19 +217,7 @@ fn run_step(step: usize) {
             "Theme switch restarted the terminal"
         )
 
-        # Exclude startup and editing work from the idle sample.
-        def ticks():
-            fields = Path(f"/proc/{process.pid}/stat").read_text().split()
-            return int(fields[13]) + int(fields[14])
-
-        before = ticks()
-        time.sleep(1.0)
-        after = ticks()
-        memory = re.search(r"VmRSS:\s+(\d+) kB", Path(f"/proc/{process.pid}/status").read_text())
         print("Native open/edit/save, find, terminal, and connection dialog smoke completed.")
-        print(
-            f"Idle CPU sample: {after - before} scheduler ticks / 1 s; RSS: {int(memory[1]) / 1024:.1f} MiB"
-        )
         print(f"Screenshots: {ARTIFACTS}")
         close_window(window, process)
         # A real native restart exercises eframe's persistence, without --theme.
@@ -237,7 +231,13 @@ fn run_step(step: usize) {
             window, process, ARTIFACTS / "app.log", Path(environment["RODE_UI_TEST_STATE"]), base
         )
         ui.control("appearance-menu")
-        background(window, "theme-restored.png", (26, 27, 30))
+        ui.control("welcome-screen")
+        background(
+            ui,
+            "theme-restored.png",
+            theme_color("studio-neutral", "background"),
+            control="pane-Tools",
+        )
         close_window(window, process)
         print(
             "Built-in/custom theme switching, immediate config writes, terminal preservation, and native restart persistence passed."

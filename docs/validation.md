@@ -264,6 +264,18 @@ When adding a fixture, reuse `scripts/ui_fixture.py`, `scripts/ui_harness.py` an
   literal arguments, stdin and cancellation against the [launch contract](architecture.md#compact-process-arguments).
 - Keep screenshots and probes observational. A failed screenshot must not prevent
   saving logs/state, and fixture probes must not repair broken application behavior.
+- Keep behavior checks independent of appearance defaults. Pixel checks use
+  `NativeUI.pixels()` with named control bounds and the observed DPI. Palette and
+  outline comparisons explicitly select their theme and opaque fills; asset color
+  expectations use `theme_color()` rather than copied RGB values. Fresh-start and
+  transparency checks retain the real defaults. Timing samples and deliberately
+  stalled peers may use measured intervals; ordinary input uses acknowledgements.
+- Poll only for an observable condition and stop immediately when it arrives.
+  Input receipts replace pacing sleeps; backpressure tests acknowledge blocked
+  I/O, and lock tests observe inode access. Keep real-time intervals for deliberate
+  fault injection or testing time itself (expiry, leases, shutdown or idle RPCs), and
+  explain which boundary the interval must cross. Informational CPU samples do
+  not belong in ordinary smoke tests; use the manual performance checks below.
 
 Harness regressions are `scripts/test-ci.py`, `scripts/test-validation.py`,
 `scripts/test-rust-tests.py`, `scripts/test-fixture-support.py`,

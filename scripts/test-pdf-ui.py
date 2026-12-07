@@ -2,7 +2,6 @@
 """Native read-only PDFs, page navigation/reload and local/SSH sandbox reads."""
 
 import os
-import re
 import shutil
 import subprocess
 import time
@@ -41,17 +40,18 @@ def wait_for(check, message):
     raise AssertionError(message)
 
 
-def wheel(up, ticks=1):
-    for _ in range(ticks):
-        click(840, 520, button=4 if up else 5)
-
-
-def color(window, name, kind):
-    screenshot(window, name)
-    value = subprocess.check_output(
-        ["convert", str(ARTIFACTS / name), "-format", "%[pixel:p{840,520}]", "info:"], text=True
+def wheel(ui, up, ticks=1):
+    point = ui.control(
+        "pdf-document"
+        if any(b["name"] == "pdf-document" for b in ui.layout()["buttons"])
+        else "image-preview"
     )
-    rgb = tuple(map(int, re.findall(r"\d+", value)[:3]))
+    for _ in range(ticks):
+        click(*point, button=4 if up else 5)
+
+
+def color(ui, name, kind):
+    rgb = ui.pixels(name, "image-preview").at()
     if kind == "red":
         return rgb[0] > 180 and rgb[1] < 100 and rgb[2] < 100
     if kind == "blue":
@@ -108,7 +108,7 @@ def run(remote=False):
                 ui = NativeUI(window, process, log_path, environment["RODE_UI_TEST_STATE"], root)
                 ui.open_file("report.PDF")
                 wait_for(
-                    lambda: color(window, label + "-first-page.png", "red"),
+                    lambda: color(ui, label + "-first-page.png", "red"),
                     "First PDF page missing",
                 )
                 ui.control("pdf-text-ready:1")
@@ -188,36 +188,36 @@ def run(remote=False):
                 ui.control("pdf-current-page:1")
                 ui.control("pdf-page-ready:1")
                 # Wheel/trackpad navigation also works when a whole page fits.
-                wheel(False, 4)
+                wheel(ui, False, 4)
                 wait_for(
-                    lambda: color(window, label + "-wheel-next.png", "blue"),
+                    lambda: color(ui, label + "-wheel-next.png", "blue"),
                     "Wheel did not advance to the next PDF page",
                 )
-                wheel(True, 4)
+                wheel(ui, True, 4)
                 wait_for(
-                    lambda: color(window, label + "-wheel-previous.png", "red"),
+                    lambda: color(ui, label + "-wheel-previous.png", "red"),
                     "Wheel did not return to the previous PDF page",
                 )
-                click(840, 520)
+                ui.click("image-preview")
                 key("equal", ("Control_L",))
-                wheel(False)
-                assert color(window, label + "-scroll-within-page.png", "red"), (
+                wheel(ui, False)
+                assert color(ui, label + "-scroll-within-page.png", "red"), (
                     "Scrolling a zoomed page skipped its remaining content"
                 )
-                wheel(False, 20)
+                wheel(ui, False, 20)
                 wait_for(
-                    lambda: color(window, label + "-scroll-next.png", "blue"),
+                    lambda: color(ui, label + "-scroll-next.png", "blue"),
                     "Scrolling past the bottom did not advance the PDF",
                 )
-                wheel(True, 20)
+                wheel(ui, True, 20)
                 wait_for(
-                    lambda: color(window, label + "-scroll-back.png", "red"),
+                    lambda: color(ui, label + "-scroll-back.png", "red"),
                     "Scrolling past the top did not go back in the PDF",
                 )
                 key("minus", ("Control_L",))
                 key("Page_Down")
                 wait_for(
-                    lambda: color(window, label + "-second-page.png", "blue"),
+                    lambda: color(ui, label + "-second-page.png", "blue"),
                     "Second PDF page missing",
                 )
                 key("equal", ("Control_L",))
@@ -245,7 +245,7 @@ def run(remote=False):
                 ui.click("pdf-document")
                 key("Home")
                 ui.control("pdf-current-page:1")
-                wheel(False, 4)
+                wheel(ui, False, 4)
                 ui.layout(
                     lambda state: {"pdf-page-ready:1", "pdf-page-ready:2"}.issubset(
                         button["name"] for button in state["buttons"]
@@ -275,7 +275,7 @@ def run(remote=False):
                 ui.click("image-fit")
                 ui.control("pdf-page-ready:2")
                 wait_for(
-                    lambda: color(window, label + "-single-again.png", "blue"),
+                    lambda: color(ui, label + "-single-again.png", "blue"),
                     "Returning to single-page mode lost the selected page",
                 )
                 original = pdf.read_bytes()
@@ -296,15 +296,15 @@ def run(remote=False):
                 pdf.write_bytes(original.replace(b"0.1 0.25 0.9 rg", b"0.1 0.80 0.1 rg"))
                 ui.command("PDF: Reload preview")
                 wait_for(
-                    lambda: color(window, label + "-reload.png", "green"),
+                    lambda: color(ui, label + "-reload.png", "green"),
                     "Reload lost the selected page",
                 )
                 ui.command("Theme: Matrix")
-                assert color(window, label + "-matrix.png", "green"), "Theme tinted PDF content"
+                assert color(ui, label + "-matrix.png", "green"), "Theme tinted PDF content"
                 pdf.write_bytes(b"%PDF-1.4\nbroken\n")
                 ui.command("PDF: Reload preview")
                 ui.control("notice-dismiss")
-                assert color(window, label + "-failed-reload.png", "green"), (
+                assert color(ui, label + "-failed-reload.png", "green"), (
                     "Failed reload lost previous page"
                 )
                 ui.command("PDF: Toggle fullscreen")

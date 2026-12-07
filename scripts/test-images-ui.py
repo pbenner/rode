@@ -3,7 +3,6 @@
 
 import hashlib
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -76,36 +75,26 @@ def wait_for(check, message):
     raise AssertionError(message)
 
 
-def pixels(window, name, color, size=(1380, 900), check=lambda bounds: True):
-    # Observe until the expected frame is painted; never repeat the zoom/reload input.
-    until = time.monotonic() + 12
-    last = None
-    while time.monotonic() < until:
-        last = pixel_bounds(window, name, color, size)
-        if last is not None and check(last):
-            return last
-        time.sleep(0.05)
-    raise AssertionError(f"Image pixels/bounds did not become ready: {name}: {last}")
+def pixels(ui, name, color, check=lambda bounds: True):
+    # Observe the actual canvas at its current size/DPI; never repeat zoom input.
+    def painted():
+        image = ui.pixels(name, "image-preview")
+        points = [
+            (image.left + index % image.width, image.top + index // image.width)
+            for index, rgb in enumerate(zip(image.rgb[::3], image.rgb[1::3], image.rgb[2::3]))
+            if rgb == color
+        ]
+        if len(points) <= 100:
+            return False
+        last = (
+            min(x for x, _ in points),
+            min(y for _, y in points),
+            max(x for x, _ in points),
+            max(y for _, y in points),
+        )
+        return last if check(last) else False
 
-
-def pixel_bounds(window, name, color, size):
-    screenshot(window, name)
-    raw = subprocess.check_output(["convert", str(ARTIFACTS / name), "-depth", "8", "rgb:-"])
-    width, height = size
-    assert len(raw) == width * height * 3
-    points = []
-    for y in range(160, height - 40):
-        for x in range(310, width - 10):
-            if raw[(y * width + x) * 3 : (y * width + x) * 3 + 3] == bytes(color):
-                points.append((x, y))
-    if len(points) <= 100:
-        return None
-    return (
-        min(x for x, _ in points),
-        min(y for _, y in points),
-        max(x for x, _ in points),
-        max(y for _, y in points),
-    )
+    return ui.wait(painted, f"Image pixels/bounds did not become ready: {name}")
 
 
 def run(remote=False):
@@ -166,23 +155,26 @@ def run(remote=False):
                 focus_window(window)
                 ui = NativeUI(window, process, log_path, state_path, root)
                 ui.open_file("alpha.png")
+                scale = ui.layout()["pixels_per_point"]
                 normal = pixels(
-                    window,
+                    ui,
                     label + "-png-phosphor.png",
                     (224, 40, 64),
-                    check=lambda b: 118 <= b[2] - b[0] <= 121 and 158 <= b[3] - b[1] <= 161,
+                    check=lambda b: (
+                        abs(b[2] - b[0] + 1 - 120 * scale) <= 2
+                        and abs(b[3] - b[1] + 1 - 160 * scale) <= 2
+                    ),
                 )
-                assert 118 <= normal[2] - normal[0] <= 121 and 158 <= normal[3] - normal[1] <= 161
                 key("equal", ("Control_L",))
                 pixels(
-                    window,
+                    ui,
                     label + "-first-zoom.png",
                     (224, 40, 64),
                     check=lambda b: b[2] - b[0] > (normal[2] - normal[0]) * 1.2,
                 )
                 key("equal", ("Control_L",))
                 enlarged = pixels(
-                    window,
+                    ui,
                     label + "-zoom.png",
                     (224, 40, 64),
                     check=lambda b: b[2] - b[0] > (normal[2] - normal[0]) * 1.4,
@@ -206,7 +198,7 @@ def run(remote=False):
                 ui.open_file("alpha.png")
                 png(image, alternate=True)
                 ui.command("Image: Reload preview")
-                pixels(window, label + "-reloaded.png", (240, 160, 24))
+                pixels(ui, label + "-reloaded.png", (240, 160, 24))
                 ui.command("Theme: Carbon")
                 screenshot(window, label + "-carbon.png")
                 ui.resize(850, 560)
@@ -215,10 +207,9 @@ def run(remote=False):
                 # cover the image. Acknowledge it before measuring rendered bounds.
                 ui.open_file("corrupt.png", expect_error=True)
                 pixels(
-                    window,
+                    ui,
                     label + "-corrupt-keeps-current-tab.png",
                     (240, 160, 24),
-                    size=(850, 560),
                 )
                 click_button(window, process, log_path, state_path, "notice-dismiss")
                 wait_for_ui_state(
@@ -258,20 +249,11 @@ def run(remote=False):
                     )
 
                 pixels(
-                    window,
+                    ui,
                     label + "-compact-fit.png",
                     (240, 160, 24),
-                    size=(850, 560),
                     check=fits_canvas,
                 )
-                before = Path(f"/proc/{process.pid}/stat").read_text().split()
-                time.sleep(1)
-                after = Path(f"/proc/{process.pid}/stat").read_text().split()
-                ticks = sum(map(int, after[13:15])) - sum(map(int, before[13:15]))
-                memory = re.search(
-                    r"VmRSS:\s+(\d+) kB", Path(f"/proc/{process.pid}/status").read_text()
-                )
-                print(f"{label}: image idle {ticks} ticks/s; RSS {int(memory[1]) / 1024:.1f} MiB")
                 ui.resize(1380, 900)
                 ui.open_file("notes.txt")
                 key("s", ("Control_L",))

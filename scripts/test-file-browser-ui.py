@@ -36,24 +36,13 @@ def wait_for(check, message):
     raise AssertionError(message)
 
 
-def image_pixels(window, name, color, minimum):
-    # Opening and rendering a document are asynchronous. Observe the result
-    # rather than assuming that the previous tab has disappeared after a sleep.
-    def rendered():
-        screenshot(window, name)
-        raw = subprocess.check_output(["convert", str(ARTIFACTS / name), "-depth", "8", "rgb:-"])
-        # Ignore bars/explorer; inspect the editor body only.
-        width = 1380
-        return (
-            sum(
-                raw[(y * width + x) * 3 : (y * width + x) * 3 + 3] == bytes(color)
-                for y in range(200, 760)
-                for x in range(310, 1370)
-            )
-            >= minimum
-        )
-
-    wait_for(rendered, f"{name}: document did not render {minimum} pixels of {color}")
+def image_pixels(ui, name, color, minimum):
+    # Inspect the document canvas, excluding chrome and wallpaper that could
+    # otherwise accidentally satisfy a document-color check.
+    ui.wait(
+        lambda: ui.pixels(name, "image-preview").colors()[color] >= minimum,
+        f"{name}: document did not render {minimum} pixels of {color}",
+    )
 
 
 def run(remote=False, scenario="all"):
@@ -187,9 +176,9 @@ def run(remote=False, scenario="all"):
                     screenshot(window, label + "-hex.png")
                     assert binary.read_bytes() == bytes(range(256))
                     choose("picture.png")
-                    image_pixels(window, label + "-image.png", (224, 40, 64), 10000)
+                    image_pixels(ui, label + "-image.png", (224, 40, 64), 10000)
                     choose("pages.pdf")
-                    image_pixels(window, label + "-pdf.png", (255, 255, 255), 10000)
+                    image_pixels(ui, label + "-pdf.png", (255, 255, 255), 10000)
                 close_window(window, process)
                 print(label + ": file-browser assertions passed.")
             finally:

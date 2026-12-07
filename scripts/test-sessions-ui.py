@@ -199,6 +199,9 @@ def run():
                         right_edge="pane-Terminal",
                     )
 
+                # This section compares flat button fills; keep it independent
+                # of the default wallpaper and window opacity.
+                clients[process.pid].restore_opaque_backgrounds()
                 persistence_button(False, "persist-off.png")
                 click_control("terminal-persist:off")
                 wait_for(

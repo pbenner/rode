@@ -267,6 +267,10 @@ def fixture_environment(base, *, environment=None, **overrides):
     # must meet exactly the same contract as the default directories.
     for name in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"):
         private_directory(environment[name])
+    # RODE's host-local temporary storage uses HOME/.cache even when XDG
+    # cache storage is elsewhere. Create that parent before fixture tools can
+    # create it with their process umask; never repair an unsafe existing path.
+    private_directory(Path(environment["HOME"]) / ".cache")
     return environment
 
 

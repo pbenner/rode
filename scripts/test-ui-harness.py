@@ -16,6 +16,7 @@ from unittest.mock import Mock, call, patch
 import ui_harness
 from ui_harness import (
     NativeUI,
+    PixelImage,
     background,
     button_fill_contrast,
     click_button,
@@ -28,12 +29,133 @@ from ui_harness import (
     screenshot,
     stop_fixture_agents,
     stop_process,
+    theme_color,
     viewport_state_path,
     wait_for_button,
     wait_for_project,
     wait_for_ui_state,
     wait_for_window,
 )
+
+
+class PixelImageTests(unittest.TestCase):
+    def test_crops_preserve_aligned_pixels_and_physical_origin(self):
+        image = PixelImage(3, 2, bytes(range(18)))
+        cropped = image.crop((1, 0, 3, 2))
+        self.assertEqual((cropped.width, cropped.height, cropped.left, cropped.top), (2, 2, 1, 0))
+        self.assertEqual(cropped.rgb, bytes([*range(3, 9), *range(12, 18)]))
+        inner = cropped.crop((0, 1, 1, 2))
+        self.assertEqual((inner.left, inner.top, inner.at()), (1, 1, (12, 13, 14)))
+
+    def test_counts_never_include_byte_patterns_crossing_pixel_boundaries(self):
+        image = PixelImage(2, 1, bytes((1, 2, 3, 4, 5, 6)))
+        self.assertEqual(image.colors()[(2, 3, 4)], 0)
+        self.assertEqual(image.colors()[(1, 2, 3)], 1)
+
+    def test_invalid_images_crops_and_sample_positions_fail_instead_of_passing_empty(self):
+        for width, height, rgb in [(0, 1, b""), (1, 1, b""), (1, 1, b"1234")]:
+            with self.assertRaisesRegex(AssertionError, "RGB data"):
+                PixelImage(width, height, rgb)
+        image = PixelImage(2, 2, b"123" * 4)
+        for rect in [(-1, 0, 1, 1), (0, 0, 3, 1), (1, 0, 1, 1), (0, 1, 1, 0)]:
+            with self.assertRaisesRegex(AssertionError, "outside"):
+                image.crop(rect)
+        for point in [(-0.1, 0), (1, 0), (0, float("nan"))]:
+            with self.assertRaises(ValueError):
+                image.at(*point)
+
+    def test_capture_reads_dimensions_without_treating_binary_newlines_as_headers(self):
+        with patch("ui_harness.subprocess.check_output", return_value=b"1 1\n\n\x00\xff") as read:
+            image = PixelImage.read("fixture.png")
+        self.assertEqual(image.at(), (10, 0, 255))
+        self.assertEqual(read.call_args.kwargs["timeout"], 5)
+
+    def test_native_region_capture_follows_moved_controls_and_fractional_dpi(self):
+        process = Mock()
+        process.poll.return_value = None
+        ui = NativeUI(0x123, process, "log", "state")
+        for scale in (1, 1.25, 2):
+            width, height = round(80 * scale), round(60 * scale)
+            state = dict(
+                size=[80, 60],
+                pixels_per_point=scale,
+                buttons=[dict(name="canvas", rect=[12, 8, 52, 40])],
+            )
+            image = PixelImage(width, height, bytes((20, 40, 60)) * width * height)
+            with (
+                self.subTest(scale=scale),
+                patch.object(ui, "layout", return_value=state),
+                patch("ui_harness.screenshot"),
+                patch.object(PixelImage, "read", return_value=image),
+            ):
+                captured = ui.pixels("fixture.png", "canvas")
+                self.assertEqual(
+                    (captured.left, captured.top), (round(12 * scale), round(8 * scale))
+                )
+                self.assertEqual(captured.at(), (20, 40, 60))
+                self.assertEqual(
+                    (captured.width, captured.height), (round(40 * scale), round(32 * scale))
+                )
+
+    def test_resize_race_recaptures_without_input_or_accepting_stale_dimensions(self):
+        process = Mock()
+        process.poll.return_value = None
+        ui = NativeUI(0x123, process, "log", "state")
+        with (
+            patch.object(ui, "layout", return_value=dict(size=[2, 2], pixels_per_point=1)),
+            patch("ui_harness.screenshot") as capture,
+            patch.object(
+                PixelImage,
+                "read",
+                side_effect=[
+                    PixelImage(4, 1, b"123" * 4),
+                    PixelImage(2, 2, b"456" * 4),
+                ],
+            ),
+            patch("ui_harness.time.sleep"),
+            patch("ui_harness.key") as key,
+            patch("ui_harness.click") as click,
+        ):
+            image = ui.pixels("resize.png")
+        self.assertEqual((image.width, image.height, image.at()), (2, 2, (52, 53, 54)))
+        self.assertEqual(capture.call_count, 2)
+        key.assert_not_called()
+        click.assert_not_called()
+
+    def test_control_movement_during_capture_cannot_satisfy_the_previous_region(self):
+        process = Mock()
+        process.poll.return_value = None
+        ui = NativeUI(0x123, process, "log", "state")
+        before = dict(
+            size=[2, 1], pixels_per_point=1, buttons=[dict(name="cell", rect=[0, 0, 1, 1])]
+        )
+        after = dict(
+            size=[2, 1], pixels_per_point=1, buttons=[dict(name="cell", rect=[1, 0, 2, 1])]
+        )
+        with (
+            patch.object(ui, "layout", side_effect=[before, after, after, after]),
+            patch("ui_harness.screenshot") as capture,
+            patch.object(PixelImage, "read", return_value=PixelImage(2, 1, b"123456")),
+            patch("ui_harness.time.sleep"),
+        ):
+            image = ui.pixels("moving.png", "cell")
+        self.assertEqual((image.left, image.at()), (1, (52, 53, 54)))
+        self.assertEqual(capture.call_count, 2)
+
+    def test_palette_expectations_follow_asset_inheritance_and_reject_missing_roles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "themes").mkdir()
+            for name, palette in {
+                "parent": dict(base="parent", colors=dict(background="#123456", accent="#abcdef")),
+                "child": dict(base="parent", colors=dict(accent="#765432")),
+            }.items():
+                (root / "themes" / f"{name}.json").write_text(json.dumps(palette))
+            with patch("ui_harness.ROOT", root):
+                self.assertEqual(theme_color("child", "background"), (0x12, 0x34, 0x56))
+                self.assertEqual(theme_color("child", "accent"), (0x76, 0x54, 0x32))
+                with self.assertRaisesRegex(AssertionError, "No asset definition"):
+                    theme_color("child", "absent")
 
 
 class InputBatchingTests(unittest.TestCase):
@@ -58,17 +180,17 @@ class InputBatchingTests(unittest.TestCase):
             call("Return", 1),
             call("Return", 0),
         ]
-        for paced in (False, True):
+        for per_key in (False, True):
             with (
-                self.subTest(paced=paced),
+                self.subTest(per_key=per_key),
                 patch("ui_harness.event") as event,
                 patch("ui_harness.x11.XFlush") as flush,
                 patch("ui_harness.time.sleep") as sleep,
             ):
-                ui_harness.text("aa_A!\n", paced=paced)
+                ui_harness.text("aa_A!\n", per_key=per_key)
                 self.assertEqual(event.call_args_list, expected)
-                self.assertEqual(flush.call_count, 6 if paced else 1)
-                self.assertEqual(sleep.call_args_list, [call(0.08)] * (6 if paced else 1))
+                self.assertEqual(flush.call_count, 6 if per_key else 1)
+                sleep.assert_not_called()
 
     def test_empty_text_sends_no_input_and_does_not_sleep(self):
         with (
@@ -201,7 +323,28 @@ class InputReceiptTests(unittest.TestCase):
         ):
             ui_harness.click(100, 120)
         focused.assert_not_called()
-        sleep.assert_called_once_with(0.2)
+        sleep.assert_not_called()
+
+    def test_per_key_input_acknowledges_each_character_without_pacing(self):
+        self.write()
+        delivered = 0
+
+        def send(*_args):
+            nonlocal delivered
+            delivered += 1
+            self.write(keys=delivered)
+
+        with (
+            patch("ui_harness.input_target", return_value=self.target),
+            patch("ui_harness._key_events", side_effect=send),
+            patch("ui_harness.x11.XFlush") as flush,
+            patch.object(self.target, "wait", wraps=self.target.wait) as wait,
+            patch("ui_harness.time.sleep") as sleep,
+        ):
+            ui_harness.text("aa\n", per_key=True)
+        self.assertEqual(wait.call_args_list, [call(dict(keys=n)) for n in (1, 2, 3)])
+        self.assertEqual(flush.call_count, 3)
+        sleep.assert_not_called()
 
     def test_controlled_pause_defers_every_receipt_until_after_resume(self):
         self.write(keys=3)
@@ -1302,14 +1445,19 @@ class NativeUIReadinessTests(unittest.TestCase):
 
     def test_visual_background_waits_for_painted_pixels_without_a_fixed_render_delay(self):
         with (
-            patch("ui_harness.screenshot") as capture,
-            patch(
-                "ui_harness.subprocess.check_output", side_effect=["srgb(0,0,0)", "srgb(16,16,16)"]
-            ),
+            patch.object(
+                self.ui,
+                "pixels",
+                side_effect=[
+                    PixelImage(1, 1, b"\x00\x00\x00"),
+                    PixelImage(1, 1, b"\x10\x10\x10"),
+                ],
+            ) as capture,
             patch("ui_harness.time.sleep"),
         ):
-            background(0x123, "theme.png", (16, 16, 16))
+            background(self.ui, "theme.png", (16, 16, 16))
             self.assertEqual(capture.call_count, 2)
+            capture.assert_called_with("theme.png", "pane-Editor")
 
     @staticmethod
     def paint_state(number, *, moved=False):
