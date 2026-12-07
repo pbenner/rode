@@ -129,8 +129,8 @@ download URLs or generation prompts, dimensions, sizes and SHA-256 hashes. The
 Both are embedded in `rode --theme-licenses` and included by the Debian notice
 collector. No creator or museum endorsement is implied. Files retain their
 source colours; RODE only scales and crops them for display. The Fuji preset
-omits the museum scan's pale paper border in the wallpaper and preview. Presets are
-disabled by default and need no runtime downloads.
+omits the museum scan's pale paper border in the wallpaper and preview.
+Nightfall Megacity is the initial background; presets need no runtime downloads.
 
 ## Future artwork changes
 

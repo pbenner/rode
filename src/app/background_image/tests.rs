@@ -8,6 +8,9 @@ fn preset_popup_stays_above_its_reopened_settings_dialog() {
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());
     let mut app = EditorApp::new(&cc, Startup::default());
     app.select_theme("samurai", &ctx);
+    // Keep this popup-layering scenario's first row visible rather than
+    // scrolling the dropdown to the initially selected default picture.
+    app.background_image.remove(&ctx);
     ui_probe::install_at(&ctx, probe.clone());
 
     let frame = |app: &mut EditorApp, events| {
@@ -239,11 +242,41 @@ fn included_pictures_match_reviewed_bytes_and_fit_the_preview_budget() {
 }
 
 #[test]
+fn default_picture_can_be_disabled_reenabled_and_removed_without_idle_writes() {
+    let ctx = egui::Context::default();
+    let mut storage = Storage::default();
+    let mut state = State::load(Some(&storage));
+    assert_eq!(state.preset.unwrap().id, "dystopian-megacity");
+    assert!(state.enabled && state.needs_load);
+    assert_eq!(state.opacity, 1.);
+    state.store(&mut storage);
+    assert_eq!(storage.1, 0);
+
+    state.enable(false, &ctx);
+    state.store(&mut storage);
+    let mut state = State::load(Some(&storage));
+    assert!(!state.enabled && !state.needs_load);
+    assert_eq!(state.preset.unwrap().id, presets::DEFAULT_ID);
+    state.enable(true, &ctx);
+    state.set_opacity(0.35, &ctx);
+    state.store(&mut storage);
+    let mut state = State::load(Some(&storage));
+    assert!(state.enabled && state.needs_load);
+    assert_eq!(state.preset.unwrap().id, presets::DEFAULT_ID);
+    assert_eq!(state.opacity, 0.35);
+    state.remove(&ctx);
+    state.store(&mut storage);
+    let state = State::load(Some(&storage));
+    assert!(!state.enabled && !state.has_source());
+}
+
+#[test]
 fn presets_and_local_images_restore_exclusively_without_idle_preference_writes() {
     let ctx = egui::Context::default();
     let mut storage = Storage::default();
     let mut state = State::load(None);
-    assert!(!state.enabled && !state.has_source());
+    assert!(state.enabled && state.has_source());
+    assert_eq!(state.preset.unwrap().id, presets::DEFAULT_ID);
     state.choose("/pictures/mine.jpg", &ctx).unwrap();
     state.choose_preset(&presets::ALL[0], &ctx);
     state.set_opacity(0.6, &ctx);

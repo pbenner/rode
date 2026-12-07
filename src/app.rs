@@ -311,7 +311,7 @@ impl EditorApp {
                 .and_then(|storage| storage.get_string(key))
                 .and_then(|value| value.parse::<f32>().ok())
                 .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
-                .unwrap_or(1.)
+                .unwrap_or(theme::DEFAULT_OPACITY)
         };
         themes.set_background_opacity(opacity(theme::OPACITY_STORAGE_KEY), &cc.egui_ctx);
         themes.set_popup_opacity(opacity(theme::POPUP_OPACITY_STORAGE_KEY), &cc.egui_ctx);

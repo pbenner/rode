@@ -57,7 +57,10 @@ pub const POPUP_OPACITY_STORAGE_KEY: &str = "popup_opacity";
 
 /// Initial appearance and missing-preset fallback. Saved/CLI selections still
 /// take precedence; this does not change the base of existing custom themes.
-pub const DEFAULT_THEME_ID: &str = "atelier-dark";
+pub const DEFAULT_THEME_ID: &str = "monokai-vibrant";
+
+/// Initial window and menu opacity when no valid preference has been saved.
+pub const DEFAULT_OPACITY: f32 = 0.7;
 
 /// Named interface palette with its private syntax fallback data.
 #[derive(Clone)]

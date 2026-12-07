@@ -142,6 +142,18 @@ with fixture_directory(prefix="rode-transparency-") as base:
     )
     subprocess.run(["git", "init", "-q", str(root)], env=environment, check=True, timeout=10)
     preferences = Path(environment["XDG_DATA_HOME"]) / "rode/app.ron"
+    # This scenario starts from explicit opaque preferences. Fresh-install
+    # appearance defaults are checked separately from native alpha/reset behavior.
+    preferences.parent.mkdir(parents=True, exist_ok=True)
+    preferences.write_text(
+        json.dumps(
+            {
+                "background_opacity": "1",
+                "popup_opacity": "1",
+                "background_image_enabled": "false",
+            }
+        )
+    )
     args = [str(BINARY), "--theme", "carbon", str(source)]
     with native_session(args, environment, root, "opacity") as ui:
         ui.document(source)

@@ -37,17 +37,30 @@ pub(super) struct State {
 impl State {
     pub fn load(storage: Option<&dyn eframe::Storage>) -> Self {
         let get = |key| storage.and_then(|s| s.get_string(key));
-        let preset_id = get(PRESET).unwrap_or_default();
+        let saved_preset = get(PRESET);
+        let saved_path = get(PATH);
+        // Missing source keys follow the bundled default. Explicit empty keys
+        // mean Remove; an enabled-only edit keeps the default picture selected
+        // while allowing it to be disabled and re-enabled across restarts.
+        let default_source = saved_preset.is_none() && saved_path.is_none();
+        let preset_id = saved_preset.unwrap_or_else(|| {
+            if default_source {
+                presets::DEFAULT_ID
+            } else {
+                ""
+            }
+            .into()
+        });
         // A preset and a local file are mutually exclusive. Unknown preset IDs
         // must not silently resurrect an older file selection.
         let path = if preset_id.is_empty() {
-            get(PATH).unwrap_or_default()
+            saved_path.unwrap_or_default()
         } else {
             String::new()
         };
         let preset = presets::find(&preset_id);
         let unknown_preset = !preset_id.is_empty() && preset.is_none();
-        let enabled = get(ENABLED).as_deref() == Some("true")
+        let enabled = get(ENABLED).map_or(default_source, |value| value == "true")
             && !unknown_preset
             && (preset.is_some() || !path.is_empty());
         let opacity = get(OPACITY)

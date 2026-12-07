@@ -2,7 +2,9 @@
 
 Choose **View → Color theme**, the footer's **Theme: …** menu, or **Theme: …** in
 the command palette. Changes apply immediately and are saved on the desktop.
-New installations start with **Atelier Dark**; existing saved and CLI choices win.
+New installations start with **Monokai Vibrant**, **Nightfall Megacity**, and
+**70%** window and menu opacity. Image opacity starts at **100%**. Existing saved
+and CLI choices win.
 Menus list built-in and custom themes alphabetically by name, ignoring case.
 
 ## Built-in themes
@@ -19,7 +21,7 @@ Menus list built-in and custom themes alphabetically by name, ignoring case.
 | Sumi-e Dark | `sumie-dark` | Neutral sumi-black surfaces, paper-white text, restrained gold accents and pale ink illustrations |
 | SynthWave ’84 | `synthwave84` | Upstream purple surfaces, pink variables, cyan functions, yellow keywords and orange strings |
 | SynthWave ’84 — Neon Dreams | `synthwave84-neon` | SynthWave’s optional bright token cores, native glyph halos, pink-to-cyan tab/activity accents and subtle editor gradient |
-| Atelier Dark | `atelier-dark` | Neutral graphite surfaces, mint accents, crisp white text and distinct semantic syntax; the initial default |
+| Atelier Dark | `atelier-dark` | Neutral graphite surfaces, mint accents, crisp white text and distinct semantic syntax |
 | Atelier Light | `atelier-light` | Soft-white surfaces, deep sage-green accents, deep ink text and a complete light terminal palette |
 | Phosphor | `phosphor` | Original charcoal and soft green |
 | Carbon | `carbon` | Near-black surfaces, neutral panels, amber accents and teal keywords |
@@ -130,7 +132,7 @@ See [source revisions, licences and adaptation details](licensing.md#additional-
 Use **View → Window transparency**, or the same submenu in the footer's theme
 menu. **Menus and popups** controls dropdowns, context menus, tooltips and floating
 dialogs. **Background opacity** controls native window surfaces independently.
-Both start at **100%** (opaque); try **85%** for a subtle effect. The choices are
+Both start at **70%** opacity; try **85%** for a subtler effect. The choices are
 saved across theme changes and apply to the main window and detached editor/tool
 windows. **Restore opaque backgrounds** resets both controls.
 
@@ -166,7 +168,7 @@ any picture works with any theme, and changing themes does not replace it.
 | Storm below Mount Fuji | Samurai, Sumi-e | Katsushika Hokusai; The Met, Rogers Fund, 1914 | CC0 / public domain |
 | Red Road | Knight Rider, Carbon | Nicholas Ruggeri | CC0 |
 | Urban Light Trails | Knight Rider, Carbon, SynthWave ’84 | Verne Ho | CC0 |
-| Nightfall Megacity | Monokai Pro (CE), Carbon, Hologram | RODE original (AI-generated) | MIT |
+| Nightfall Megacity | Monokai Vibrant, Monokai Pro (CE), Carbon, Hologram | RODE original (AI-generated) | MIT |
 | Ashland Relay | Monokai Dimmed, Carbon, Knight Rider | RODE original (AI-generated) | MIT |
 | Blackwater District | Monokai Classic, Carbon, Ice | RODE original (AI-generated) | MIT |
 
@@ -175,7 +177,8 @@ relay and a flooded city at night. Their subdued colors and quiet compositions
 work with dark themes. Original PNGs and generation prompts are retained in
 `assets/backgrounds/`; generated artwork stays at its native 1672 × 941 resolution.
 
-These are disabled by default. No pictures are fetched when selecting a preset.
+**Nightfall Megacity** is enabled by default; saved selections, disabled images
+and removed images keep their settings. No pictures are fetched when selecting a preset.
 See the [source and rights record](licensing.md#background-pictures).
 
 The image fills each native window without distortion, cropping equally at the
@@ -268,7 +271,7 @@ For an illustrated variant, `"artwork": "none"` removes illustrations and
 `"icons": "outline"` restores standard icons. These settings are independent.
 Definitions cannot load executable theme code or arbitrary illustration URLs.
 An unavailable/invalid selected theme produces a warning and falls back to
-Atelier Dark.
+Monokai Vibrant.
 
 Use the IDs above from the command line, for example:
 

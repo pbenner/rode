@@ -1,7 +1,7 @@
 # Theme configuration
 
 Select **Theme: …** at the bottom right, **View → Color theme**, or **Theme: …**
-in the command palette (**Ctrl+Shift+P**). Atelier Dark is the initial default;
+in the command palette (**Ctrl+Shift+P**). Monokai Vibrant is the initial default;
 saved choices and explicit `--theme` selections take precedence. The
 [theme guide](../docs/themes.md) describes the built-in palettes and their artwork.
 This reference explains custom theme files and the supported fields.

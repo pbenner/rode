@@ -31,6 +31,7 @@ impl Preset {
 }
 
 const CC0: &str = "https://creativecommons.org/publicdomain/zero/1.0/";
+pub(super) const DEFAULT_ID: &str = "dystopian-megacity";
 pub(super) const FULL_IMAGE: egui::Rect =
     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
 
@@ -87,7 +88,7 @@ pub(super) static ALL: &[Preset] = &[
     Preset {
         id: "dystopian-megacity",
         name: "Nightfall Megacity",
-        themes: "Monokai Pro (CE), Carbon and Hologram",
+        themes: "Monokai Vibrant, Monokai Pro (CE), Carbon and Hologram",
         credit: "RODE original · AI-generated artwork",
         source: "https://github.com/pbenner/rode/blob/main/assets/backgrounds/dystopian-megacity.png",
         license: "MIT",
