@@ -5,6 +5,7 @@ use super::*;
 
 /// Read-only facts projected by the application before borrowing the agent view.
 pub(super) struct Facts<'a> {
+    pub model_servers: &'a [rode_runtime_core::service::Info],
     pub palette: theme::Palette,
     pub root: String,
     pub host: String,
@@ -67,6 +68,7 @@ impl Agents {
         facts: Facts<'_>,
     ) -> Option<Actions> {
         let Facts {
+            model_servers,
             palette,
             root,
             host,
@@ -229,6 +231,7 @@ impl Agents {
                     ui.add_enabled_ui(!agents.chat.busy && !agents.chat.queue_pending(),|ui| {
                         if agents.config.provider.is_acp() {
                             let claude = agents.config.provider == Provider::Claude;
+                            if claude { controls::model_server(ui, &mut agents.config, model_servers, &crate::sessions::fingerprint(&environment.plan)); }
                             ui.label(if claude { "Claude executable (auto: discover adapter)" } else { "ACP executable on this host" });
                             let program = if claude { &mut agents.config.claude_program } else { &mut agents.config.acp_program };
                             let executable = ui.add(crate::keyboard::named("Agent executable", crate::text_edit::TextEdit::singleline(program).desired_width(f32::INFINITY).hint_text(if claude { "auto, or /path/to/claude-agent-acp" } else { "agent executable or absolute path" }).char_limit(4096)));
@@ -243,7 +246,8 @@ impl Agents {
                             if !agents.argument_error.is_empty() { ui.colored_label(palette.error,&agents.argument_error); }
                             ui.label(palette.tag("Agent must provide its own file and command tools."));
                             if claude {
-                                ui.add(egui::Label::new("Use Install Claude Code and Sign in to Claude Code in Chat, or choose an existing ACP adapter. Claude uses your project-host login or ANTHROPIC_API_KEY.").wrap());
+                                if !agents.config.model_server.is_empty() { ui.small("Inference uses the selected managed server. Agent tools stay on the project host. Start and manage servers in Slurm."); }
+                                else { ui.add(egui::Label::new("Use Install Claude Code and Sign in to Claude Code in Chat, or choose an existing ACP adapter. Claude uses your project-host login or ANTHROPIC_API_KEY.").wrap()); }
                                 let setup = ui.hyperlink_to("Claude adapter setup", "https://github.com/agentclientprotocol/claude-agent-acp");
                                 crate::keyboard::target(ui, "Claude adapter setup", &setup);
                             }

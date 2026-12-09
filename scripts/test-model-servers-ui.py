@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Managed model profiles, native Slurm relay, agent selection and scoped stop."""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+from pathlib import Path
+
+os.environ["RODE_UI_ARTIFACTS"] = str(
+    Path(__file__).resolve().parent.parent / "target/model-servers-ui"
+)
+from fixture_support import fixture_directory, fixture_environment, read_preferences
+from ui_fixture import native_session
+from ui_harness import BINARY, ROOT, key, screenshot
+
+with fixture_directory(prefix="rode-model-servers-ui-") as base:
+    root = base / "project"
+    tools = root / "tools"
+    tools.mkdir(parents=True)
+    model = root / "model"
+    model.mkdir()
+    for name in ["squeue", "srun", "scancel"]:
+        shutil.copy2(ROOT / "tests/fixtures/slurm.py", tools / name)
+        (tools / name).chmod(0o700)
+    (root / "slurm-state").mkdir()
+    (root / "slurm-state/job.json").write_text(
+        json.dumps({"id": "4242", "state": "RUNNING", "name": "existing-model-job"})
+    )
+    program = tools / "model-peer"
+    shutil.copy2(ROOT / "tests/fixtures/model_server.py", program)
+    program.chmod(0o700)
+    environment = fixture_environment(base, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+
+    def rpc(action):
+        result = subprocess.run(
+            [str(BINARY), "--session-service", "request"],
+            input=json.dumps({"action": action}),
+            text=True,
+            capture_output=True,
+            env=environment,
+            timeout=10,
+            check=True,
+        )
+        reply = json.loads(result.stdout)
+        assert reply["kind"] != "error", reply
+        return reply.get("data")
+
+    with native_session([str(BINARY), str(root)], environment, root, "native") as ui:
+        ui.dismiss_notice()
+        assert not rpc("runtimes"), "Opening RODE must not start a model server"
+        ui.command("Slurm: Manage allocations")
+        ui.click("model-server-for-job:4242")
+        ui.edit("model-profile-name", "Qwen fixture")
+        missing_program = tools / "colibri-not-installed"
+        ui.edit("model-program", str(missing_program))
+        ui.edit("model-folder", str(model))
+        ui.edit("model-id", "fixture-colibri")
+        ui.value("model-target-value", "4242")
+        ui.click("model-server-start")
+        ui.control("model-server-status:Failed")
+        failed = next(item for item in rpc("runtimes") if item["kind"] == "inference")
+        assert not failed["alive"] and not failed["busy"], failed
+        assert (root / "slurm-state/job.json").exists(), "Missing Colibri cancelled the allocation"
+        assert not (model / "worker.json").exists(), "A different engine was started"
+        screenshot(ui.window, "colibri-unavailable.png")
+        ui.click("model-server-edit:" + failed["id"])
+        ui.value("model-target-value", "4242")
+        ui.value("model-program-value", str(missing_program))
+        ui.edit("model-program", str(program))
+        ui.click("model-server-start")
+        ui.control("model-server-status:Ready")
+        ui.click("model-server-dismiss:" + failed["id"])
+        ui.wait(
+            lambda: all(item["id"] != failed["id"] for item in rpc("runtimes")),
+            "Dismissing the failed server left retained state",
+        )
+        ui.absent("model-server-dismiss:" + failed["id"])
+        runtimes = rpc("runtimes")
+        server = next(item for item in runtimes if item["kind"] == "inference")
+        assert server["target"]["id"] == "4242", server
+        assert not server["persistent"], server
+        worker = json.loads((model / "worker.json").read_text())
+        assert worker["job"] == "4242" and worker["visible"] == "0,1", worker
+        screenshot(ui.window, "managed-server.png")
+        ui.click("model-server-new")
+        ui.value("model-target-value", "host")
+        ui.value("model-folder-value", str(model))
+        ui.click("model-server-form-close")
+        ui.layout(
+            lambda state: all(button["name"] != "model-folder" for button in state["buttons"]),
+            "Model profile form did not close",
+        )
+        # Changing the provider and selecting the native server must require no wrapper or API key.
+        key("a", ("Control_L", "Shift_L"))
+        ui.control("agent-composer")
+        ui.click("agent-provider-menu")
+        ui.click("agent-provider-Claude")
+        ui.click("agent-settings")
+        ui.edit("agent-claude-executable", str(program))
+        ui.click("agent-model-server")
+        ui.click("agent-model-server-choice:" + server["id"])
+        ui.click("agent-settings")
+        ui.edit("agent-composer", "Use the managed model")
+        ui.press("agent-composer", "Return")
+        ui.value("agent-response", "MANAGED_MODEL_OK")
+        ui.control("agent-idle")
+        assert (
+            json.loads((root / "model-agent-used.json").read_text())["model"] == "fixture-colibri"
+        )
+        preferences = Path(environment["XDG_DATA_HOME"]) / "rode/app.ron"
+        ui.wait(
+            lambda: "fixture-colibri" in json.dumps(read_preferences(preferences)),
+            "Model profile was not saved",
+        )
+        ui.command("Slurm: Manage allocations")
+        # Kill only this fixture GUI's log attachment. The native agent retains
+        # inference; reconnect must claim the existing server without respawning it.
+        pending = [ui.process.pid]
+        bridges = []
+        while pending:
+            parent = pending.pop()
+            try:
+                children = set()
+                for task in Path(f"/proc/{parent}/task").iterdir():
+                    try:
+                        children.update((task / "children").read_text().split())
+                    except FileNotFoundError:
+                        continue
+            except FileNotFoundError:
+                continue
+            for child in children:
+                pending.append(int(child))
+                try:
+                    arguments = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
+                except FileNotFoundError:
+                    continue
+                if b"attach-runtime" in arguments and server["id"].encode() in arguments:
+                    bridges.append(int(child))
+        assert len(bridges) == 1, ("Expected one owned model log attachment", bridges)
+        os.kill(bridges[0], signal.SIGKILL)
+        ui.control("model-server-reconnect:" + server["id"])
+        ui.wait(
+            lambda: any(
+                item["id"] == server["id"] and not item["attached"] for item in rpc("runtimes")
+            ),
+            "Lost log attachment retained ownership",
+        )
+        ui.click("model-server-reconnect:" + server["id"])
+        ui.wait(
+            lambda: any(
+                item["id"] == server["id"] and item["attached"] for item in rpc("runtimes")
+            ),
+            "Model log did not reattach",
+        )
+        ui.absent("model-server-reconnect:" + server["id"])
+        assert json.loads((model / "worker.json").read_text())["pid"] == worker["pid"]
+        ui.click("model-server-stop:" + server["id"])
+        ui.click("model-server-stop-confirm")
+        ui.wait(
+            lambda: all(item["id"] != server["id"] for item in rpc("runtimes")),
+            "Confirmed model stop was not acknowledged",
+        )
+        assert (root / "slurm-state/job.json").exists(), "Stopping a model cancelled the allocation"
+        ui.wait(
+            lambda: not Path(f"/proc/{worker['pid']}").exists(), "Stopped model process survived"
+        )
+        # A cached Ready snapshot must never advertise an explicitly stopped
+        # server, nor silently replace it with a provider connection.
+        key("a", ("Control_L", "Shift_L"))
+        ui.control("agent-composer")
+        ui.click("agent-settings")
+        ui.control("agent-model-server-unavailable")
+        ui.click("agent-model-server")
+        ui.control("agent-model-server-choice:" + server["id"], enabled=False)
+        ui.click("agent-model-server-default")
+        ui.absent("agent-model-server-unavailable")
+        ui.click("agent-settings")
+    print(
+        "Managed models: missing Colibri, profile repair, failed-server cleanup, Slurm GPU environment, streamed chat, log reattachment and server-only shutdown passed."
+    )

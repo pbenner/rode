@@ -13,13 +13,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "support/capabilities.rs"]
-mod capabilities;
+#[path = "support/native.rs"]
+mod native_peer;
+use native_peer::capabilities;
 
 struct Fixture {
     root: tempfile::TempDir,
     ids: Vec<(String, String)>,
     probe_backpressure: bool,
+    agents: Vec<(String, String)>,
 }
 impl Fixture {
     fn new() -> Self {
@@ -27,6 +29,7 @@ impl Fixture {
             root: tempfile::tempdir().unwrap(),
             ids: vec![],
             probe_backpressure: false,
+            agents: vec![],
         }
     }
     fn runtime(&self) -> std::path::PathBuf {
@@ -62,6 +65,16 @@ impl Fixture {
         infos
     }
     fn create(&mut self, start: Start, argv: Vec<String>, python: &str, persistent: bool) -> Info {
+        self.create_target(start, argv, python, persistent, None)
+    }
+    fn create_target(
+        &mut self,
+        start: Start,
+        argv: Vec<String>,
+        python: &str,
+        persistent: bool,
+        target: Option<serde_json::Value>,
+    ) -> Info {
         let plan = sandbox::Plan {
             root: self.root.path().to_string_lossy().into(),
             ..Default::default()
@@ -89,7 +102,7 @@ impl Fixture {
             python: python.into(),
             python_program: false,
             persistent,
-            target: None,
+            target,
             start,
         };
         self.ids.push((spec.id.clone(), spec.policy.clone()));
@@ -154,6 +167,12 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
+        for (id, policy) in &self.agents {
+            let _ = self.rpc(rode_session::Request::EndAgent {
+                id: id.clone(),
+                policy: policy.clone(),
+            });
+        }
         for (id, policy) in &self.ids {
             let _ = self.rpc(rode_session::Request::EndRuntime {
                 id: id.clone(),
@@ -241,8 +260,10 @@ fn action(session: &process::Session, command: Action) -> String {
         .unwrap();
     id
 }
+#[track_caller]
 fn wait(session: &Attachment, mut check: impl FnMut(&Update) -> bool) -> Update {
     let until = Instant::now() + Duration::from_secs(35);
+    let mut last = String::new();
     loop {
         while let Some(event) = session.poll() {
             match event {
@@ -250,6 +271,12 @@ fn wait(session: &Attachment, mut check: impl FnMut(&Update) -> bool) -> Update 
                     let Some(update) = session.update(value) else {
                         continue;
                     };
+                    if let Update::State(state) = &update {
+                        last = format!(
+                            "{}; alive={}; error={}; model={:?}",
+                            state.info.status, state.info.alive, state.error, state.inference
+                        );
+                    }
                     if check(&update) {
                         return update;
                     }
@@ -263,7 +290,7 @@ fn wait(session: &Attachment, mut check: impl FnMut(&Update) -> bool) -> Update 
                 _ => {}
             }
         }
-        assert!(Instant::now() < until, "Runtime update timed out");
+        assert!(Instant::now() < until, "Runtime update timed out: {last}");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -273,6 +300,465 @@ fn until(mut check: impl FnMut() -> bool) {
     while !check() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Re-execute with a private deployable helper; Cargo's unstripped image can
+/// exceed the compute deployment bound. Never modify the shared Cargo artifact.
+fn model_helper_fixture(test: &str) -> bool {
+    if std::env::var("RODE_MODEL_RUNTIME_CHILD").as_deref() == Ok(test) {
+        return false;
+    }
+    let helper_dir = tempfile::tempdir().unwrap();
+    let helper = helper_dir.path().join("rode-sessiond");
+    native_peer::copy_deployable(
+        std::path::Path::new(env!("CARGO_BIN_EXE_rode-sessiond")),
+        &helper,
+    )
+    .unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture"])
+        .env("RODE_MODEL_RUNTIME_CHILD", test)
+        .env("RODE_SESSION_HELPER", &helper)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
+#[test]
+fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
+    use std::os::unix::fs::PermissionsExt;
+    if model_helper_fixture(
+        "managed_models_stream_through_native_relays_and_follow_agent_ownership",
+    ) {
+        return;
+    }
+    for slurm in [false, true] {
+        let mut fixture = Fixture::new();
+        let root = fixture.root.path().to_str().unwrap().to_string();
+        let model = fixture.root.path().join("model");
+        fs::create_dir(&model).unwrap();
+        fs::write(
+            model.join("delay-ready"),
+            "wait for explicit acknowledgement",
+        )
+        .unwrap();
+        let executable = fixture.root.path().join("model-peer");
+        fs::write(&executable, include_str!("fixtures/model_server.py")).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let plan = sandbox::Plan {
+            root: root.clone(),
+            native_helper: Some(std::env::var("RODE_SESSION_HELPER").unwrap()),
+            ..Default::default()
+        };
+        let target = if slurm {
+            let tools = fixture.root.path().join("tools");
+            fs::create_dir(&tools).unwrap();
+            for name in ["squeue", "srun"] {
+                let path = tools.join(name);
+                fs::write(&path, include_str!("fixtures/slurm.py")).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            fs::create_dir(fixture.root.path().join("slurm-state")).unwrap();
+            fs::write(
+                fixture.root.path().join("slurm-state/job.json"),
+                r#"{"id":"4242","state":"RUNNING","name":"model-job"}"#,
+            )
+            .unwrap();
+            Some(rode::slurm::Target {
+                id: "4242".into(),
+                name: "model-job".into(),
+                queue: tools.join("squeue").to_string_lossy().into(),
+                runner: tools.join("srun").to_string_lossy().into(),
+            })
+        } else {
+            None
+        };
+        let argv = match &target {
+            Some(target) => target.inference_argv(&plan, "off").unwrap(),
+            None => vec![
+                env!("CARGO_BIN_EXE_rode-sessiond").into(),
+                "--inference-worker".into(),
+            ],
+        };
+        let profile = rode_runtime_core::inference::Profile {
+            executable: executable.to_string_lossy().into(),
+            model: model.to_string_lossy().into(),
+            model_id: "fixture-colibri".into(),
+            gpu: slurm,
+            ..Default::default()
+        };
+        let info = fixture.create_target(
+            Start::Inference { profile },
+            argv,
+            "off",
+            false,
+            target.as_ref().map(|t| serde_json::to_value(t).unwrap()),
+        );
+        let view = fixture.attach(&info);
+        wait(
+            &view,
+            |update| matches!(update, Update::State(state) if state.inference.as_ref().is_some_and(|v| v.logs.contains("loading"))),
+        );
+        assert!(
+            fixture
+                .infos()
+                .iter()
+                .find(|i| i.id == info.id)
+                .unwrap()
+                .busy
+        );
+        fs::write(model.join("model-ready"), "ready").unwrap();
+        wait(
+            &view,
+            |update| matches!(update, Update::State(state) if state.info.status == "Ready" && !state.info.busy),
+        );
+        let token = action(&view, Action::Persistence { persistent: true });
+        wait(
+            &view,
+            |u| matches!(u, Update::State(s) if s.info.persistent && s.acknowledgements.contains(&token)),
+        );
+        drop(view);
+        until(|| {
+            fixture
+                .infos()
+                .iter()
+                .any(|i| i.id == info.id && !i.attached)
+        });
+        let view = fixture.attach(&info);
+        wait(
+            &view,
+            |u| matches!(u, Update::State(s) if s.info.status == "Ready"),
+        );
+        let token = action(&view, Action::Persistence { persistent: false });
+        wait(
+            &view,
+            |u| matches!(u, Update::State(s) if !s.info.persistent && s.acknowledgements.contains(&token)),
+        );
+        let worker: serde_json::Value =
+            serde_json::from_slice(&fs::read(model.join("worker.json")).unwrap()).unwrap();
+        assert_eq!(worker["gpu"], if slurm { "auto" } else { "none" });
+        if slurm {
+            assert_eq!(worker["job"], "4242");
+            assert_eq!(worker["visible"], "0,1");
+        }
+        let id = rode_session::new_id().unwrap();
+        let agent = rode_agent_core::service::Spec {
+            id: id.clone(),
+            name: "Model consumer".into(),
+            policy: info.policy.clone(),
+            mode: info.mode.clone(),
+            config: rode_agent_core::Config {
+                provider: rode_agent_core::Provider::Claude,
+                claude_program: executable.to_string_lossy().into(),
+                model_server: info.id.clone(),
+                ..Default::default()
+            },
+            plan: rode_agent_core::Plan {
+                root: root.clone(),
+                active: false,
+                project_read_only: false,
+                prefix: vec![],
+            },
+            file_tool_plan: None,
+            executable: executable.to_string_lossy().into(),
+            env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            python: "off".into(),
+            persistent: rode_agent_core::service::Persistence::On,
+            text: Some("Use managed model".into()),
+            attachments: vec![],
+        };
+        let mut denied = agent.clone();
+        denied.policy = "wrong-policy".into();
+        assert!(
+            fixture
+                .rpc(rode_session::Request::CreateAgent {
+                    spec: Box::new(denied)
+                })
+                .is_err()
+        );
+        let mut wrong_root = agent.clone();
+        wrong_root.plan.root.push_str("/unrelated");
+        assert!(
+            fixture
+                .rpc(rode_session::Request::CreateAgent {
+                    spec: Box::new(wrong_root)
+                })
+                .is_err()
+        );
+        fixture.agents.push((id.clone(), info.policy.clone()));
+        fixture
+            .rpc(rode_session::Request::CreateAgent {
+                spec: Box::new(agent),
+            })
+            .unwrap();
+        until(|| fixture.root.path().join("model-agent-used.json").exists());
+        let used: serde_json::Value = serde_json::from_slice(
+            &fs::read(fixture.root.path().join("model-agent-used.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(used["model"], "fixture-colibri");
+        assert_eq!(used["context"], "32768");
+        drop(view);
+        until(|| {
+            fixture
+                .infos()
+                .iter()
+                .any(|i| i.id == info.id && !i.attached)
+        });
+        assert!(
+            fixture
+                .infos()
+                .iter()
+                .find(|i| i.id == info.id)
+                .unwrap()
+                .alive,
+            "The agent must retain its model independently of desktop attachment"
+        );
+        fixture
+            .rpc(rode_session::Request::EndAgent {
+                id,
+                policy: info.policy.clone(),
+            })
+            .unwrap();
+        until(|| fixture.infos().iter().all(|i| i.id != info.id || !i.alive));
+        assert!(
+            !std::path::Path::new(&format!("/proc/{}", worker["pid"])).exists(),
+            "Model subprocess survived its final owner"
+        );
+    }
+    // Startup errors and cancellation while loading must reap the owned process,
+    // without waiting for health readiness or touching the allocation itself.
+    for invalid_model in [true, false] {
+        let mut fixture = Fixture::new();
+        let model = fixture.root.path().join("model");
+        if !invalid_model {
+            fs::create_dir(&model).unwrap();
+            fs::write(model.join("delay-ready"), "wait").unwrap();
+        }
+        let executable = fixture.root.path().join("model-peer");
+        fs::write(&executable, include_str!("fixtures/model_server.py")).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let info = fixture.create(
+            Start::Inference {
+                profile: rode_runtime_core::inference::Profile {
+                    executable: executable.to_string_lossy().into(),
+                    model: model.to_string_lossy().into(),
+                    ..Default::default()
+                },
+            },
+            vec![
+                env!("CARGO_BIN_EXE_rode-sessiond").into(),
+                "--inference-worker".into(),
+            ],
+            "off",
+            false,
+        );
+        let view = fixture.attach(&info);
+        if invalid_model {
+            wait(
+                &view,
+                |u| matches!(u, Update::State(s) if !s.info.alive && s.error.contains("Model folder is unavailable")),
+            );
+        } else {
+            wait(
+                &view,
+                |u| matches!(u, Update::State(s) if s.inference.as_ref().is_some_and(|v| v.logs.contains("loading"))),
+            );
+            fixture
+                .rpc(rode_session::Request::EndRuntime {
+                    id: info.id.clone(),
+                    policy: info.policy.clone(),
+                })
+                .unwrap();
+            until(|| fixture.infos().iter().all(|i| i.id != info.id));
+            let worker: serde_json::Value =
+                serde_json::from_slice(&fs::read(model.join("worker.json")).unwrap()).unwrap();
+            assert!(!std::path::Path::new(&format!("/proc/{}", worker["pid"])).exists());
+        }
+    }
+}
+
+#[test]
+fn unavailable_colibri_fails_cleanly_on_project_and_compute_hosts_without_starting_an_agent() {
+    use std::os::unix::fs::PermissionsExt;
+    if model_helper_fixture(
+        "unavailable_colibri_fails_cleanly_on_project_and_compute_hosts_without_starting_an_agent",
+    ) {
+        return;
+    }
+    for slurm in [false, true] {
+        for failure in [
+            "missing-name",
+            "missing-path",
+            "permissions",
+            "interpreter",
+            "installation",
+        ] {
+            let mut fixture = Fixture::new();
+            let root = fixture.root.path().to_str().unwrap().to_string();
+            let model = fixture.root.path().join("model");
+            fs::create_dir(&model).unwrap();
+            let executable = fixture.root.path().join("colibri-not-installed");
+            if ["permissions", "interpreter", "installation"].contains(&failure) {
+                let code = if failure == "interpreter" {
+                    "#!/rode-nonexistent-python\n"
+                } else {
+                    "#!/bin/sh\nprintf 'ModuleNotFoundError: colibri_fixture_dependency\n' >&2\nexit 1\n"
+                };
+                fs::write(&executable, code).unwrap();
+                fs::set_permissions(
+                    &executable,
+                    fs::Permissions::from_mode(if failure == "permissions" {
+                        0o600
+                    } else {
+                        0o700
+                    }),
+                )
+                .unwrap();
+            }
+            let plan = sandbox::Plan {
+                root: root.clone(),
+                native_helper: Some(std::env::var("RODE_SESSION_HELPER").unwrap()),
+                ..Default::default()
+            };
+            let target = if slurm {
+                let tools = fixture.root.path().join("tools");
+                fs::create_dir(&tools).unwrap();
+                for name in ["squeue", "srun"] {
+                    let path = tools.join(name);
+                    fs::write(&path, include_str!("fixtures/slurm.py")).unwrap();
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+                }
+                fs::create_dir(fixture.root.path().join("slurm-state")).unwrap();
+                fs::write(
+                    fixture.root.path().join("slurm-state/job.json"),
+                    r#"{"id":"4242","state":"RUNNING","name":"missing-colibri"}"#,
+                )
+                .unwrap();
+                Some(rode::slurm::Target {
+                    id: "4242".into(),
+                    name: "missing-colibri".into(),
+                    queue: tools.join("squeue").to_string_lossy().into(),
+                    runner: tools.join("srun").to_string_lossy().into(),
+                })
+            } else {
+                None
+            };
+            let argv = match &target {
+                Some(target) => target.inference_argv(&plan, "off").unwrap(),
+                None => vec![
+                    env!("CARGO_BIN_EXE_rode-sessiond").into(),
+                    "--inference-worker".into(),
+                ],
+            };
+            let info = fixture.create_target(
+                Start::Inference {
+                    profile: rode_runtime_core::inference::Profile {
+                        executable: if failure == "missing-name" {
+                            "rode-colibri-absence-fixture-c12a7f".into()
+                        } else {
+                            executable.to_string_lossy().into()
+                        },
+                        model: model.to_string_lossy().into(),
+                        ..Default::default()
+                    },
+                },
+                argv,
+                "off",
+                true,
+                target.as_ref().map(|t| serde_json::to_value(t).unwrap()),
+            );
+            let view = fixture.attach(&info);
+            let Update::State(state) = wait(
+                &view,
+                |u| matches!(u, Update::State(s) if !s.info.alive && !s.error.is_empty()),
+            ) else {
+                panic!()
+            };
+            assert_eq!(state.info.status, "Failed", "{failure}: {}", state.error);
+            assert!(!state.info.busy, "{failure}");
+            let expected = match failure {
+                "permissions" => "Check executable permissions",
+                "installation" => "Colibri failed before becoming ready",
+                _ => "Install Colibri there or select its full executable path",
+            };
+            assert!(state.error.contains(expected), "{failure}: {}", state.error);
+            if failure == "installation" {
+                assert!(
+                    state
+                        .inference
+                        .as_ref()
+                        .unwrap()
+                        .logs
+                        .contains("ModuleNotFoundError: colibri_fixture_dependency"),
+                    "Startup diagnostics were lost"
+                );
+            }
+            // Selecting a failed managed server must fail before an ACP process
+            // is launched, rather than silently using the default cloud provider.
+            let marker = fixture.root.path().join("unexpected-agent-start");
+            let adapter = fixture.root.path().join("unexpected-adapter");
+            fs::write(
+                &adapter,
+                "#!/bin/sh\ntouch unexpected-agent-start\nexit 1\n",
+            )
+            .unwrap();
+            fs::set_permissions(&adapter, fs::Permissions::from_mode(0o700)).unwrap();
+            let denied = fixture
+                .rpc(rode_session::Request::CreateAgent {
+                    spec: Box::new(rode_agent_core::service::Spec {
+                        id: rode_session::new_id().unwrap(),
+                        name: "Must not start".into(),
+                        policy: info.policy.clone(),
+                        mode: info.mode.clone(),
+                        config: rode_agent_core::Config {
+                            provider: rode_agent_core::Provider::Claude,
+                            claude_program: adapter.to_string_lossy().into(),
+                            model_server: info.id.clone(),
+                            ..Default::default()
+                        },
+                        plan: rode_agent_core::Plan {
+                            root,
+                            active: false,
+                            project_read_only: false,
+                            prefix: vec![],
+                        },
+                        file_tool_plan: None,
+                        executable: adapter.to_string_lossy().into(),
+                        env: BTreeMap::new(),
+                        python: "off".into(),
+                        persistent: rode_agent_core::service::Persistence::Off,
+                        text: Some("Do not send".into()),
+                        attachments: vec![],
+                    }),
+                })
+                .unwrap_err();
+            assert!(
+                denied.to_string().contains("Model server is not ready"),
+                "{denied:#}"
+            );
+            assert!(!marker.exists());
+            fixture
+                .rpc(rode_session::Request::EndRuntime {
+                    id: info.id.clone(),
+                    policy: info.policy,
+                })
+                .unwrap();
+            until(|| fixture.infos().iter().all(|i| i.id != info.id));
+            if slurm {
+                assert!(
+                    fixture.root.path().join("slurm-state/job.json").exists(),
+                    "Failed inference cancelled its allocation"
+                );
+            }
+        }
     }
 }
 

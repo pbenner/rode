@@ -80,6 +80,9 @@ pub(super) struct Agents {
     prompt_reader_failed: bool,
 }
 impl Agents {
+    pub(in crate::app) fn model_server_settings_open(&self) -> bool {
+        self.settings && self.config.provider == Provider::Claude
+    }
     /// Restore a bounded host/project configuration map and the global display
     /// choice. Initialize inert chat/history/setup views without starting work.
     pub(super) fn load(storage: Option<&dyn eframe::Storage>) -> Self {
@@ -399,12 +402,14 @@ impl EditorApp {
 
     /// Project immutable UI facts, render the agent owner, then apply cross-domain actions in order.
     pub(super) fn agent_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let model_servers = self.model_server_infos();
         let environment = self.agent_environment();
         let (root, host, _) = self.agent_location();
         let Some(actions) = self.agents.render(
             ui,
             ctx,
             view::Facts {
+                model_servers: &model_servers,
                 palette: self.themes.active().palette,
                 root,
                 host,

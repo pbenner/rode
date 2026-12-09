@@ -3,6 +3,7 @@
 use super::sessions::{Confirm, Job};
 mod allocations;
 mod form;
+mod models;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -11,6 +12,7 @@ use anyhow::Context as _;
 
 #[derive(Default)]
 pub(super) struct State {
+    models: models::State,
     pub snapshot: Option<slurm::Snapshot>,
     pub error: String,
     pub busy: bool,
@@ -37,6 +39,7 @@ pub(super) fn is_owner(info: &rode_session::Info) -> bool {
 impl State {
     /// Retain asynchronous attachment shutdown acknowledgements across host changes.
     fn release_views(&mut self, root: Option<&str>) {
+        self.models.release(root, &mut self.cleanups);
         self.owners.retain(|owner| {
             if root.is_some_and(|root| owner.info.root != root) {
                 return true;
@@ -59,6 +62,9 @@ impl State {
     /// An encrypted project's allocator can retain its working directory even
     /// with no compute step. Persistent owners need an explicit release first.
     pub(super) fn close_for_lock(&mut self, root: &str) -> Result<(), String> {
+        if self.models.persistent_for(root) {
+            return Err("Stop this project's persistent model servers in Slurm before locking the encrypted project.".into());
+        }
         if self.owners.iter().any(|owner| {
             owner.info.root == root && owner.view.is_alive() && owner.view.persistent()
         }) {
@@ -322,6 +328,7 @@ impl EditorApp {
             self.slurm.reset_cache();
             self.slurm.host = host;
         }
+        self.model_servers_tick(ctx);
         self.slurm
             .cleanups
             .retain(|alive| alive.load(Ordering::Acquire));
@@ -379,7 +386,7 @@ impl EditorApp {
         layout::heading(
             ui,
             "Slurm",
-            "Reserve resources once, then use them from terminals, notebooks or the debugger.",
+            "Reserve resources once, then use them for terminals, notebooks, debugging or model inference.",
             palette,
         );
         let host = self
@@ -404,6 +411,12 @@ impl EditorApp {
             if crate::keyboard::button(ui, "Refresh").clicked() {
                 self.refresh_slurm(None, ctx);
                 self.refresh_sessions(ctx);
+                self.refresh_background_runtimes(ctx);
+            }
+            let model = crate::keyboard::button(ui, "Start model server…");
+            ui_probe::button(ui, "model-server-new", &model);
+            if model.clicked() {
+                self.open_model_server(None);
             }
             if self.slurm.busy || self.sessions.starting {
                 ui.spinner();
@@ -412,6 +425,7 @@ impl EditorApp {
         self.session_confirmation(ui, ctx);
         ui.collapsing("Scheduler commands", |ui| self.slurm_settings_ui(ui));
         egui::ScrollArea::vertical().id_salt("slurm-allocations").auto_shrink([false, false]).show(ui, |ui| {
+            self.model_servers_ui(ui, ctx);
             self.slurm_allocations_ui(ui, ctx);
             if self.slurm.snapshot.as_ref().is_some_and(|snapshot| snapshot.jobs.is_empty()) && !self.sessions.available.iter().any(is_owner) && self.slurm.owners.is_empty() {
                 ui.label("No allocations on this host. Create one, then select it as an execution target.");

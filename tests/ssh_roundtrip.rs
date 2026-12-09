@@ -34,6 +34,8 @@ use std::{
 
 #[path = "ssh_roundtrip/agents.rs"]
 mod agents;
+#[path = "ssh_roundtrip/models.rs"]
+mod models;
 #[path = "ssh_roundtrip/policy.rs"]
 mod policy;
 use agents::{agent_roundtrip, bundled_runtime_roundtrip};

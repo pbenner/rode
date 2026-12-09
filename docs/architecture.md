@@ -18,7 +18,7 @@ the owning modules' Rust documentation.
 | `rode-host-protocol` | Host wire types, framing and helper compatibility |
 | `rode-host-core` | Files, Git, environment, sandbox, tools and host process services |
 | `rode-agent-core` | Codex/ACP controllers, history, queues and access-policy state |
-| `rode-runtime-core` | Notebook/debugger controllers and shared process lifetime primitives |
+| `rode-runtime-core` | Notebook/debugger controllers, managed model contracts and process lifetime primitives |
 | `rode-session` | Native host gateway and persistent terminal, agent and runtime service |
 | `rode-bwrap` | Pinned bubblewrap/libcap build and native sandbox fallback |
 | `rode-extension-api` | GUI-independent manifest, tool and panel contracts |
@@ -119,7 +119,7 @@ Host tools retain their selected host independently of project presentation.
 
 ### Host-owned jobs
 
-Terminals, agents and notebook/debugger runtimes live in the host session service.
+Terminals, agents, notebook/debugger runtimes and managed models live in the host session service.
 A GUI attachment can disappear without stranding a retained job's controller.
 This removes a tmux/screen prerequisite but requires helper deployment and an
 explicit protocol and lifetime contract.
@@ -208,16 +208,22 @@ cache. See [packaging](packaging.md).
 ### Slurm allocations and compute steps
 
 The Slurm panel owns allocation progress attachments for the selected host.
-Terminals, notebooks and debugging create separate compute steps in a selected
+Terminals, notebooks, debugging and model servers create separate compute steps in a selected
 running allocation. Ending a consumer leaves the reservation available.
 Allocation **Keep after disconnect** defaults to off and is independent of
 consumer persistence; retaining compute work requires both lifetimes to permit it.
 
 Allocation creation has no sandbox selector. Terminals and notebook kernels choose
-Sandboxed or Outside sandbox; debugger launches capture the project policy.
+Sandboxed or Outside sandbox; debugger and model launches capture the project policy.
 Native launch revalidates
 the job and applies that policy on the compute node. The project, tools and helper
 must be available there; per-node helper staging is not implemented. See [Slurm](slurm.md).
+
+Managed Colibri workers expose only loopback HTTP. A bounded framed relay over
+`srun` keeps the agent on the project host and inference on compute. Endpoint
+capabilities stay in the native service; desktop preferences retain profile data
+and opaque runtime IDs. Native agents retain a model lease, so closing its log
+view cannot stop a live agent's inference. Explicit Stop still ends the server.
 
 ### Transfer and mount admission
 

@@ -65,6 +65,7 @@ fn main() -> eframe::Result {
                 | "--compute-runtime"
                 | "--process"
                 | "--runtime-cache"
+                | "--inference-worker"
                 | "--file-transfer"
                 | "--file-transfer-worker"
                 | "--shared-folder-export"

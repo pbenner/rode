@@ -95,7 +95,11 @@ impl Store {
     /// Validate bounded launch metadata and reserve a registry slot before starting its worker.
     /// An existing ID with the same policy returns its current metadata; a different policy
     /// fails. The returned starting record is not proof that subprocess startup succeeded.
-    pub fn create(&self, mut spec: Spec) -> Result<Info> {
+    pub fn create(
+        &self,
+        mut spec: Spec,
+        dependency: Option<crate::inference::Lease>,
+    ) -> Result<Info> {
         rode_host_core::private_tmp::apply(&mut spec.env)?;
         ensure!(
             valid_id(&spec.id) && valid_name(&spec.name),
@@ -204,7 +208,10 @@ impl Store {
         });
         jobs.insert(spec.id.clone(), job.clone());
         let registry = Arc::downgrade(&self.jobs);
-        std::thread::spawn(move || run(job, commands, spec, registry));
+        std::thread::spawn(move || {
+            let _dependency = dependency;
+            run(job, commands, spec, registry);
+        });
         Ok(info)
     }
 }

@@ -44,6 +44,7 @@ pub(super) struct Preferences {
     slurm_queue: String,
     slurm_cancel: String,
     slurm_allocation: crate::slurm::Allocation,
+    model_profiles: Vec<rode_runtime_core::inference::Profile>,
     /// RAM allowance shared by live outputs and captured by each new notebook Run or Run All queue.
     notebook_output_budget: rode_runtime_core::notebook::outputs::MemoryBudget,
     pub(super) marp: crate::marp::Settings,
@@ -113,6 +114,7 @@ impl Default for Preferences {
             slurm_queue: "squeue".into(),
             slurm_cancel: "scancel".into(),
             slurm_allocation: Default::default(),
+            model_profiles: vec![],
             notebook_output_budget: Default::default(),
             marp: Default::default(),
             latex: Default::default(),
@@ -242,6 +244,26 @@ impl Workbench {
     /// Return saved allocation defaults; this does not create a scheduler reservation.
     pub(super) fn slurm_allocation(&self) -> &crate::slurm::Allocation {
         &self.prefs.slurm_allocation
+    }
+    pub(super) fn model_profiles(&self) -> &[rode_runtime_core::inference::Profile] {
+        &self.prefs.model_profiles
+    }
+    pub(super) fn save_model_profile(
+        &mut self,
+        profile: rode_runtime_core::inference::Profile,
+    ) -> anyhow::Result<()> {
+        profile.validate()?;
+        let mut profiles = self.prefs.model_profiles.clone();
+        profiles.retain(|p| p.name != profile.name);
+        profiles.push(profile);
+        anyhow::ensure!(
+            profiles.len() <= 16 && serde_json::to_vec(&profiles)?.len() <= 64 * 1024,
+            "At most 16 model profiles within 64 KiB"
+        );
+        self.prefs.model_profiles = profiles.clone();
+        self.draft.model_profiles = profiles;
+        self.save_preferences();
+        Ok(())
     }
     /// Applied notebook RAM allowance; running queues keep their captured limit.
     pub(super) fn notebook_output_budget(

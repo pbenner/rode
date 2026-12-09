@@ -1,4 +1,4 @@
-//! Disposable desktop attachments to native host-owned notebook/debugger controllers.
+//! Disposable desktop attachments to native host-owned computation.
 use crate::{process, sandbox, sessions, ssh};
 use anyhow::{Result, ensure};
 use rode_runtime_core::service::{self, Command, Envelope, Info, Spec, State, Update};
@@ -32,14 +32,24 @@ fn end_on_host(
     remote: Option<&ssh::Remote>,
     identity: &Identity,
 ) -> Result<()> {
-    request(
+    if let Err(error) = request(
         plan,
         remote,
         rode_session::Request::EndRuntime {
             id: identity.id.clone(),
             policy: identity.policy.clone(),
         },
-    )?;
+    ) {
+        // A completed nonpersistent runtime can disappear when its final view
+        // detaches. Confirm authoritative absence before treating End as done.
+        if let Ok(reply) = request(plan, remote, rode_session::Request::Runtimes)
+            && let rode_session::Response::Runtimes(infos) = reply.response
+            && infos.iter().all(|i| i.id != identity.id)
+        {
+            return Ok(());
+        }
+        return Err(error);
+    }
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let reply = request(plan, remote, rode_session::Request::Runtimes)?;
@@ -296,14 +306,13 @@ impl Client {
         let mut updates = vec![];
         match &self.lifecycle {
             Lifecycle::Ending(result) => match result.try_recv() {
-                Ok(result) => {
-                    self.lifecycle = Lifecycle::Ended;
-                    if let Err(error) = result {
-                        self.error = Some(error);
-                    }
+                Ok(Ok(())) => self.lifecycle = Lifecycle::Ended,
+                Ok(Err(error)) => {
+                    self.lifecycle = Lifecycle::Offline;
+                    self.error = Some(error);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.lifecycle = Lifecycle::Ended;
+                    self.lifecycle = Lifecycle::Offline;
                     self.error = Some("Runtime shutdown worker disconnected; inspect Sessions before releasing its allocation".into());
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -514,6 +523,10 @@ impl Client {
     /// Whether explicit termination is pending on the host.
     pub fn is_stopping(&self) -> bool {
         matches!(self.lifecycle, Lifecycle::Ending(_))
+    }
+    /// Whether explicit termination succeeded and the host record is gone.
+    pub fn ended(&self) -> bool {
+        matches!(self.lifecycle, Lifecycle::Ended)
     }
     /// Clone an input handle for bounded debugger terminal operations.
     pub fn writer(&self) -> Option<process::Writer> {

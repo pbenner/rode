@@ -62,6 +62,18 @@ impl EditorApp {
             layout::card(ui, palette, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("Job {} · {}", job.id, job.state));
+                    if job.state == "RUNNING" && job.id.bytes().all(|b| b.is_ascii_digit()) {
+                        let button = crate::keyboard::button(ui, "Start model server…");
+                        ui_probe::button(ui, &format!("model-server-for-job:{}", job.id), &button);
+                        if button.clicked() {
+                            self.open_model_server(Some(slurm::Target {
+                                id: job.id.clone(),
+                                name: job.name.clone(),
+                                queue: self.slurm_programs().0,
+                                runner: self.workbench.slurm_allocation().runner.clone(),
+                            }));
+                        }
+                    }
                     ui.label(format!(
                         "{} GPUs {}",
                         job.gpus

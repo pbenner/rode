@@ -17,6 +17,8 @@ static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    /// Managed model server with a private host-side relay.
+    Inference,
     /// Stateful Jupyter kernel.
     Notebook,
     /// Installed DAP debugger.
@@ -86,6 +88,11 @@ impl Spec {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Start {
+    /// Start an installed Colibri server through the native compute helper.
+    Inference {
+        /// Explicit executable, model and token capacities.
+        profile: crate::inference::Profile,
+    },
     /// Start an installed Jupyter kernel.
     Notebook {
         /// Installed kernelspec.
@@ -333,6 +340,9 @@ pub struct CellDelta {
 /// Small authoritative snapshot; output cells stream as separate bounded frames.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct State {
+    /// Managed model-server diagnostics, absent for other runtime types.
+    #[serde(default)]
+    pub inference: Option<crate::inference::View>,
     /// RAM allowance captured by the current notebook queue.
     #[serde(default)]
     pub output_budget: notebook::outputs::MemoryBudget,

@@ -596,7 +596,7 @@ impl EditorApp {
         layout::heading(
             ui,
             "Sessions",
-            "Manage terminal sessions and running kernels on this host",
+            "Manage terminals, kernels, debuggers and model servers on this host",
             palette,
         );
         let host = self
@@ -740,7 +740,7 @@ impl EditorApp {
                     });
                 }
                 ui.add_space(12.);
-                layout::section(ui, "Notebook kernels & debuggers", palette, |ui| self.runtimes_ui(ui, ctx));
+                layout::section(ui, "Kernels, debuggers & model servers", palette, |ui| self.runtimes_ui(ui, ctx));
             });
         if crate::keyboard::button(ui, "Close").clicked() {
             self.dialog = Dialog::None;

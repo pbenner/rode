@@ -150,6 +150,8 @@ pub struct Config {
     pub local_model: String,
     /// Responses API base URL; localhost refers to the project host, including over SSH.
     pub local_url: String,
+    /// Exact ready managed model runtime on this host; empty uses the provider's normal connection.
+    pub model_server: String,
     /// Installed ACP agent executable on the project host.
     pub acp_program: String,
     /// Literal ACP executable arguments.
@@ -181,6 +183,7 @@ impl Default for Config {
             model: String::new(),
             local_model: String::new(),
             local_url: "http://127.0.0.1:11434/v1".into(),
+            model_server: String::new(),
             acp_program: String::new(),
             acp_arguments: vec![],
             claude_program: "auto".into(),
@@ -253,6 +256,7 @@ impl Config {
         self.provider == next.provider
             && self.codex == next.codex
             && self.local_url == next.local_url
+            && self.model_server == next.model_server
             && self.acp_program == next.acp_program
             && self.acp_arguments == next.acp_arguments
             && self.claude_program == next.claude_program
@@ -276,6 +280,14 @@ impl Config {
     }
     /// Construct arguments with optional model validation for history browsing.
     pub fn arguments(&self, require_model: bool) -> Result<Vec<String>> {
+        ensure!(
+            self.model_server.len() <= 128
+                && self
+                    .model_server
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+            "Invalid managed model server ID"
+        );
         ensure!(
             self.network != network::Network::ModelOnly || !self.provider.is_acp(),
             "Model connection only is supported by Codex and Codex local models. This ACP provider cannot enforce offline tools."

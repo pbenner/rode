@@ -23,6 +23,7 @@ struct Spec {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Runtime {
+    Inference,
     Notebook,
     Debugger,
     Terminal,
@@ -276,6 +277,13 @@ pub fn compute(arguments: &[String], inside: bool) -> Result<()> {
             .collect::<Vec<_>>();
         return Err(crate::command::from_argv(&argv)?.current_dir(root).exec())
             .context("Cannot apply compute sandbox");
+    }
+    if spec.runtime == Runtime::Inference {
+        return Err(Command::new(std::env::current_exe()?)
+            .arg("--inference-worker")
+            .current_dir(root)
+            .exec())
+        .context("Cannot start compute model worker");
     }
     if spec.runtime == Runtime::Debugger {
         return crate::debugger::bridge::coordinator();

@@ -16,6 +16,10 @@ pub struct Target {
     pub runner: String,
 }
 impl Target {
+    /// Start a managed model worker over the same verified noninteractive boundary.
+    pub fn inference_argv(&self, plan: &crate::sandbox::Plan, python: &str) -> Result<Vec<String>> {
+        super::native::argv(self, plan, python, super::native::Runtime::Inference)
+    }
     /// Open a new login-shell step in this allocation without owning or replacing it.
     /// A distinct helper entry point makes older helpers fail rather than run a host shell.
     pub fn terminal_launch(

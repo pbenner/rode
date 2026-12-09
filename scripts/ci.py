@@ -302,6 +302,7 @@ SUITES = {
     ],
     "runtimes": [
         rust("runtimes"),
+        ui("model-servers"),
         rust("debugger"),
         rust("notebooks"),
         rust("sessions"),

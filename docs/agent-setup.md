@@ -155,6 +155,27 @@ publication. Other platforms can use a compatible custom adapter.
 History, image and control availability depend on ACP capabilities. Codex's
 file-only and model-only-network modes are unavailable for ACP providers.
 
+### Colibri model servers
+
+[Colibri](https://github.com/JustVugg/colibri) supplies local inference through its
+Anthropic Messages endpoint while **Claude Code · Anthropic** supplies coding
+tools. In **Project tools → Slurm**, use **Start model server…**, choose a saved
+profile or enter an installed `coli` executable and prepared model folder, then
+select **Project host** or a running Slurm allocation. See
+[model server setup](slurm.md#model-servers) for shared paths and GPU requirements.
+
+Once the server shows **Ready**, select it in **Agent settings → Model server**
+and start a new chat. RODE configures the endpoint, private API key, model aliases
+and token limits on the project host. Select the installed Claude ACP adapter as
+usual; no agent wrapper or API key entry is needed. The agent and its tools stay
+on the project host even when inference runs on a compute node.
+
+Colibri currently lacks the Responses endpoint required by **Codex · local
+model**. Small models can also have limited coding ability or insufficient context
+for Claude's full tool prompt. The managed route has been checked with Qwen3-4B
+Q4_K_M on an H100 and the native 0.115.0 Claude ACP adapter; this is a compatibility
+check, not a coding-quality benchmark.
+
 ## Authentication inside a sandbox
 
 Login uses the captured project sandbox and environment. It never silently adds

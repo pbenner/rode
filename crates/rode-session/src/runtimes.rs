@@ -1,4 +1,4 @@
-//! Host-owned notebook queues and debugger controllers with exclusive UI leases.
+//! Host-owned notebook, debugger and inference controllers with exclusive UI leases.
 use super::*;
 use rode_runtime_core::{
     debugger, json_size, notebook,
@@ -17,7 +17,7 @@ use notebook_output::event as notebook_event;
 use notebook_output::update_displays as update_notebook_displays;
 const TERMINAL_EVENT_LIMIT: usize = 128;
 #[derive(Default)]
-/// Host registry of retained notebook/debugger controllers; completed persistent state
+/// Host registry of retained computation; completed persistent state
 /// can remain discoverable until an explicit End removes it.
 pub(super) struct Store {
     jobs: Arc<Mutex<HashMap<String, Arc<Job>>>>,
@@ -25,6 +25,7 @@ pub(super) struct Store {
 /// Mutex-protected runtime view, stable-cell outputs, terminal parsers and replay
 /// events, published under one revision for the exclusive controlling view.
 struct Shared {
+    model_endpoint: Option<crate::inference::Endpoint>,
     view: View,
     cells: BTreeMap<String, Cell>,
     output_bytes: usize,
@@ -41,6 +42,8 @@ struct Shared {
 /// Runtime worker ownership with separate stop, discard and completed flags:
 /// ending computation and removing retained discoverable state are different operations.
 struct Job {
+    model_profile: Option<rode_runtime_core::inference::Profile>,
+    dependents: Arc<std::sync::atomic::AtomicUsize>,
     shared: Mutex<Shared>,
     changed: Condvar,
     input: mpsc::SyncSender<Envelope>,
@@ -53,6 +56,32 @@ struct Job {
     created: Instant,
 }
 impl Store {
+    /// Resolve a ready model under its original policy and retain it for one agent.
+    pub fn inference(
+        &self,
+        id: &str,
+        policy: &str,
+        root: &str,
+    ) -> Result<(crate::inference::Endpoint, crate::inference::Lease)> {
+        let job = self.find(id, policy)?;
+        let shared = job.shared.lock().unwrap();
+        ensure!(
+            shared.view.info.kind == Kind::Inference
+                && shared.view.info.root == root
+                && shared.view.info.alive
+                && !shared.view.info.busy
+                && !job.stop.load(Ordering::Acquire),
+            "Model server is not ready; open Slurm and inspect its log"
+        );
+        let endpoint = shared
+            .model_endpoint
+            .clone()
+            .context("Model server is not ready")?;
+        Ok((
+            endpoint,
+            crate::inference::Lease::new(job.dependents.clone()),
+        ))
+    }
     fn reap_unattached(&self) {
         self.jobs.lock().unwrap().retain(|_, job| {
             let shared = job.shared.lock().unwrap();
@@ -157,6 +186,10 @@ impl Store {
             "Invalid runtime environment"
         );
         let (kind, configuration) = match &spec.start {
+            Start::Inference { profile } => {
+                profile.validate()?;
+                (Kind::Inference, profile.model_id.clone())
+            }
             Start::Notebook { name } => {
                 ensure!(
                     !name.is_empty()
@@ -181,14 +214,37 @@ impl Store {
         if let Some(job) = jobs.get(&spec.id) {
             let shared = job.shared.lock().unwrap();
             ensure!(
-                shared.view.info.policy == spec.policy,
-                "Runtime ID belongs to another policy"
+                shared.view.info.policy == spec.policy
+                    && shared.view.info.root == spec.root
+                    && shared.view.info.kind == kind
+                    && shared.view.info.target == spec.target
+                    && job.model_profile.as_ref()
+                        == match &spec.start {
+                            Start::Inference { profile } => Some(profile),
+                            _ => None,
+                        },
+                "Runtime ID belongs to another configuration or policy"
             );
             return Ok(shared.view.info.clone());
         }
+        if let Start::Inference { profile } = &spec.start {
+            ensure!(
+                !jobs.values().any(|job| {
+                    let shared = job.shared.lock().unwrap();
+                    job.model_profile
+                        .as_ref()
+                        .is_some_and(|p| p.model_id == profile.model_id)
+                        && shared.view.info.policy == spec.policy
+                        && shared.view.info.target == spec.target
+                        && shared.view.info.alive
+                        && !job.stop.load(Ordering::Acquire)
+                }),
+                "This model ID already has a server on the selected execution target; select the existing server in Agent settings"
+            );
+        }
         ensure!(
             jobs.len() < 32,
-            "At most 32 retained notebook/debugger runtimes; end an old runtime first"
+            "At most 32 retained runtimes; end an old runtime first"
         );
         let info = Info {
             sources: spec.sources.clone(),
@@ -211,8 +267,16 @@ impl Store {
         };
         let (input, commands) = mpsc::sync_channel(64);
         let job = Arc::new(Job {
+            model_profile: if let Start::Inference { profile } = &spec.start {
+                Some(profile.clone())
+            } else {
+                None
+            },
+            dependents: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             shared: Mutex::new(Shared {
+                model_endpoint: None,
                 view: View {
+                    inference: None,
                     output_budget: Default::default(),
                     output_retained_bytes: 0,
                     acknowledgement: String::new(),
@@ -433,6 +497,7 @@ impl Store {
     }
 }
 enum Controller {
+    Inference(Box<crate::inference::Client>),
     Notebook(Box<notebook::Kernel>),
     Debugger(Box<debugger::protocol::Client>),
 }
@@ -447,6 +512,9 @@ fn launch(spec: &Spec) -> Result<Controller> {
     rode_host_core::private_tmp::command(&mut command)?;
     let session = rode_runtime_core::process::spawn(command)?;
     match &spec.start {
+        Start::Inference { profile } => Ok(Controller::Inference(Box::new(
+            crate::inference::Client::new(session, profile.clone())?,
+        ))),
         Start::Notebook { name } => Ok(Controller::Notebook(Box::new(
             notebook::Kernel::from_session(
                 session,
@@ -477,6 +545,9 @@ fn run(job: Arc<Job>, input: mpsc::Receiver<Envelope>, spec: Spec) {
             s.view.error = format!("{error:#}");
             s.view.info.alive = false;
             s.view.info.busy = false;
+            if s.view.info.kind == Kind::Inference {
+                s.view.info.status = "Failed".into();
+            }
             s.finished = true;
             s.revision += 1;
             job.changed.notify_all();
@@ -488,6 +559,7 @@ fn run(job: Arc<Job>, input: mpsc::Receiver<Envelope>, spec: Spec) {
         let shared = job.shared.lock().unwrap();
         if !shared.view.info.persistent
             && !shared.view.info.attached
+            && job.dependents.load(Ordering::Acquire) == 0
             && (shared.ever_attached || job.created.elapsed() > Duration::from_secs(30))
         {
             job.stop.store(true, Ordering::Release);
@@ -525,6 +597,38 @@ fn run(job: Arc<Job>, input: mpsc::Receiver<Envelope>, spec: Spec) {
         }
         let mut shared = job.shared.lock().unwrap();
         match &mut controller {
+            Controller::Inference(client) => {
+                match client.poll() {
+                    Ok(updated) => changed |= updated,
+                    Err(error) => {
+                        client.error = format!("{error:#}");
+                        client.finished = true;
+                    }
+                }
+                shared.view.info.busy = !client.ready && !client.finished;
+                shared.view.info.status = if client.finished {
+                    if client.error.is_empty() {
+                        "Stopped"
+                    } else {
+                        "Failed"
+                    }
+                } else if client.ready {
+                    "Ready"
+                } else {
+                    "Loading model…"
+                }
+                .into();
+                shared.model_endpoint = if client.ready && !client.finished {
+                    Some(client.endpoint.clone())
+                } else {
+                    None
+                };
+                shared.view.inference = Some(rode_runtime_core::inference::View {
+                    logs: client.logs.clone(),
+                });
+                shared.view.error = client.error.clone();
+                shared.finished = client.finished;
+            }
             Controller::Notebook(kernel) => {
                 for event in kernel.poll() {
                     changed = true;
@@ -596,6 +700,12 @@ fn run(job: Arc<Job>, input: mpsc::Receiver<Envelope>, spec: Spec) {
     }
     // Do not acknowledge removal before the supervisor has reaped owned children.
     match &mut controller {
+        Controller::Inference(client) => {
+            client.stop();
+            while client.stopping() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         Controller::Notebook(kernel) => {
             kernel.stop();
             while !kernel.is_finished() {
@@ -617,6 +727,15 @@ fn run(job: Arc<Job>, input: mpsc::Receiver<Envelope>, spec: Spec) {
     shared.finished = true;
     shared.view.info.alive = false;
     shared.view.info.busy = false;
+    if shared.view.info.kind == Kind::Inference {
+        shared.view.info.status = if shared.view.error.is_empty() {
+            "Stopped"
+        } else {
+            "Failed"
+        }
+        .into();
+        shared.model_endpoint = None;
+    }
     shared.view.runs.clear();
     shared.revision += 1;
     drop(shared);
@@ -899,8 +1018,12 @@ mod tests {
             cell.output_bytes = cell.outputs[0].bytes;
             let expected = cell.outputs[0].value.clone();
             let job = Arc::new(Job {
+                model_profile: None,
+                dependents: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 shared: Mutex::new(Shared {
+                    model_endpoint: None,
                     view: View {
+                        inference: None,
                         output_budget: Default::default(),
                         output_retained_bytes: 0,
                         acknowledgement: String::new(),

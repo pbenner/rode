@@ -1,4 +1,4 @@
-//! Explicit discovery and reattachment of host-owned notebook/debugger state.
+//! Explicit discovery and reattachment of host-owned computation.
 mod ending;
 use super::*;
 use rode_runtime_core::service::{Info, Kind};
@@ -29,6 +29,23 @@ impl Browser {
     }
 }
 impl EditorApp {
+    pub(in crate::app) fn sessions_model_refresh_due(&self) -> bool {
+        self.sessions.runtimes.pending.is_none()
+            && self
+                .sessions
+                .runtimes
+                .last
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
+    }
+    pub(in crate::app) fn background_model_servers(&self) -> Vec<Info> {
+        self.sessions
+            .runtimes
+            .items
+            .iter()
+            .filter(|i| i.kind == Kind::Inference)
+            .cloned()
+            .collect()
+    }
     /// Discover detached debuggers for the current policy, attaching directly only when unambiguous.
     pub(in crate::app) fn find_debugger_runtime(&mut self, ctx: &egui::Context) {
         self.sessions.runtimes.debugger = true;
@@ -182,11 +199,11 @@ impl EditorApp {
     /// Render cached retained runtimes and capture explicit attachment/confirmed-end requests.
     pub(super) fn runtimes_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
-        ui.label("Persistent runtimes retain variables, queued cells, outputs and debugger state on this host. Attach from the original project and execution policy. End stops the runtime and discards its retained state.");
+        ui.label("Persistent runtimes retain variables, queued cells, outputs, debugger state and model servers on this host. Attach from the original project and execution policy. End stops the runtime and discards its retained state.");
         if ui
             .add_enabled(
                 self.sessions.runtimes.pending.is_none(),
-                crate::keyboard::Button::new("Refresh kernels and debuggers"),
+                crate::keyboard::Button::new("Refresh runtimes"),
             )
             .clicked()
         {
@@ -205,7 +222,7 @@ impl EditorApp {
         }
         if let Some(request) = &self.sessions.runtimes.confirm {
             let info = request.info.clone();
-            ui.colored_label(self.themes.active().palette.error,format!("End '{}' and discard its retained state? Its kernel or launched debuggee will stop. Its Slurm allocation is released separately.",info.name));
+            ui.colored_label(self.themes.active().palette.error,format!("End '{}' and discard its retained state? Its kernel, debuggee or model server will stop. Its Slurm allocation is released separately.",info.name));
             ui.horizontal(|ui| {
                 if crate::keyboard::button(ui, "Cancel end").clicked() {
                     self.sessions.runtimes.confirm = None;
@@ -236,6 +253,7 @@ impl EditorApp {
                     ui.small(if info.persistent { "PERSISTENT" } else { "UNTIL VIEW CLOSES" });
                     ui.label(&info.status);
                     let current = match info.kind {
+                        Kind::Inference => self.owns_model_server(&info.id),
                         Kind::Notebook => self.documents.iter().any(|d| {
                             d.notebook().and_then(|v| v.native_id()) == Some(info.id.as_str())
                         }),
@@ -263,6 +281,15 @@ impl EditorApp {
         }
     }
     fn show_background_runtime(&mut self, info: Info, current: bool, ctx: &egui::Context) {
+        if info.kind == Kind::Inference {
+            if !current && let Err(error) = self.attach_model_server(info, ctx) {
+                self.sessions.runtimes.error = error.to_string();
+                return;
+            }
+            self.dialog = Dialog::None;
+            self.reveal_panel(Panel::Slurm, ctx);
+            return;
+        }
         if info.kind == Kind::Notebook {
             self.open_file(info.document.clone(), ctx);
             if let Some(index) = self

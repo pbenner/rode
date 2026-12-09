@@ -13,6 +13,69 @@ use serde_json::Value;
 
 pub(super) const MIN_BUTTON_WIDTH: f32 = 60.;
 
+/// Select a native model capability without exposing its endpoint or key to preferences.
+pub(super) fn model_server(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    servers: &[rode_runtime_core::service::Info],
+    policy: &str,
+) {
+    ui.label("Model server");
+    let selected = servers.iter().find(|i| i.id == config.model_server);
+    let label = if config.model_server.is_empty() {
+        "Default provider connection"
+    } else {
+        selected
+            .map(|i| i.name.as_str())
+            .unwrap_or("Unavailable model server")
+    };
+    let response = crate::keyboard::ComboBox::new("agent-model-server", "Model server")
+        .width(ui.available_width().clamp(1., 360.))
+        .truncate()
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            let normal = crate::keyboard::selectable_value(
+                ui,
+                &mut config.model_server,
+                String::new(),
+                "Default provider connection",
+            );
+            crate::app::ui_probe::button(ui, "agent-model-server-default", &normal);
+            if normal.clicked() {
+                config.claude_options.remove("model");
+            }
+            for info in servers {
+                let enabled = info.alive && !info.busy && info.policy == policy;
+                let choice = ui.add_enabled(
+                    enabled,
+                    crate::keyboard::Button::selectable(
+                        config.model_server == info.id,
+                        format!("{} · {}", info.name, info.status),
+                    ),
+                );
+                crate::app::ui_probe::button(
+                    ui,
+                    &format!("agent-model-server-choice:{}", info.id),
+                    &choice,
+                );
+                if choice.clicked() {
+                    config.model_server.clone_from(&info.id);
+                    config.claude_options.remove("model");
+                }
+            }
+        });
+    crate::app::ui_probe::button(ui, "agent-model-server", &response.response);
+    if !config.model_server.is_empty()
+        && servers
+            .iter()
+            .find(|i| i.id == config.model_server)
+            .is_none_or(|i| !i.alive || i.busy || i.policy != policy)
+    {
+        let guidance = ui.add(egui::Label::new("The selected model server is unavailable. Start it in Slurm, or select Default provider connection to change back.").wrap());
+        crate::app::ui_probe::button(ui, "agent-model-server-unavailable", &guidance);
+    }
+}
+
 /// Presentation control only: opening/selecting this menu never starts a backend
 /// or changes model, reasoning, approval or tool settings.
 pub(super) fn personality(ui: &mut egui::Ui, config: &mut Config, enabled: bool) {

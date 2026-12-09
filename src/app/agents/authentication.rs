@@ -227,6 +227,7 @@ mod tests {
                             ui,
                             ctx,
                             view::Facts {
+                                model_servers: &[],
                                 palette: theme::Palette::default(),
                                 root: "/project".into(),
                                 host: "LOCAL".into(),

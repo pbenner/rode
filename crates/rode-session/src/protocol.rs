@@ -8,8 +8,8 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Required service protocol, including custom notebook allowances and retained-output replay sizes.
-pub const PROTOCOL: u32 = 32;
+/// Required service protocol, including managed inference and private endpoint resolution.
+pub const PROTOCOL: u32 = 33;
 
 /// Host-service metadata for one terminal; no live PTY handle is transferred to clients.
 #[derive(Clone, Debug, Serialize, Deserialize)]

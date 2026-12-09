@@ -8,6 +8,7 @@ fn defaults_discover_both_agents_and_explicit_claude_overrides_stay_literal() {
     assert_eq!(defaults.provider, Provider::Codex);
     assert_eq!(defaults.codex, "auto");
     assert_eq!(defaults.claude_program, "auto");
+    assert!(defaults.model_server.is_empty());
     let mut config = Config {
         provider: Provider::Claude,
         codex: "/missing-codex".into(),
@@ -52,6 +53,12 @@ fn claude_and_custom_acp_agents_keep_their_arguments_and_controls_separate() {
         config.same_process(&before),
         "Advertised settings apply to the existing session"
     );
+    config.model_server = "s-managed-model".into();
+    assert!(
+        !config.same_process(&before),
+        "Changing inference endpoints requires a new process"
+    );
+    config.model_server.clear();
     config.provider = Provider::Acp;
     assert_eq!(config.argv().unwrap(), ["other-agent", "--other"]);
     assert_eq!(config.acp_options()["model"], "other-model");

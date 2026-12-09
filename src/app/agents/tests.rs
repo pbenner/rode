@@ -60,6 +60,7 @@ fn chat_surfaces_follow_transparency_without_fading_their_foreground() {
                                 ui,
                                 ctx,
                                 view::Facts {
+                                    model_servers: &[],
                                     palette,
                                     root: "/project".into(),
                                     host: "Local".into(),

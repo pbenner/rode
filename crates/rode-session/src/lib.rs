@@ -65,6 +65,7 @@ mod control;
 pub mod control_auth;
 mod entry;
 mod framing;
+mod inference;
 mod protocol;
 mod runtime_directory;
 mod runtimes;
@@ -812,7 +813,21 @@ fn handle(
                     !server.stop.load(Ordering::Acquire),
                     "Session service is stopping"
                 );
-                Response::Agent(server.agents.create(*spec)?)
+                let mut spec = *spec;
+                let dependency = if spec.config.provider == rode_agent_core::Provider::Claude
+                    && !spec.config.model_server.is_empty()
+                {
+                    let (endpoint, lease) = server.runtimes.inference(
+                        &spec.config.model_server,
+                        &spec.policy,
+                        &spec.plan.root,
+                    )?;
+                    endpoint.configure(&mut spec.config, &mut spec.env);
+                    Some(lease)
+                } else {
+                    None
+                };
+                Response::Agent(server.agents.create(spec, dependency)?)
             }
             Request::EndAgent { id, policy } => {
                 server.agents.end(&id, &policy)?;
@@ -1174,6 +1189,7 @@ pub fn cli(args: &[String]) -> Result<()> {
     }
     if args.len() == 1 {
         match args[0].as_str() {
+            "--inference-worker" => return inference::worker(),
             "--file-transfer" => return rode_host_core::transfer::launch(),
             "--file-transfer-worker" => return rode_host_core::transfer::serve(),
             "--agent-file-tool" => return rode_host_core::agent_files::serve(),
