@@ -156,6 +156,7 @@ pub(crate) fn install_at(ctx: &egui::Context, path: PathBuf) {
                 "title": title,
                 "pass": ctx.cumulative_pass_nr(),
                 "pixels_per_point": ctx.pixels_per_point(),
+                "focused": ctx.input(|input| input.focused),
                 "size": [ctx.content_rect().width(), ctx.content_rect().height()],
                 "pointer": ctx.pointer_hover_pos().map(|pos| [pos.x, pos.y]),
                 "input": input,

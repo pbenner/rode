@@ -1,0 +1,80 @@
+//! Model launch intent stays separate from resource ownership and presentation.
+use super::*;
+
+fn app(ctx: &egui::Context) -> EditorApp {
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    EditorApp::new(&cc, Startup::default())
+}
+
+#[test]
+fn a_new_model_allocation_waits_for_its_exact_owner_without_changing_the_profile() {
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    app.open_model_server(None);
+    app.models.draft.name = "My model".into();
+    app.models.draft.gpu = false;
+    let profile = app.models.draft.clone();
+    let owner: rode_session::Info = serde_json::from_value(serde_json::json!({
+        "id": "s-model", "name": "Resources", "root": "/project", "policy": "policy", "mode": "NORMAL MODE",
+        "alive": true, "clients": 1, "created": 0, "exit_code": null, "persistent": false,
+        "allocation": slurm::owner_name("s-model")
+    })).unwrap();
+    app.models.allocation_submitted();
+    app.models.allocation_created(Some(&owner));
+    for (name, state, ready) in [
+        ("unrelated", "RUNNING", false),
+        (owner.allocation.as_deref().unwrap(), "PENDING", false),
+        (owner.allocation.as_deref().unwrap(), "RUNNING", true),
+    ] {
+        app.slurm.snapshot = Some(slurm::Snapshot {
+            jobs: vec![slurm::Job {
+                id: "4242".into(),
+                state: state.into(),
+                name: name.into(),
+                nodes: "compute".into(),
+                elapsed: "0:00".into(),
+                remaining: "1:00:00".into(),
+                tres: "cpu=1".into(),
+                gpus: Some(0),
+            }],
+            warning: String::new(),
+        });
+        app.model_servers_tick(&ctx);
+        assert_eq!(app.models.allocation.is_none(), ready);
+        assert_eq!(app.models.draft, profile);
+        if ready {
+            assert_eq!(app.models.target.as_ref().unwrap().id, "4242");
+        } else {
+            assert!(
+                app.start_model_server(&ctx)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Wait for the allocation")
+            );
+        }
+    }
+    assert!(
+        app.models.owners.is_empty(),
+        "Readiness must not launch a server automatically"
+    );
+}
+
+#[test]
+fn failed_allocations_and_project_changes_cannot_silently_select_host_execution() {
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    app.open_model_server(None);
+    assert!(
+        !app.model_scheduler_needed(),
+        "Direct inference must work without Slurm"
+    );
+    app.models.allocation_submitted();
+    app.models.allocation_created(None);
+    assert!(matches!(app.models.allocation, Some(Allocation::Failed)));
+    assert!(app.start_model_server(&ctx).is_err());
+    assert!(app.models.owners.is_empty());
+    app.session_context_reset();
+    assert!(!app.models.open);
+    assert!(app.models.allocation.is_none());
+    assert!(app.models.target.is_none());
+}

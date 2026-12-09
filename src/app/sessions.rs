@@ -179,6 +179,7 @@ impl EditorApp {
     pub(super) fn session_context_reset(&mut self) {
         self.sessions.reset_context();
         self.slurm.reset_cache();
+        self.models.reset_draft();
     }
     /// Register a new window-local terminal identity and make its view active.
     pub(super) fn add_terminal_view(&mut self, terminal: Terminal, key: String, name: String) {
@@ -341,7 +342,15 @@ impl EditorApp {
     }
     /// Drain runtime completions, advance waiting exits and refresh visible session/scheduler caches.
     pub(super) fn session_tick(&mut self, ctx: &egui::Context) {
+        let host = self
+            .session_remote()
+            .map(|remote| serde_json::to_string(&remote.profile).unwrap_or_default())
+            .unwrap_or_else(|| "LOCAL".into());
+        if self.slurm.select_host(host) {
+            self.models.leave();
+        }
         self.slurm_tick(ctx);
+        self.model_servers_tick(ctx);
         self.poll_runtimes(ctx);
         self.sessions
             .cleanups
@@ -373,12 +382,13 @@ impl EditorApp {
             .documents
             .iter()
             .any(|doc| doc.notebook().is_some_and(|v| v.uses_slurm()));
-        let scheduler_visible =
-            self.panel_visible(Panel::Slurm) || self.panel_visible(Panel::Debug);
+        let scheduler_visible = self.panel_visible(Panel::Slurm)
+            || self.panel_visible(Panel::Debug)
+            || self.model_scheduler_needed();
         if (scheduler_visible
             || allocation_visible
             || notebook_allocation
-            || self.dialog == Dialog::Slurm)
+            || matches!(self.dialog, Dialog::Slurm | Dialog::SlurmModel))
             && self
                 .slurm
                 .last
@@ -390,7 +400,7 @@ impl EditorApp {
             || scheduler_visible
             || allocation_visible
             || notebook_allocation
-            || self.dialog == Dialog::Slurm
+            || matches!(self.dialog, Dialog::Slurm | Dialog::SlurmModel)
         {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
@@ -405,6 +415,9 @@ impl EditorApp {
             );
             return;
         }
+        // A reply may arrive after a newer palette/picker opens. Only the
+        // originating session manager may be closed by terminal selection.
+        let reveal = reveal && matches!(self.dialog, Dialog::None | Dialog::Sessions);
         if reveal {
             self.terminal_intent();
         }
@@ -537,10 +550,16 @@ impl EditorApp {
         let effects = match self.sessions.complete(&job, result, &self.session_plan()) {
             Ok(effects) => effects,
             Err(error) => {
+                if matches!(job, Job::Create { .. }) {
+                    self.models.allocation_created(None);
+                }
                 self.abort_lifecycle(error, ctx);
                 return;
             }
         };
+        if matches!(job, Job::Create { .. }) {
+            self.models.allocation_created(effects.info.as_ref());
+        }
         if let Some(error) = effects.notice {
             self.notify(error, true);
         }

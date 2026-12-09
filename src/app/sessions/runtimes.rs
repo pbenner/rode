@@ -287,7 +287,7 @@ impl EditorApp {
                 return;
             }
             self.dialog = Dialog::None;
-            self.reveal_panel(Panel::Slurm, ctx);
+            self.reveal_panel(Panel::Models, ctx);
             return;
         }
         if info.kind == Kind::Notebook {

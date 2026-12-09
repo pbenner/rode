@@ -46,6 +46,10 @@ impl EditorApp {
             layout::page(ui, layout::PAGE_WIDTH, |ui| self.debugger_ui(ui, ctx));
             return;
         }
+        if panel == Panel::Models {
+            layout::page(ui, 1400., |ui| self.model_servers_ui(ui, ctx));
+            return;
+        }
         if panel == Panel::Slurm {
             layout::page(ui, 1400., |ui| self.slurm_ui(ui, ctx));
             return;
@@ -122,6 +126,7 @@ impl EditorApp {
                         | Panel::Agent
                         | Panel::Debug
                         | Panel::Slurm
+                        | Panel::Models
                         | Panel::Extension
                         | Panel::Transfers => {
                             unreachable!()

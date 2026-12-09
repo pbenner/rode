@@ -41,6 +41,7 @@ nav:
       - Agents:
           - Agent chat: agents.md
           - Provider setup: agent-setup.md
+          - Model servers: model-servers.md
       - Extensions and environments:
           - Extensions: extensions.md
           - mise environments and tasks: mise.md

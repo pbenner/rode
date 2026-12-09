@@ -271,6 +271,28 @@ with fixture_directory(prefix="rode-execution-ui-") as base:
                 lambda: contents(root / "run.result") == ("blocked" if active else "host"),
                 "Run escaped the project policy or did not finish",
             )
+            # A fast remote command can finish before the GUI renders its new
+            # terminal attachment and focus. Acknowledge that handoff before
+            # sending the next global shortcut, including sandbox fallback.
+            completed_pass = ui.layout()["pass"]
+            project_inputs = {
+                "terminal-input:" + info["id"]
+                for info in infos()
+                if info["policy"] == first["policy"]
+            }
+            wait_for_ui_state(
+                process,
+                log_path,
+                state_path,
+                lambda state: (
+                    state["pass"] > completed_pass
+                    and any(
+                        button["name"] in project_inputs and button["enabled"] and button["focused"]
+                        for button in state["buttons"]
+                    )
+                ),
+                "Run did not finish the project terminal focus handoff",
+            )
             if active:
                 runner = created({first["id"], host["id"]})
                 assert runner["policy"] == first["policy"] != host["policy"]

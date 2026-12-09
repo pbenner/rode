@@ -302,6 +302,47 @@ fn fuzzy_ranking_prefers_exact_and_supports_abbreviations() {
 }
 
 #[test]
+fn search_accepts_the_first_query_and_enter_before_any_idle_frame() {
+    for passes in [1, 2, 4] {
+        for batched in [false, true] {
+            let ctx = egui::Context::default();
+            ctx.options_mut(|options| {
+                options.max_passes = std::num::NonZeroUsize::new(passes).unwrap()
+            });
+            install(&ctx);
+            let mut value = String::new();
+            frame(&ctx, vec![], true, &mut value);
+            start(&ctx, true);
+            let mut events = vec![egui::Event::Text("Name".into())];
+            if !batched {
+                assert_eq!(
+                    frame(&ctx, std::mem::take(&mut events), true, &mut value),
+                    0
+                );
+            }
+            events.extend([key(Key::Enter), egui::Event::Text("ABC".into())]);
+            assert_eq!(frame(&ctx, events, true, &mut value), 0);
+            for _ in 0..8 {
+                assert_eq!(
+                    frame(&ctx, vec![], true, &mut value),
+                    0,
+                    "Search activated an unfiltered control"
+                );
+            }
+            assert!(
+                ctx.memory(|memory| memory.has_focus(Id::new("name"))),
+                "Search lost its first query (passes={passes}, batched={batched})"
+            );
+            assert_eq!(
+                value, "ABC",
+                "Query or confirmation leaked into the destination"
+            );
+            assert_eq!(snapshot(&ctx)["mode"], "idle");
+        }
+    }
+}
+
+#[test]
 fn a_button_group_has_one_tab_stop_and_arrows_do_not_activate_it() {
     let ctx = egui::Context::default();
     install(&ctx);

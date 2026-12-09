@@ -71,7 +71,7 @@ pub(super) fn model_server(
             .find(|i| i.id == config.model_server)
             .is_none_or(|i| !i.alive || i.busy || i.policy != policy)
     {
-        let guidance = ui.add(egui::Label::new("The selected model server is unavailable. Start it in Slurm, or select Default provider connection to change back.").wrap());
+        let guidance = ui.add(egui::Label::new("The selected model server is unavailable. Start it in Model servers, or select Default provider connection to change back.").wrap());
         crate::app::ui_probe::button(ui, "agent-model-server-unavailable", &guidance);
     }
 }

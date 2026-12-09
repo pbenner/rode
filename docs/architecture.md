@@ -55,6 +55,7 @@ Start with the owner of the behavior being changed:
 | Documents and notebook views | `src/app/pdf_view.rs`, `src/app/notebook_view.rs`, `src/notebook.rs` |
 | File manager and shared folders | `src/app/transfers/`, `src/transfers/`, `src/shared_folders.rs` |
 | Allocations and compute targets | `src/app/slurm_view.rs`, `crates/rode-host-core/src/slurm/` |
+| Model profiles and inference views | `src/app/model_servers.rs`, `src/runtime.rs`, `crates/rode-runtime-core/src/inference.rs` |
 | Encrypted projects and bookmarks | `src/app/vaults.rs`, `src/app/project_bookmarks/`, `crates/rode-host-core/src/vault.rs` |
 | SSH and helper deployment | `src/ssh/`, `src/host/native/` |
 | Extensions | `src/app/extension_panels/`, `src/extensions.rs`, `crates/rode-extension-api/` |

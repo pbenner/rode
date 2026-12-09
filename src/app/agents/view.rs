@@ -246,7 +246,7 @@ impl Agents {
                             if !agents.argument_error.is_empty() { ui.colored_label(palette.error,&agents.argument_error); }
                             ui.label(palette.tag("Agent must provide its own file and command tools."));
                             if claude {
-                                if !agents.config.model_server.is_empty() { ui.small("Inference uses the selected managed server. Agent tools stay on the project host. Start and manage servers in Slurm."); }
+                                if !agents.config.model_server.is_empty() { ui.small("Inference uses the selected managed server. Agent tools stay on the project host. Start and manage servers in Model servers."); }
                                 else { ui.add(egui::Label::new("Use Install Claude Code and Sign in to Claude Code in Chat, or choose an existing ACP adapter. Claude uses your project-host login or ANTHROPIC_API_KEY.").wrap()); }
                                 let setup = ui.hyperlink_to("Claude adapter setup", "https://github.com/agentclientprotocol/claude-agent-acp");
                                 crate::keyboard::target(ui, "Claude adapter setup", &setup);

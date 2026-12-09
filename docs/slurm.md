@@ -23,50 +23,10 @@ The native service and allocation owner stay on the login host; consumers run on
 
 ## Model servers
 
-A model server uses an allocation independently of shells and notebooks. Install
-[Colibri](https://github.com/JustVugg/colibri) and prepare a tool-capable model with
-its import tools first. The `coli` launcher, its Python modules, compiled engine
-and model folder must be available on the selected execution host. A GPU profile
-requires a GPU-enabled Colibri build and compatible drivers. RODE does not
-download weights or install Colibri automatically.
-
-Colibri is optional: opening RODE or Slurm does not start it. If a launch fails,
-the server card shows **Failed** with setup guidance and recent diagnostics.
-Use **Edit profile…** to correct its executable or model folder and start again;
-**Dismiss** removes the failed record without cancelling the allocation. A missing
-or stopped managed server is never replaced automatically with a cloud provider.
-
-1. Click **Start model server…** on a running allocation card, or at the top of
-   Slurm to choose an execution target. **Project host** also supports local use.
-2. Enter a profile name, executable path, prepared model folder and API model ID.
-   **Browse model folders…** uses the project host's folder browser. Set context
-   and output tokens to limits supported by the model. **Use GPU** is enabled by
-   default; disabling it explicitly selects CPU inference.
-3. Click **Start server**. Profiles are saved per host/project. Readiness requires
-   authenticated health and model-ID checks; startup errors and recent diagnostics
-   appear in the server card's log.
-4. In chat, select **Claude Code · Anthropic**, then choose the ready server in
-   **Agent settings → Model server** and start a new conversation.
-
-The native worker runs through `srun --jobid=… --overlap` and reapplies the captured
-project sandbox policy on compute. It preserves Slurm's GPU visibility; it does
-not assign a physical GPU number. For sandboxed inference, grant the model,
-Colibri installation, driver libraries and required device paths. Launch failure
-never retries on the login host or outside the sandbox.
-
-Inference stays on compute; the agent and its file/command tools stay on the
-project host. A framed relay over the scheduler step connects private loopback
-endpoints, so compute-node SSH, externally bound HTTP ports and manual tunnels
-are unnecessary. A generated capability protects each server and is passed
-privately to its agent consumers, never stored in saved profiles.
-
-**Keep server after disconnect** is off by default. A server also remains alive
-while a native agent is using it. To retain inference across disconnection, keep
-its Slurm allocation alive too. Persistent servers can be found again in Slurm
-or **Sessions**; attach their log from the original project and sandbox policy.
-If its log connection is lost, **Reconnect log** reattaches to the existing server.
-**Stop server** ends only the model step, leaving its allocation available.
-Cancelling or expiring the allocation ends its inference work as well.
+Open **Project tools → Model servers** to run inference directly on the project
+host or inside an allocation. A running allocation card also offers
+**Start model server…**, with that allocation preselected. See
+[model server setup](model-servers.md) for CPU/GPU selection, profiles and lifetime.
 
 ## Counts and release
 

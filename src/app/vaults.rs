@@ -730,11 +730,15 @@ impl EditorApp {
     pub(super) fn poll_vaults(&mut self, ctx: &egui::Context) {
         if self.vaults.locking && !self.vaults.lock_sent && self.vaults.close_views {
             let root = self.session_plan().root;
-            match if self.sessions.starting || self.sessions.persistence_pending {
+            match if self.sessions.starting
+                || self.sessions.persistence_pending
+                || self.models.lifetime_pending()
+            {
                 Ok(false)
             } else {
                 self.slurm
                     .close_for_lock(&root)
+                    .and_then(|()| self.models.close_for_lock(&root))
                     .and_then(|()| self.sessions.close_for_lock(&mut self.terminal))
             } {
                 Ok(closed) => self.vaults.close_views = !closed,

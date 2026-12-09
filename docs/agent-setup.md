@@ -159,10 +159,10 @@ file-only and model-only-network modes are unavailable for ACP providers.
 
 [Colibri](https://github.com/JustVugg/colibri) supplies local inference through its
 Anthropic Messages endpoint while **Claude Code · Anthropic** supplies coding
-tools. In **Project tools → Slurm**, use **Start model server…**, choose a saved
+tools. In **Project tools → Model servers**, use **Start model server…**, choose a saved
 profile or enter an installed `coli` executable and prepared model folder, then
 select **Project host** or a running Slurm allocation. See
-[model server setup](slurm.md#model-servers) for shared paths and GPU requirements.
+[model server setup](model-servers.md) for shared paths and GPU requirements.
 
 Once the server shows **Ready**, select it in **Agent settings → Model server**
 and start a new chat. RODE configures the endpoint, private API key, model aliases

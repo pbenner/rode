@@ -21,7 +21,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
     tools.mkdir(parents=True)
     model = root / "model"
     model.mkdir()
-    for name in ["squeue", "srun", "scancel"]:
+    for name in ["salloc", "squeue", "srun", "scancel"]:
         shutil.copy2(ROOT / "tests/fixtures/slurm.py", tools / name)
         (tools / name).chmod(0o700)
     (root / "slurm-state").mkdir()
@@ -50,8 +50,31 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
     with native_session([str(BINARY), str(root)], environment, root, "native") as ui:
         ui.dismiss_notice()
         assert not rpc("runtimes"), "Opening RODE must not start a model server"
+        ui.command("Models: Manage model servers")
+        ui.absent("slurm-new")
+        # Direct CPU and GPU choices are independent of any scheduler target.
+        for processor, flag in [("cpu", "none"), ("gpu", "auto")]:
+            ui.click("model-server-new")
+            ui.edit("model-profile-name", "Direct " + processor)
+            ui.edit("model-program", str(program))
+            ui.edit("model-folder", str(model))
+            ui.edit("model-id", "direct-" + processor)
+            ui.click("model-device-" + processor)
+            ui.value("model-target-value", "host")
+            ui.click("model-server-start")
+            ui.control("model-server-status:Ready")
+            direct = next(item for item in rpc("runtimes") if item["kind"] == "inference")
+            assert direct.get("target") is None, direct
+            worker = json.loads((model / "worker.json").read_text())
+            assert worker["job"] is None and worker["gpu"] == flag, worker
+            ui.click("model-server-stop:" + direct["id"])
+            ui.click("model-server-stop-confirm")
+            ui.wait(lambda: not rpc("runtimes"), "Direct server did not stop")
+            ui.wait(lambda: not Path(f"/proc/{worker['pid']}").exists(), "Direct worker survived")
+        (model / "worker.json").unlink()
         ui.command("Slurm: Manage allocations")
         ui.click("model-server-for-job:4242")
+        ui.absent("slurm-new")
         ui.edit("model-profile-name", "Qwen fixture")
         missing_program = tools / "colibri-not-installed"
         ui.edit("model-program", str(missing_program))
@@ -114,7 +137,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
             lambda: "fixture-colibri" in json.dumps(read_preferences(preferences)),
             "Model profile was not saved",
         )
-        ui.command("Slurm: Manage allocations")
+        ui.command("Models: Manage model servers")
         # Kill only this fixture GUI's log attachment. The native agent retains
         # inference; reconnect must claim the existing server without respawning it.
         pending = [ui.process.pid]
@@ -177,6 +200,57 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.click("agent-model-server-default")
         ui.absent("agent-model-server-unavailable")
         ui.click("agent-settings")
+        # The existing allocation form returns to this tool with the draft intact.
+        # Only the exact newly created owner can resolve the queued selection.
+        ui.command("Models: Manage model servers")
+        ui.click("model-server-dismiss:" + server["id"])
+        ui.absent("model-server-dismiss:" + server["id"])
+        ui.click("model-server-new")
+        ui.edit("model-profile-name", "New allocation model")
+        ui.edit("model-program", str(program))
+        ui.edit("model-folder", str(model))
+        ui.edit("model-id", "new-allocation-model")
+        ui.click("model-device-cpu")
+        ui.click("model-target")
+        ui.click("model-new-allocation")
+        ui.click("slurm-close")
+        ui.value("model-id-value", "new-allocation-model")
+        ui.value("model-target-value", "host")
+        ui.click("model-target")
+        ui.click("model-new-allocation")
+        (root / "slurm-state/job.json").unlink()
+        ui.click("slurm-create")
+        ui.control("model-allocation-waiting")
+        ui.control("model-server-start", enabled=False)
+        ui.wait(
+            lambda: (root / "slurm-state/job.json").exists(),
+            "Allocation was not submitted",
+        )
+        assert json.loads((root / "slurm-state/job.json").read_text())["state"] == "PENDING"
+        (root / "slurm-state/grant").touch()
+        ui.value("model-target-value", "4242")
+        ui.control("model-server-start")
+        ui.absent("model-allocation-waiting")
+        ui.value("model-id-value", "new-allocation-model")
+        ui.click("model-server-start")
+        ui.control("model-server-status:Ready")
+        allocated = next(item for item in rpc("runtimes") if item["kind"] == "inference")
+        assert allocated["target"]["id"] == "4242", allocated
+        worker = json.loads((model / "worker.json").read_text())
+        assert worker["job"] == "4242" and worker["gpu"] == "none", worker
+        screenshot(ui.window, "new-allocation-model.png")
+        ui.click("model-server-stop:" + allocated["id"])
+        ui.click("model-server-stop-confirm")
+        ui.wait(
+            lambda: all(item["id"] != allocated["id"] for item in rpc("runtimes")),
+            "Allocation model did not stop",
+        )
+        assert (root / "slurm-state/job.json").exists(), "Model stop cancelled the new allocation"
+        owner = next(item for item in rpc("list") if item.get("allocation"))
+        ui.command("Slurm: Manage allocations")
+        ui.click("slurm-owner-cancel:" + owner["id"])
+        ui.click("session-confirm")
+        ui.wait(lambda: not (root / "slurm-state/job.json").exists(), "Allocation did not cancel")
     print(
-        "Managed models: missing Colibri, profile repair, failed-server cleanup, Slurm GPU environment, streamed chat, log reattachment and server-only shutdown passed."
+        "Model servers: direct CPU/GPU, new and existing allocations, missing Colibri, profile repair, streamed chat, log reattachment and independent shutdown passed."
     )

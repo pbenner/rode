@@ -1,8 +1,12 @@
 # Project tools
 
 Open **Project tools** in the left rail for the current project's Chat, Terminal,
-Git, Problems, Tasks, Settings, Debugger, Slurm and Shared folders views. The tabs
-available depend on enabled extensions. Tools run on the project host.
+Git, Problems, Tasks, Settings, Debugger, Slurm, Model servers and Shared folders
+views. The available tabs depend on enabled extensions. Tools run on the project
+host.
+
+Manage local or Slurm-backed inference in [Model servers](model-servers.md).
+Resource reservations remain in [Slurm](slurm.md).
 
 ## Git source control
 

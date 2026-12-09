@@ -133,6 +133,7 @@ impl EditorApp {
                             | Dialog::NewTunnel
                             | Dialog::Connect
                             | Dialog::Slurm
+                            | Dialog::SlurmModel
                             | Dialog::BackgroundSettings
                     )
                 {
@@ -194,7 +195,7 @@ impl EditorApp {
             Dialog::Shortcuts => self.help_dialog(ui),
             Dialog::Commands => self.command_dialog(ui, ctx),
             Dialog::Sessions => self.sessions_dialog(ui, ctx),
-            Dialog::Slurm => self.slurm_dialog(ui, ctx),
+            Dialog::Slurm | Dialog::SlurmModel => self.slurm_dialog(ui, ctx),
             Dialog::AgentSessions => self.background_agents_dialog(ui, ctx),
             Dialog::TerminalExit => self.terminal_exit_dialog(ui, ctx),
             Dialog::BackgroundSettings => self.background_image_dialog(ui, ctx),

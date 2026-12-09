@@ -1,0 +1,335 @@
+//! Model profiles and host/processor selection, with the shared Slurm allocation form.
+use super::*;
+use crate::app::slurm_view::target_choices;
+
+impl EditorApp {
+    pub(super) fn edit_model_server(&mut self, info: &Info) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            info.root == self.root()
+                && info.policy == crate::sessions::fingerprint(&self.session_plan()),
+            "Open this model server's original project and sandbox policy before editing its profile"
+        );
+        let profile = self
+            .workbench
+            .model_profiles()
+            .iter()
+            .find(|p| p.model_id == info.configuration)
+            .cloned()
+            .unwrap_or_else(|| Profile {
+                name: info.name.clone(),
+                model_id: info.configuration.clone(),
+                ..Default::default()
+            });
+        let target = info
+            .target
+            .as_ref()
+            .map(|value| serde_json::from_value(value.clone()))
+            .transpose()?;
+        self.open_model_server(target);
+        self.models.draft = profile;
+        self.models.keep = info.persistent;
+        Ok(())
+    }
+    fn load_model_folder(&mut self, path: String, ctx: &egui::Context) {
+        let Some(folder) = &mut self.models.folder else {
+            return;
+        };
+        if folder.pending.is_some() {
+            return;
+        }
+        let token = folder.browser.begin(&path);
+        folder.requested = Some((token, path.clone()));
+        folder.selected = None;
+        let (send, receive) = mpsc::channel();
+        folder.pending = Some(receive);
+        let work = self.capture_work(execution::Scope::Host, ctx);
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let result = work
+                .target
+                .request(&Request::List { path })
+                .map_err(|e| format!("{e:#}"));
+            let _ = send.send(result);
+            wake.request_repaint();
+        });
+    }
+    fn model_folder_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(folder) = &mut self.models.folder else {
+            return;
+        };
+        let reply = folder.pending.as_ref().and_then(|r| match r.try_recv() {
+            Ok(value) => Some(value),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(Err("Folder listing worker ended".into()))
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(result) = reply {
+            folder.pending = None;
+            folder.browser.loading = false;
+            if folder
+                .requested
+                .take()
+                .is_some_and(|(token, path)| folder.browser.matches(token, &path))
+            {
+                match result {
+                    Ok(response) => folder.browser.loaded(response),
+                    Err(error) => folder.browser.error = Some(error),
+                }
+            }
+        }
+        let mut path = None;
+        let mut choose = false;
+        let mut cancel = false;
+        ui.group(|ui| {
+            ui.strong("Choose prepared model folder");
+            ui.horizontal(|ui| {
+                if crate::keyboard::button(ui, "Up").clicked() {
+                    path = Some(file_browser::parent(&folder.browser.directory));
+                }
+                let location = ui.add(
+                    crate::text_edit::TextEdit::singleline(&mut folder.browser.location)
+                        .desired_width((ui.available_width() - 50.).max(40.)),
+                );
+                if crate::keyboard::button(ui, "Go").clicked()
+                    || (location.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                {
+                    path = Some(folder.browser.location.clone());
+                }
+            });
+            if let Some(error) = &folder.browser.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            let entries: Vec<_> = folder
+                .browser
+                .entries
+                .iter()
+                .filter(|e| e.dir)
+                .cloned()
+                .collect();
+            if let Some(choice) = file_browser::rows_with_options(
+                ui,
+                "model-folder-rows",
+                &entries,
+                true,
+                &mut folder.list,
+                "",
+                (0, false),
+                folder.selected.as_deref(),
+                !folder.browser.loading,
+                file_browser::RowOptions {
+                    height: Some(180.),
+                    ..Default::default()
+                },
+            ) {
+                match choice {
+                    file_browser::Choice::Open(e) => path = Some(e.path),
+                    file_browser::Choice::Select(e) => folder.selected = Some(e.path),
+                    file_browser::Choice::Parent => {
+                        path = Some(file_browser::parent(&folder.browser.directory))
+                    }
+                }
+            }
+            ui.horizontal(|ui| {
+                let button = ui.add_enabled(
+                    !folder.browser.loading && !folder.browser.directory.is_empty(),
+                    crate::keyboard::Button::new("Use this folder"),
+                );
+                ui_probe::button(ui, "model-folder-use", &button);
+                choose = button.clicked();
+                cancel = crate::keyboard::button(ui, "Cancel folder selection").clicked();
+            });
+        });
+        if choose {
+            self.models.draft.model = folder
+                .selected
+                .clone()
+                .unwrap_or_else(|| folder.browser.directory.clone());
+            self.models.folder = None;
+        } else if cancel {
+            self.models.folder = None;
+        } else if let Some(path) = path {
+            self.load_model_folder(path, ctx);
+        }
+    }
+    fn model_target_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.label("Run on");
+        let mut selected = self.models.target.clone();
+        let mut create = false;
+        let mut chosen = false;
+        let programs = (
+            self.slurm_programs().0,
+            self.workbench.slurm_allocation().runner.clone(),
+        );
+        let response = crate::keyboard::ComboBox::new("model-target", "Run on")
+            .width(ui.available_width().clamp(1., 360.))
+            .selected_text(match (&self.models.allocation, &selected) {
+                (Some(Allocation::Failed), _) => "Allocation unavailable".into(),
+                (_, Some(target)) => format!("Slurm {}", target.id),
+                (Some(_), None) => "New Slurm allocation…".into(),
+                (None, None) => "Project host".into(),
+            })
+            .show_ui(ui, |ui| {
+                chosen = target_choices(
+                    ui,
+                    &mut selected,
+                    self.slurm.snapshot.as_ref(),
+                    (&programs.0, &programs.1),
+                    "model-target",
+                );
+                ui.separator();
+                let new = crate::keyboard::button(ui, "Create new allocation…");
+                ui_probe::button(ui, "model-new-allocation", &new);
+                if new.clicked() {
+                    create = true;
+                    ui.close();
+                }
+                if !self.slurm.error.is_empty() {
+                    ui.add(egui::Label::new(&self.slurm.error).wrap());
+                }
+            });
+        ui_probe::button(ui, "model-target", &response.response);
+        ui_probe::value(
+            ui,
+            "model-target-value",
+            &response.response,
+            selected.as_ref().map(|t| t.id.as_str()).unwrap_or("host"),
+        );
+        if chosen {
+            self.models.target = selected;
+            self.models.allocation = None;
+            self.models.error.clear();
+        }
+        if response.inner.is_some()
+            && self
+                .slurm
+                .last
+                .is_none_or(|last| last.elapsed() >= Duration::from_secs(5))
+        {
+            self.refresh_slurm(None, ctx);
+        }
+        if create {
+            self.open_slurm(ctx);
+            self.set_dialog(Dialog::SlurmModel);
+        }
+        if matches!(
+            self.models.allocation,
+            Some(Allocation::Submitting | Allocation::Waiting(_))
+        ) {
+            let label = ui.label(
+                "Waiting for the new allocation. You can also choose another execution target.",
+            );
+            ui_probe::button(ui, "model-allocation-waiting", &label);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Processor");
+            for (gpu, label, name) in [
+                (false, "CPU", "model-device-cpu"),
+                (true, "GPU", "model-device-gpu"),
+            ] {
+                let button =
+                    crate::keyboard::selectable_value(ui, &mut self.models.draft.gpu, gpu, label);
+                ui_probe::button(ui, name, &button);
+            }
+        });
+    }
+    pub(super) fn model_server_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let palette = self.themes.active().palette;
+        layout::card(ui, palette, |ui| {
+            ui.strong("Start model server");
+            ui.add(egui::Label::new("Colibri is optional. To use it, install it on the selected execution host and choose its executable and prepared model folder.").wrap());
+            let profiles = self.workbench.model_profiles().to_vec();
+            crate::keyboard::ComboBox::new("model-profile", "Saved model profile")
+                .selected_text(&self.models.draft.name)
+                .show_ui(ui, |ui| {
+                    for profile in profiles {
+                        if crate::keyboard::selectable_label(
+                            ui,
+                            profile == self.models.draft,
+                            &profile.name,
+                        )
+                        .clicked()
+                        {
+                            self.models.draft = profile;
+                        }
+                    }
+                });
+            for (label, name, value) in [
+                (
+                    "Profile name",
+                    "model-profile-name",
+                    &mut self.models.draft.name,
+                ),
+                (
+                    "Colibri executable",
+                    "model-program",
+                    &mut self.models.draft.executable,
+                ),
+                ("Model folder", "model-folder", &mut self.models.draft.model),
+                ("Model ID", "model-id", &mut self.models.draft.model_id),
+            ] {
+                ui.label(label);
+                let field = ui.add(crate::keyboard::named(
+                    label,
+                    crate::text_edit::TextEdit::singleline(value)
+                        .desired_width(f32::INFINITY)
+                        .char_limit(4096),
+                ));
+                ui_probe::button(ui, name, &field);
+                ui_probe::value(ui, &format!("{name}-value"), &field, value);
+            }
+            if crate::keyboard::button(ui, "Browse model folders…").clicked() {
+                let path = if self.models.draft.model.is_empty() {
+                    self.root()
+                } else {
+                    self.models.draft.model.clone()
+                };
+                self.models.folder = Some(Folder::default());
+                self.load_model_folder(path, ctx);
+            }
+            self.model_folder_ui(ui, ctx);
+            self.model_target_ui(ui, ctx);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Context tokens");
+                ui.add(egui::DragValue::new(&mut self.models.draft.context).range(256..=262144));
+                ui.label("Output tokens");
+                ui.add(egui::DragValue::new(&mut self.models.draft.output).range(1..=262144));
+            });
+            crate::keyboard::checkbox(ui, &mut self.models.keep, "Keep server after disconnect");
+            ui.small("Uses the project sandbox policy. Model files, Colibri and GPU drivers must be available on the execution host. For Slurm, keep the allocation alive too.");
+            ui.horizontal(|ui| {
+                let start = ui.add_enabled(
+                    self.terminal_creation_ready() && self.models.allocation.is_none(),
+                    crate::keyboard::Button::new(
+                        RichText::new("Start server")
+                            .color(palette.background)
+                            .strong(),
+                    )
+                    .fill(palette.accent),
+                );
+                ui_probe::button(ui, "model-server-start", &start);
+                if start.clicked() {
+                    self.models.error = self
+                        .start_model_server(ctx)
+                        .err()
+                        .map(|e| format!("{e:#}"))
+                        .unwrap_or_default();
+                }
+                if crate::keyboard::button(ui, "Save profile").clicked() {
+                    self.models.error = self
+                        .workbench
+                        .save_model_profile(self.models.draft.clone())
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_default();
+                }
+                let close = crate::keyboard::button(ui, "Close");
+                ui_probe::button(ui, "model-server-form-close", &close);
+                if close.clicked() {
+                    self.models.open = false;
+                    self.models.folder = None;
+                }
+            });
+        });
+    }
+}

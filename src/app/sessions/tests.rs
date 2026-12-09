@@ -2,6 +2,153 @@
 use super::*;
 
 #[test]
+fn commands_from_a_closing_modal_restore_terminal_focus_after_the_release_frame() {
+    for passes in [1, 2, 4] {
+        for batched in [false, true] {
+            let ctx = egui::Context::default();
+            ctx.options_mut(|options| {
+                options.max_passes = std::num::NonZeroUsize::new(passes).unwrap()
+            });
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = EditorApp::new(&cc, Startup::default());
+            let mut workspace = crate::app::tests::remote_workspace();
+            workspace.remote = None;
+            app.workspace.set_fixture(Some(workspace));
+            let (terminal, _stream) = Terminal::fixture_native(&ctx, "Shell".into());
+            app.add_terminal_view(terminal, "shell".into(), "Shell".into());
+            app.new_file();
+            // Opening a file can leave its focus transfer pending while the
+            // command palette owns the next frame.
+            app.focus_editor(&ctx);
+            let mut open = true;
+            let mut button = egui::Rect::NOTHING;
+            let mut render = |app: &mut EditorApp, events| {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events,
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1380., 900.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.navigation.begin_layout();
+                        app.route_input(ctx);
+                        app.workspace_content(ctx);
+                        if open {
+                            egui::Modal::new(egui::Id::new("command-modal")).show(ctx, |ui| {
+                                let response = ui.button("Run command");
+                                button = response.rect;
+                                if response.clicked() {
+                                    open = false;
+                                    app.dialog = Dialog::None;
+                                    app.send_terminal_command(":".into(), app.session_plan(), ctx);
+                                    ctx.request_repaint();
+                                }
+                            });
+                        }
+                        app.navigation_finish(ctx);
+                    },
+                );
+                button
+            };
+            app.dialog = Dialog::Commands;
+            render(&mut app, vec![]);
+            let pos = render(&mut app, vec![]).center();
+            let event = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            if batched {
+                render(
+                    &mut app,
+                    vec![egui::Event::PointerMoved(pos), event(true), event(false)],
+                );
+            } else {
+                render(&mut app, vec![egui::Event::PointerMoved(pos), event(true)]);
+                render(&mut app, vec![event(false)]);
+            }
+            for _ in 0..8 {
+                render(&mut app, vec![]);
+            }
+            assert!(app.dialog == Dialog::None, "Command was not selected");
+            assert!(
+                Terminal::project_focused(&ctx),
+                "Closing modal lost terminal focus (passes={passes}, batched={batched})"
+            );
+            render(
+                &mut app,
+                vec![egui::Event::Key {
+                    key: Key::P,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                }],
+            );
+            assert!(
+                app.dialog == Dialog::Commands,
+                "The next palette shortcut was trapped in hidden source input"
+            );
+        }
+    }
+}
+
+#[test]
+fn delayed_attachments_preserve_newer_dialogs_and_their_focus() {
+    for hidden in [false, true] {
+        for dialog in [Dialog::Commands, Dialog::Folder, Dialog::Sessions] {
+            let ctx = egui::Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = EditorApp::new(&cc, Startup::default());
+            let mut workspace = crate::app::tests::remote_workspace();
+            workspace.remote = None;
+            app.workspace.set_fixture(Some(workspace));
+            let plan = app.session_plan();
+            let info: rode_session::Info = serde_json::from_value(serde_json::json!({
+                "id": "retained", "name": "Retained shell", "root": plan.root,
+                "policy": service::fingerprint(&plan), "mode": plan.label(), "alive": true,
+                "clients": 1, "created": 0, "exit_code": null, "persistent": false
+            }))
+            .unwrap();
+            let (terminal, _stream) = Terminal::fixture_native(&ctx, "Retained shell".into());
+            app.add_terminal_view(terminal, info.id.clone(), info.name.clone());
+            let _other_stream = if hidden {
+                let (terminal, stream) = Terminal::fixture_native(&ctx, "Other shell".into());
+                app.add_terminal_view(terminal, "other".into(), "Other shell".into());
+                Some(stream)
+            } else {
+                None
+            };
+            let sessions = dialog == Dialog::Sessions;
+            app.set_dialog(dialog);
+            let focus = egui::Id::new("newer-dialog-input");
+            ctx.memory_mut(|memory| memory.request_focus(focus));
+            // The session reply was sent before a newer palette/picker opened.
+            app.attach_info(info, &ctx, true);
+            if sessions {
+                assert!(
+                    app.dialog == Dialog::None,
+                    "Explicit session selection must still close its own manager"
+                );
+            } else {
+                assert!(
+                    app.dialog != Dialog::None,
+                    "A late attachment closed the newer dialog (hidden={hidden})"
+                );
+                assert!(
+                    ctx.memory(|memory| memory.has_focus(focus)),
+                    "A late attachment stole dialog focus"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_refused_session_end_keeps_the_allocation_available_for_retry() {
     let plan = sandbox::Plan::default();
     let mut sessions = Sessions::default();

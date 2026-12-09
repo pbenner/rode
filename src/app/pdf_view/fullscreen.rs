@@ -320,9 +320,22 @@ mod tests {
             app.focus_editor(ctx);
         });
         assert_eq!(app.presentation.surface, tool_windows::Surface::Tools);
-        run(&ctx, egui::ViewportId::ROOT, true, |ctx| {
-            app.toggle_pdf_fullscreen(ctx)
-        });
+        // Fullscreen replaces the tools surface without changing its saved
+        // selection. Reader shortcuts must remain available until it closes.
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| app.pdf_fullscreen_shortcuts(ctx),
+        );
+        assert!(app.editor.pdf_fullscreen.is_none());
         assert_eq!(app.presentation.surface, tool_windows::Surface::Tools);
         assert_eq!(app.navigation.active, navigation::Pane::Tools);
     }

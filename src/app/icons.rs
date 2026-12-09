@@ -25,6 +25,7 @@ pub(super) enum Icon {
     Terminal,
     Git,
     Monitor,
+    Models,
     Stocks,
     Problems,
     Environment,
@@ -82,6 +83,17 @@ impl Icon {
         };
         let c = &canvas;
         match self {
+            Self::Models => {
+                // A compute chip, distinct from scheduler and telemetry graphs.
+                c.rect([6., 6., 18., 18.], 2.);
+                c.rect([10., 10., 14., 14.], 0.5);
+                for v in [9., 15.] {
+                    c.path(&[[v, 3.], [v, 6.]]);
+                    c.path(&[[v, 18.], [v, 21.]]);
+                    c.path(&[[3., v], [6., v]]);
+                    c.path(&[[18., v], [21., v]]);
+                }
+            }
             Self::Workspace => {
                 // A working editor with a sidebar and code, distinct from opening a folder.
                 c.rect([2.5, 3.5, 21.5, 20.5], 2.);

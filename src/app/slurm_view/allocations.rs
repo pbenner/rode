@@ -66,6 +66,7 @@ impl EditorApp {
                         let button = crate::keyboard::button(ui, "Start model server…");
                         ui_probe::button(ui, &format!("model-server-for-job:{}", job.id), &button);
                         if button.clicked() {
+                            self.reveal_panel(Panel::Models, ctx);
                             self.open_model_server(Some(slurm::Target {
                                 id: job.id.clone(),
                                 name: job.name.clone(),

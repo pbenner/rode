@@ -167,6 +167,7 @@ impl Command {
         Self::DocxFullscreen,
         Self::NewTerminal,
         Self::Panel(Panel::Slurm),
+        Self::Panel(Panel::Models),
         Self::PersistentTerminal,
         Self::Sessions,
         Self::TemporaryTerminal,

@@ -125,13 +125,17 @@ pub(crate) fn finish(ctx: &egui::Context) {
                             step = direction;
                         }
                     }
+                    // Search can receive its query in the first interactive
+                    // pass. Focus before TextEdit consumes those events, so an
+                    // immediately following Enter uses the typed filter.
+                    let query_id = Id::new("keyboard-control-query");
+                    ui.memory_mut(|memory| memory.request_focus(query_id));
                     let field = ui.add(
                         crate::text_edit::TextEdit::singleline(&mut query)
-                            .id(Id::new("keyboard-control-query"))
+                            .id(query_id)
                             .hint_text("Search visible controls…")
                             .char_limit(256),
                     );
-                    field.request_focus();
                     let mut filtered: Vec<_> = targets
                         .iter()
                         .filter_map(|t| rank(&query, &t.label).map(|score| (score, t)))

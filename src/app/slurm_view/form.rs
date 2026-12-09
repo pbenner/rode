@@ -22,7 +22,7 @@ impl EditorApp {
         layout::heading(
             ui,
             "Slurm allocation",
-            "Reserve compute resources to reuse in terminals, notebooks and the debugger.",
+            "Reserve compute resources for terminals, notebooks, debugging or model servers.",
             palette,
         );
         let host = self
@@ -94,6 +94,9 @@ impl EditorApp {
                                 ctx,
                             );
                             if self.sessions.starting {
+                                if self.dialog == Dialog::SlurmModel {
+                                    self.models.allocation_submitted();
+                                }
                                 self.dialog = Dialog::None;
                             }
                         }

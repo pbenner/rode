@@ -21,6 +21,7 @@ pub(in crate::app) enum Panel {
     Agent,
     Debug,
     Slurm,
+    Models,
 }
 
 /// Context-specific text shares one definition without forcing tab labels to
@@ -36,6 +37,17 @@ pub(in crate::app) struct PanelDefinition {
 impl Panel {
     pub fn definition(self) -> PanelDefinition {
         match self {
+            Self::Models => PanelDefinition {
+                tab_label: "Model servers",
+                title: "MODEL SERVERS",
+                command: Definition {
+                    label: "Model servers",
+                    palette_label: "Models: Manage model servers",
+                    icon: Icon::Models,
+                },
+                scope: Scope::Project,
+                feature: None,
+            },
             Self::Slurm => PanelDefinition {
                 tab_label: "Slurm",
                 title: "SLURM ALLOCATIONS",
@@ -181,7 +193,7 @@ pub(in crate::app) enum ToolTab {
 }
 
 impl ToolTab {
-    pub(in crate::app) const ALL: [Self; 13] = [
+    pub(in crate::app) const ALL: [Self; 14] = [
         Self::Panel(Panel::Agent),
         Self::Terminal,
         Self::Panel(Panel::Git),
@@ -191,6 +203,7 @@ impl ToolTab {
         Self::Panel(Panel::SharedFolders),
         Self::Panel(Panel::Debug),
         Self::Panel(Panel::Slurm),
+        Self::Panel(Panel::Models),
         Self::Panel(Panel::Settings),
         Self::Panel(Panel::Transfers),
         Self::Connections,

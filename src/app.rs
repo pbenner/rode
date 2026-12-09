@@ -62,6 +62,7 @@ mod markdown;
 mod marp_view;
 mod math;
 mod menus;
+mod model_servers;
 mod monitoring;
 mod navigation;
 mod notebook_view;
@@ -172,6 +173,8 @@ enum Dialog {
     Tunnels,
     NewTunnel,
     Slurm,
+    /// Reuse the allocation form while retaining the model launch draft.
+    SlurmModel,
     AgentSessions,
     TerminalExit,
     Shortcuts,
@@ -222,6 +225,7 @@ pub struct EditorApp {
     terminal: Option<Terminal>,
     sessions: sessions::Sessions,
     slurm: slurm_view::State,
+    models: model_servers::State,
     tunnels: tunnels::Tunnels,
     ssh_master: Option<Terminal>,
     file_browser: file_browser::State,
@@ -362,6 +366,7 @@ impl EditorApp {
             terminal: None,
             sessions: Default::default(),
             slurm: Default::default(),
+            models: Default::default(),
             tunnels: tunnels::Tunnels::load(storage, &mut warnings),
             ssh_master: None,
             file_browser: Default::default(),

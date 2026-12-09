@@ -401,11 +401,18 @@ impl EditorApp {
         }
     }
     /// Whether the current native host accepts source-style editing at all: it must own focus and
-    /// have no dialog, guarded modal, workbench modal, vault lock or popup barrier.
+    /// render the editor, with no dialog, guarded modal, workbench modal, vault lock or popup barrier.
     pub(in crate::app) fn editing_allowed(&self, ctx: &egui::Context) -> bool {
         ctx.input(|i| i.focused)
             && (ctx.viewport_id() != egui::ViewportId::ROOT
                 || self.presentation.area == areas::Area::Projects)
+            // Docked tools replace the root editor. Pending tab focus must not
+            // reclaim a hidden source widget and strand global shortcuts in its
+            // replay queue. Detached tools leave their root editor visible.
+            && (ctx.viewport_id() != egui::ViewportId::ROOT
+                || self.presentation.detached
+                || self.pdf_fullscreen_active(ctx.viewport_id())
+                || !self.tool_surface())
             && self.dialog == Dialog::None
             && !self.pending.modal()
             && !self.workbench_modal()
