@@ -38,3 +38,14 @@ The editor owns execution, policy, cancellation and buffer-version guards.
 shared one-shot project-tool contracts. Hosts re-export these types rather than
 maintaining another wire schema; providers need only this small SDK. Tools return
 buffer edits and diagnostics and must not write behind the editor's save guards.
+
+Project tools can also declare text-notebook suffixes with `notebooks`. The
+`notebook.decode` and `notebook.encode` operations exchange source and nbformat-4
+snapshots without writing files. RODE owns native cells, kernels and protected
+saves, including recovery of the original codec identity. Native `ipynb` remains
+reserved. An explicit command can return literal `terminal` argv for a dedicated,
+nonpersistent project-policy terminal; format/check/codec replies cannot do so.
+Commands with `input: "file"` receive a captured digest and modified state instead
+of the source buffer, keeping large notebook outputs out of publishing requests.
+These capabilities require an updated host, while existing providers keep their
+wire shape. See the editor's extension API reference for limits and examples.

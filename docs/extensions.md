@@ -109,3 +109,23 @@ installations. Compatible updates can replace it without rebuilding the editor;
 disable/re-enable Stocks afterward. An explicitly installed provider can select
 another executable through its manifest. Stocks never runs on the SSH project
 host or edits project files.
+
+## Quarto
+
+The independent `rode-quarto` extension adds `.qmd` notebook cells and Quarto
+render/preview commands. Its source is maintained in a separate repository (a
+local checkout can live at `extensions/rode-quarto/`). Run `cargo xtask install`
+in that checkout, then reload manifests and enable **Quarto**. Install the provider and Quarto on the
+project host for SSH work. Enabling a format provider allows it to decode matching
+files when opened; opening a document does not start a kernel or renderer.
+
+Code cells use the existing notebook controls, including interpreter, sandbox and
+Slurm selection. YAML is editable as a raw cell. Saving preserves source and
+Quarto options; outputs stay in RAM because `.qmd` is a source format. Native Run
+uses Jupyter; full Quarto rendering handles its publishing engines and options.
+
+Save first, then use **Quarto: Render document**, an explicit output-format action,
+or **Live preview document** in the palette. Builds and previews have their own
+project terminal. Open the preview URL printed there; for SSH, forward its port
+through **Active Tunnels**. See the extension's README for installation, settings,
+engine requirements and current limitations.

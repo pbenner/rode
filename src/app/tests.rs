@@ -888,6 +888,7 @@ fn late_folder_browse_cannot_overwrite_another_dialog_or_user_input() {
         pdf: None,
         hex: None,
         attachment: None,
+        notebook_codec: None,
         notebook: None,
         preview: None,
         entries: vec![],

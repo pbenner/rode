@@ -160,6 +160,7 @@ pub(super) enum ToolJob {
     Extension {
         revision: u64,
         operation: String,
+        document: Option<(u64, u64)>,
     },
     Runtimes {
         settings: crate::environment::Settings,

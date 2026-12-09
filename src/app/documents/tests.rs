@@ -243,3 +243,52 @@ fn canonical_alias_replies_select_existing_edits_without_creating_another_identi
     docs.clear();
     assert!(docs.new_file() > other);
 }
+
+#[test]
+fn reloading_identical_cells_adopts_a_replacement_codec_without_reclassifying_the_file() {
+    let images = Arc::new(markdown::Images::default());
+    let shutdowns = notebook_view::Shutdowns::default();
+    let response = |codec: &str| {
+        let book = crate::notebook::Notebook::default();
+        Response {
+            path: "work.qmd".into(),
+            text: book.serialize().unwrap(),
+            revision: "same-bytes".into(),
+            notebook: Some(Ok(book)),
+            notebook_codec: Some(codec.into()),
+            ..Default::default()
+        }
+    };
+    let mut doc = Document::loaded(1, response("test.first"), &images, &shutdowns);
+    doc.reload(response("test.second"), &images, &shutdowns);
+    assert_eq!(doc.notebook_codec.as_deref(), Some("test.second"));
+    assert!(doc.notebook().is_some());
+    assert!(!doc.dirty());
+}
+
+#[test]
+fn unchanged_text_notebook_reloads_retain_live_outputs_and_cell_identity() {
+    let images = Arc::new(markdown::Images::default());
+    let shutdowns = notebook_view::Shutdowns::default();
+    let source = serde_json::json!({"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"id":"code","cell_type":"code","source":"print(42)","metadata":{},"execution_count":1,"outputs":[{"output_type":"stream","name":"stdout","text":"42\n"}]}]});
+    let response = |source: &serde_json::Value| Response {
+        path: "work.qnb".into(),
+        text: source.to_string(),
+        revision: "same-source-bytes".into(),
+        notebook: Some(Ok(
+            crate::notebook::Notebook::parse(&source.to_string()).unwrap()
+        )),
+        notebook_codec: Some("test.codec".into()),
+        ..Default::default()
+    };
+    let mut doc = Document::loaded(1, response(&source), &images, &shutdowns);
+    let uid = doc.notebook().unwrap().book.cells[0].uid;
+    let mut decoded = source;
+    decoded["cells"][0]["outputs"] = serde_json::json!([]);
+    decoded["cells"][0]["execution_count"] = serde_json::Value::Null;
+    doc.reload(response(&decoded), &images, &shutdowns);
+    let cell = &doc.notebook().unwrap().book.cells[0];
+    assert_eq!(cell.uid, uid);
+    assert_eq!(cell.outputs().len(), 1);
+    assert!(!doc.dirty());
+}

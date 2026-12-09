@@ -14,6 +14,7 @@ const MAX_EVENTS_PER_FRAME: usize = 64;
 mod completions;
 mod events;
 mod inbox;
+mod notebook_formats;
 #[cfg(test)]
 mod tests;
 pub(super) use events::{Job, WorkspaceEvent};
@@ -170,6 +171,7 @@ impl EditorApp {
         let image_budget = self.image_budget.clone();
         let notebooks_enabled = self.feature(crate::extensions::Feature::Notebooks);
         let extension_cancel = self.extensions.cancel.clone();
+        let notebook_format = notebook_formats::capture(self, &request, &job);
         let pdf_cancel = if let Job::Reload { id, .. } = &job {
             self.documents
                 .iter()
@@ -241,7 +243,12 @@ impl EditorApp {
                         // this file. The UI queues its ordinary reader after startup.
                         Ok(Response::default())
                     } else {
-                        execute(&request)
+                        notebook_formats::execute(
+                            &work.target,
+                            &request,
+                            &notebook_format,
+                            &extension_cancel,
+                        )
                     }
                 })
                 .and_then(|response| {
@@ -343,13 +350,22 @@ impl EditorApp {
                     }
                     if notebooks_enabled
                         && response.hex.is_none()
-                        && crate::notebook::is_path(&response.path)
+                        && response.pdf.is_none()
+                        && response.preview.is_none()
                         && matches!(&request, Request::Read { .. } | Request::ReadAuto { .. })
                     {
-                        response.notebook = Some(
-                            crate::notebook::Notebook::parse(&response.text)
-                                .map_err(|e| format!("{e:#}")),
+                        notebook_formats::decode(
+                            &work.target,
+                            &mut response,
+                            &notebook_format,
+                            &extension_cancel,
                         );
+                        if response.notebook.is_none() && crate::notebook::is_path(&response.path) {
+                            response.notebook = Some(
+                                crate::notebook::Notebook::parse(&response.text)
+                                    .map_err(|e| format!("{e:#}")),
+                            );
+                        }
                     }
                     Ok(response)
                 })

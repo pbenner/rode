@@ -846,6 +846,28 @@ impl EditorApp {
                 });
             });
     }
+    /// Extension tasks get their own nonpersistent project-policy shell; never inject
+    /// a build or preview into a shell that may already be running user work.
+    pub(in crate::app) fn send_extension_command(&mut self, command: String, ctx: &egui::Context) {
+        if self.sessions.busy()
+            || !self.sessions.queued.is_empty()
+            || self.sessions.view_count() >= 16
+        {
+            self.notify("Wait for terminal creation to finish or close a terminal before running this command.", false);
+            return;
+        }
+        if let Err(error) = self.workbench.environment_settings().exports() {
+            self.notify(error.to_string(), true);
+            return;
+        }
+        let plan = self.session_plan();
+        self.terminal_intent();
+        self.request_session(false, Start::Shell(None), plan.clone(), ctx);
+        if self.sessions.starting {
+            self.send_terminal_command(command, plan, ctx);
+        }
+    }
+
     /// Admit a bounded captured command through its owner before requesting a suitable view.
     pub(super) fn queue_terminal_command(
         &mut self,

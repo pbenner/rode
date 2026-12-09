@@ -322,6 +322,9 @@ impl EditorApp {
                             if let Some(tool) = manifest.project_tool() {
                                 ui.small("Project host · Runs locally or over SSH with the project's current sandbox and access policy. No automatic upload.");
                                 ui.monospace(format!("{} {}", tool.program, tool.args.join(" ")));
+                                if !tool.notebooks.is_empty() {
+                                    ui.small(format!("Notebook formats: {} · Provider runs when a matching file opens or saves.", tool.notebooks.join(", ")));
+                                }
                             }
                         }
                     });
@@ -461,27 +464,42 @@ impl EditorApp {
             .iter()
             .find(|e| e.id == extension && registry.enabled(extension))
             .and_then(|e| e.manifest.as_ref())
-            .filter(|m| {
-                m.project_tool()
-                    .is_some_and(|tool| tool.commands.iter().any(|c| c.id == command))
-            })
         else {
             return;
         };
-        let doc = self.documents.active().filter(|d| !d.is_preview());
+        let Some(declaration) = manifest
+            .project_tool()
+            .and_then(|tool| tool.commands.iter().find(|c| c.id == command))
+        else {
+            return;
+        };
+        let file_input = declaration.input == rode_extension_api::manifest::CommandInput::File;
+        let doc = self
+            .documents
+            .active()
+            .filter(|d| file_input || !d.is_preview() || d.feature() == Some(Feature::Notebooks));
         let invocation = registry.invocation(
             manifest,
             command.into(),
             doc.and_then(|d| d.path.clone()),
-            doc.map(|d| d.text.clone()).unwrap_or_default(),
+            doc.filter(|_| !file_input)
+                .map(|d| d.text.clone())
+                .unwrap_or_default(),
         );
-        let invocation = match invocation {
+        let mut invocation = match invocation {
             Ok(invocation) => invocation,
             Err(error) => {
                 self.notify(error.to_string(), true);
                 return;
             }
         };
+        if file_input {
+            invocation.document = doc.map(|d| rode_extension_api::tool::FileSnapshot {
+                revision: d.revision.clone(),
+                modified: d.dirty() || d.saving,
+            });
+        }
+        let document = doc.map(|d| (d.id, d.version()));
         self.extensions.busy = true;
         self.dispatch_tool(
             crate::project::Request::Extension {
@@ -491,6 +509,7 @@ impl EditorApp {
             ToolJob::Extension {
                 revision: registry.revision,
                 operation: command.into(),
+                document,
             },
             ctx,
         );

@@ -1083,6 +1083,7 @@ fn native_gateway_cancels_owned_commands_on_input_loss() {
                     operation: "format".into(),
                     path: Some("source".into()),
                     text: String::new(),
+                    document: None,
                     settings: Default::default(),
                 },
             },

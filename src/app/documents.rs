@@ -65,6 +65,8 @@ pub struct Document {
     /// Source retained from an encrypted project stays out of desktop checkpoints,
     /// including untitled buffers after a forced disconnect.
     encrypted_source: bool,
+    /// Original notebook codec; ordinary text saves must never publish its internal JSON.
+    notebook_codec: Option<String>,
     /// Cached dirty state, including structured notebook or binary edits.
     modified: bool,
     /// Source identity for worker results; acknowledging a save does not advance it.
@@ -120,6 +122,17 @@ pub(super) struct SaveSnapshot<T> {
 }
 
 impl Document {
+    /// Encoding identity is a document fact; UI adapters can inspect but cannot mutate it.
+    pub(in crate::app) fn notebook_codec(&self) -> Option<&str> {
+        self.notebook_codec.as_deref()
+    }
+
+    /// Publish the writer's encoding identity and submitted baseline together.
+    pub(in crate::app) fn saved(&mut self, response: Response, text: String) {
+        self.notebook_codec = response.notebook_codec;
+        self.acknowledge_save(response.path, text, response.revision);
+    }
+
     /// Native widgets and batched byte replacements cannot bypass source metadata.
     pub(super) fn edit_source<R>(&mut self, edit: impl FnOnce(&mut Edit<'_>) -> R) -> R {
         let mut source = Edit::new(self);
@@ -366,6 +379,7 @@ impl Document {
             },
             recovery: None,
             encrypted_source: false,
+            notebook_codec: None,
             modified: true,
             edit_version: 0,
             last_cursor: usize::MAX,
@@ -400,7 +414,8 @@ impl Document {
     ) {
         if response.notebook.is_some()
             && self.notebook().is_some()
-            && self.content.text == response.text
+            && self.notebook_codec == response.notebook_codec
+            && (self.notebook_codec.is_some() || self.content.text == response.text)
             && self.revision.as_deref() == Some(&response.revision)
         {
             return;
@@ -416,6 +431,7 @@ impl Document {
         images: &Arc<markdown::Images>,
         shutdowns: &notebook_view::Shutdowns,
     ) {
+        self.notebook_codec = response.notebook_codec.take();
         // A host read selects exactly one representation. Reloading a paged/image
         // view keeps its navigation state; changing kinds drops the old owner.
         if let Some(loaded) = response.hex.take() {

@@ -29,6 +29,7 @@ impl Documents {
                     .unwrap_or_else(|| doc.name()),
                 text,
                 notebook: doc.notebook().is_some(),
+                notebook_codec: doc.notebook_codec.clone(),
             });
         }
         Ok((entries, excluded))
@@ -51,6 +52,7 @@ impl Documents {
         if entry.notebook
             && let Ok(book) = crate::notebook::Notebook::parse(&entry.text)
         {
+            doc.notebook_codec = entry.notebook_codec.clone();
             doc.view = Representation::Notebook(Some(Box::new(notebook_view::View::new(
                 book,
                 images.clone(),
@@ -91,6 +93,7 @@ mod tests {
             name: "/a/remote/project/notes.txt".into(),
             text: "unsaved\n日本語".into(),
             notebook: false,
+            notebook_codec: None,
         };
         app.documents
             .restore_crash_entry(&entry, &app.markdown_images, &app.notebook_shutdowns);
@@ -124,9 +127,10 @@ mod tests {
         let mut app = EditorApp::new(&cc, Startup::default());
         let source = r##"{"cells":[{"cell_type":"markdown","metadata":{},"source":["# Edited notebook"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"##;
         let entry = crate::app::crash_recovery::Entry {
-            name: "work.ipynb".into(),
+            name: "work.qmd".into(),
             text: source.into(),
             notebook: true,
+            notebook_codec: Some("test.quarto".into()),
         };
         app.documents
             .restore_crash_entry(&entry, &app.markdown_images, &app.notebook_shutdowns);
@@ -142,6 +146,7 @@ mod tests {
         let (entries, excluded) = app.documents.crash_entries(false).unwrap();
         assert!(!excluded);
         assert!(entries[0].notebook);
+        assert_eq!(entries[0].notebook_codec.as_deref(), Some("test.quarto"));
         assert!(entries[0].text.contains("Current structured cell"));
         assert!(!entries[0].text.contains("Edited notebook"));
     }

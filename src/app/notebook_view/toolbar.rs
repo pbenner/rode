@@ -108,7 +108,8 @@ impl EditorApp {
                         ui.close();
                     }
                     ui.separator();
-                    if crate::keyboard::button(ui, "Edit JSON source").clicked() {
+                    if self.documents[index].notebook_codec().is_none()
+                        && crate::keyboard::button(ui, "Edit JSON source").clicked() {
                         action = Some(Action::Source);
                         ui.close();
                     }

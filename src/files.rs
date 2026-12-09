@@ -62,6 +62,9 @@ pub struct Response {
     /// Desktop-only decoded binary snapshot and static report.
     #[serde(skip)]
     pub hex: Option<crate::binary::Loaded>,
+    /// Desktop-only codec identity captured from the enabled desktop registry.
+    #[serde(skip)]
+    pub notebook_codec: Option<String>,
     /// Desktop-only notebook parse result; failure preserves access to source JSON.
     #[serde(skip)]
     pub notebook: Option<Result<crate::notebook::Notebook, String>>,

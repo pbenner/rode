@@ -22,6 +22,9 @@ pub(in crate::app) struct Entry {
     pub name: String,
     pub text: String,
     pub notebook: bool,
+    /// Original text-notebook provider; display metadata grants no file authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notebook_codec: Option<String>,
 }
 
 pub(super) struct Candidate {
@@ -242,6 +245,7 @@ mod tests {
             name: "/remote/unsaved.txt".into(),
             text: text.into(),
             notebook: false,
+            notebook_codec: None,
         }
     }
 

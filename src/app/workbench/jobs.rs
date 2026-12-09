@@ -227,6 +227,7 @@ impl EditorApp {
             ToolJob::Extension {
                 revision,
                 operation,
+                document,
             } => {
                 self.extensions.busy = false;
                 if revision != self.extensions.registry.revision {
@@ -236,7 +237,24 @@ impl EditorApp {
                     Ok(project::Response::Extension(reply)) => match reply.validate(&operation) {
                         Ok(()) => {
                             self.extensions.output = reply.output;
-                            self.extensions.output_open = true;
+                            self.extensions.output_open = reply.terminal.is_empty();
+                            if !reply.terminal.is_empty() {
+                                let command = reply
+                                    .terminal
+                                    .iter()
+                                    .map(|arg| crate::ssh::quote(arg))
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                if document.is_some_and(|(id, version)| {
+                                    self.documents
+                                        .by_id(id)
+                                        .is_none_or(|d| d.version() != version)
+                                }) {
+                                    self.notify("The document changed while preparing the command. Save it and retry.", false);
+                                    return;
+                                }
+                                self.send_extension_command(command, ctx);
+                            }
                         }
                         Err(error) => self.notify(format!("{error:#}"), true),
                     },

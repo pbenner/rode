@@ -205,7 +205,7 @@ impl EditorApp {
                 }
                 Job::Save { id, text } => {
                     if let Some(doc) = self.documents.iter_mut().find(|d| d.id == id) {
-                        doc.acknowledge_save(response.path, text, response.revision);
+                        doc.saved(response, text);
                         self.status = format!("Saved {}", doc.name());
                     }
                     if self

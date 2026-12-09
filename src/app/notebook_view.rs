@@ -482,6 +482,13 @@ impl EditorApp {
     /// Stop execution before raw-JSON editing, or parse a captured source snapshot
     /// on a worker when returning to the structured Cells view.
     pub(super) fn toggle_notebook_source(&mut self, ctx: &egui::Context) {
+        if self
+            .documents
+            .active()
+            .is_some_and(|doc| doc.notebook_codec().is_some())
+        {
+            return;
+        }
         let Some(doc) = self.documents.active_mut() else {
             return;
         };

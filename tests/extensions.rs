@@ -398,3 +398,63 @@ fn capped_discovery_preserves_filename_priority_independent_of_creation_order() 
     );
     assert_eq!(registry.warnings.len(), 1);
 }
+
+#[test]
+fn notebook_codecs_are_opt_in_suffix_matches_and_saves_remain_pinned_to_the_original_provider() {
+    let root = tempfile::tempdir().unwrap();
+    let make = |id: &str| serde_json::json!({"api":1,"id":id,"name":"Notebook format","version":"1","description":"Fixture","tool":{"program":"provider","notebooks":["qmd"]}});
+    for id in ["test.first", "test.second"] {
+        fs::write(root.path().join(format!("{id}.json")), make(id).to_string()).unwrap();
+    }
+    let mut registry = Registry::load(root.path(), Default::default());
+    assert!(registry.notebook_provider("/project/a.qmd", None).is_none());
+    registry.set_enabled("test.second", true);
+    assert_eq!(
+        registry.notebook_codec("test.second").unwrap().id,
+        "test.second"
+    );
+    let manifest = registry.notebook_provider("/project/A.QMD", None).unwrap();
+    assert_eq!(manifest.id, "test.second");
+    assert_eq!(
+        registry
+            .invocation(manifest, "notebook.decode".into(), None, "source".into())
+            .unwrap()
+            .operation,
+        "notebook.decode"
+    );
+    assert!(
+        registry
+            .invocation(manifest, "format".into(), None, "source".into())
+            .is_err()
+    );
+    registry.set_enabled("test.first", true);
+    assert_eq!(
+        registry.notebook_provider("a.qmd", None).unwrap().id,
+        "test.first"
+    );
+    assert_eq!(
+        registry
+            .notebook_provider("a.qmd", Some("test.second"))
+            .unwrap()
+            .id,
+        "test.second"
+    );
+    registry.set_enabled("test.second", false);
+    assert!(registry.notebook_codec("test.second").is_none());
+    assert!(
+        registry
+            .notebook_provider("a.qmd", Some("test.second"))
+            .is_none()
+    );
+    assert!(registry.notebook_provider("a.ipynb", None).is_none());
+    for suffix in ["../qmd", "", "QMD", ".qmd", "qmd\n", "ipynb"] {
+        let mut invalid = make("test.invalid");
+        invalid["tool"]["notebooks"] = serde_json::json!([suffix]);
+        assert!(
+            serde_json::from_value::<extensions::Manifest>(invalid)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+}

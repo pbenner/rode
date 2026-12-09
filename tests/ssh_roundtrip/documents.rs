@@ -248,6 +248,7 @@ pub(super) fn binary_extension_roundtrip(
         operation: "format".into(),
         path: Some(path),
         text: "unsaved".into(),
+        document: None,
         settings: Default::default(),
     };
     let reply = remote

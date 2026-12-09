@@ -16,7 +16,24 @@ pub struct ToolCommand {
     pub id: String,
     /// User-visible command title.
     pub title: String,
+    /// File commands receive a digest/dirty context instead of potentially large buffers.
+    #[serde(default, skip_serializing_if = "is_buffer_input")]
+    pub input: CommandInput,
 }
+/// Input captured for an explicit project command. Existing manifests retain buffers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CommandInput {
+    #[default]
+    /// Current unsaved UTF-8 snapshot, subject to the normal adapter input budget.
+    Buffer,
+    /// Captured digest and modified state; the source buffer is omitted.
+    File,
+}
+fn is_buffer_input(input: &CommandInput) -> bool {
+    *input == CommandInput::Buffer
+}
+
 /// Installed executable capabilities declared by a validated manifest.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +52,9 @@ pub struct Tool {
     /// Whether the adapter accepts buffer diagnostic operations.
     #[serde(default)]
     pub check: bool,
+    /// File suffixes decoded/encoded as nbformat 4 by this project tool.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notebooks: Vec<String>,
     /// Explicit commands contributed to the command palette.
     #[serde(default)]
     pub commands: Vec<ToolCommand>,
@@ -256,6 +276,15 @@ impl Tool {
                     .all(|c| valid_id(&c.id) && !c.title.trim().is_empty() && c.title.len() <= 120),
             "Invalid commands."
         );
+        ensure!(
+            self.notebooks.len() <= 16
+                && self.notebooks.iter().all(|s| !s.is_empty()
+                    && s != "ipynb"
+                    && s.len() <= 20
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())),
+            "Invalid notebook suffixes"
+        );
         let unique: std::collections::BTreeSet<_> = self.commands.iter().map(|c| &c.id).collect();
         ensure!(
             unique.len() == self.commands.len(),
@@ -283,15 +312,19 @@ fn validate_panel(tool: &Tool, protocol: u32, icon: &str) -> Result<()> {
         "Icon must be chart, monitor, folder, or an absolute path to a PNG file"
     );
     ensure!(
-        !tool.format && !tool.check && tool.languages.is_empty() && tool.commands.is_empty(),
+        !tool.format
+            && !tool.check
+            && tool.languages.is_empty()
+            && tool.commands.is_empty()
+            && tool.notebooks.is_empty(),
         "Declare project-host capabilities in a separate project-tool contribution"
     );
     Ok(())
 }
 fn validate_project(tool: &Tool) -> Result<()> {
     ensure!(
-        tool.format || tool.check || !tool.commands.is_empty(),
-        "Declare a formatter, checker or command"
+        tool.format || tool.check || !tool.commands.is_empty() || !tool.notebooks.is_empty(),
+        "Declare a formatter, checker, notebook format or command"
     );
     Ok(())
 }

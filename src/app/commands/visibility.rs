@@ -28,8 +28,14 @@ impl EditorApp {
             Command::NewNotebook
             | Command::NotebookRun
             | Command::NotebookRunAll
-            | Command::NotebookRestart
-            | Command::NotebookSource => Feature::Notebooks,
+            | Command::NotebookRestart => Feature::Notebooks,
+            Command::NotebookSource => {
+                return self.feature(Feature::Notebooks)
+                    && self
+                        .documents
+                        .active()
+                        .is_none_or(|doc| doc.notebook_codec().is_none());
+            }
             Command::MarpNew | Command::MarpSlides | Command::MarpExport(_) => Feature::Marp,
             Command::LatexPreview | Command::LatexPdf => {
                 return self.feature(Feature::Latex) && self.feature(Feature::Pdf);

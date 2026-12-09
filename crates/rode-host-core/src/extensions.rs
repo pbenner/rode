@@ -476,6 +476,32 @@ impl Registry {
                 })
             })
     }
+    /// Resolve a retained codec independently of its document's canonical filename.
+    /// A symlink or rename does not change the format of an already-open document.
+    pub fn notebook_codec(&self, id: &str) -> Option<&Manifest> {
+        self.entries
+            .iter()
+            .find(|entry| entry.id == id && self.enabled(id))
+            .and_then(|entry| entry.manifest.as_ref())
+            .filter(|manifest| {
+                manifest
+                    .project_tool()
+                    .is_some_and(|tool| !tool.notebooks.is_empty())
+            })
+    }
+    /// First enabled notebook codec matching a path suffix. Explicit identity pins saves to
+    /// the provider which decoded that document, even if discovery order changes.
+    pub fn notebook_provider(&self, path: &str, identity: Option<&str>) -> Option<&Manifest> {
+        let suffix = Path::new(path).extension()?.to_str()?;
+        self.entries
+            .iter()
+            .filter(|e| self.enabled(&e.id) && identity.is_none_or(|id| id == e.id))
+            .filter_map(|e| e.manifest.as_ref())
+            .find(|m| {
+                m.project_tool()
+                    .is_some_and(|t| t.notebooks.iter().any(|s| s.eq_ignore_ascii_case(suffix)))
+            })
+    }
     /// Return enabled palette contributions as extension id, command id and display title.
     pub fn commands(&self) -> Vec<(String, String, String)> {
         self.entries
@@ -520,6 +546,8 @@ impl Registry {
         ensure!(
             (operation == "format" && tool.format)
                 || (operation == "check" && tool.check)
+                || (matches!(operation.as_str(), "notebook.decode" | "notebook.encode")
+                    && !tool.notebooks.is_empty())
                 || tool.commands.iter().any(|c| c.id == operation),
             "This project-tool operation is not declared"
         );
@@ -531,6 +559,7 @@ impl Registry {
             operation,
             path,
             text,
+            document: None,
             settings: self
                 .preferences
                 .get(&manifest.id)
@@ -598,6 +627,7 @@ pub fn run_cancellable(
         root: root.to_string_lossy().into_owned(),
         path: invocation.path.clone(),
         text: invocation.text.clone(),
+        document: invocation.document.clone(),
         settings: invocation.settings.clone(),
     };
     let mut command = Command::new(&invocation.program);

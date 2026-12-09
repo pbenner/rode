@@ -404,3 +404,61 @@ services; they have not been forced into this dashboard-only API.
 A compatible host update is needed when adopting a new protocol capability.
 After that, plugin code can be rebuilt and replaced independently. There is no
 shared Rust ABI or plugin-specific code to link into RODE.
+
+## Text notebook formats and terminal commands
+
+An installed project tool can declare `"notebooks": ["qmd"]` (up to sixteen
+lowercase alphanumeric suffixes). Native `ipynb` is reserved. Enabling this
+capability authorizes the provider to run when a matching text file opens, locally
+or on SSH under its project policy. When multiple providers match, filename order
+selects the first enabled provider; a document's subsequent saves stay pinned to
+the provider that decoded it. Canonical symlink targets and renamed files retain
+that format for ordinary saves and reloads; Save As a different `.ipynb` path
+explicitly exports the native notebook format.
+
+RODE sends the ordinary one-shot request with operation `notebook.decode` and the
+original source in `text`. Return `text` containing an nbformat-4 notebook. The host
+retains that model internally and uses its native cells and kernels. On save,
+`notebook.encode` receives the current nbformat snapshot with code outputs cleared
+and must return the original source format. Both transforms must be pure: no
+source writes, kernel starts, rendering, or background processes. RODE performs
+the final write with the original file revision and acknowledges only the
+submitted snapshot. Conversion failures preserve the source; an unavailable codec
+blocks writing internal JSON over a text notebook. Save As `.ipynb` remains
+available. Text formats do not persist display outputs.
+
+The original adapter deadline and input/reply budgets apply to codecs. Large
+outputs are omitted from encode requests, and conversion happens off the GUI
+thread. Unknown notebook and cell metadata survives native editing, so codecs can
+retain source blocks and presentation details there for faithful round-trips. Codec identity is retained separately in document and crash-recovery state. Text notebooks
+hide the internal JSON-editing action; providers should expose editable source
+metadata as raw cells when appropriate. Opening a text notebook requires both its
+enabled provider and the included Jupyter notebooks feature. Without the provider,
+it opens as ordinary text.
+
+Commands default to buffer input. Declare `"input": "file"` on a command to
+receive an empty `text` and optional `document` context instead:
+`{"revision":"<last acknowledged SHA-256>","modified":false}`. A missing active
+document omits that context. `modified` includes an in-flight save; the provider
+must reject it when its operation requires saved bytes. This keeps notebook images
+and other large outputs out of render-command requests. Providers can stream the
+on-disk digest to check that the captured file is still current. Existing buffer
+requests retain their original wire shape and input budget.
+
+For an **explicit palette command**, an adapter reply can return `terminal`, a
+literal argument array, such as `["quarto", "render", "/project/report.qmd"]`.
+The command opens in a separate nonpersistent terminal on the captured project
+host and policy. It never uses an already-running shell, bypasses the project
+sandbox, or inherits the terminal target picker's Slurm selection. Terminal
+startup uses the ordinary configured project environment and supervision; the
+one-shot adapter should only prepare the command, not wait for a long render.
+Arguments are shell-quoted by the host, reject control characters, and have a
+64-item/16-KiB total budget. Format, check and notebook conversion replies cannot
+launch terminals. A changed document, replaced project or changed extension
+settings invalidates a prepared command before launch.
+
+These are additive capabilities in current API 1. Older RODE versions reject a
+manifest containing `notebooks`, and older project helpers reject unsupported
+replies; update the editor/helper before installing such providers. An independent
+example is the separate `rode-quarto` repository, which supplies parsing and commands;
+its publishing engine remains the separately installed Quarto CLI.

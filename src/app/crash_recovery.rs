@@ -83,6 +83,7 @@ impl EditorApp {
                 name: "Agent prompt draft".into(),
                 text: draft,
                 notebook: false,
+                notebook_codec: None,
             });
         }
         state.store.submit(entries);

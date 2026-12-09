@@ -310,12 +310,14 @@ SUITES = {
         rust("languages"),
         ui("debugger"),
         ui("notebooks"),
+        ui("notebook-formats"),
         ui("slurm-notebooks"),
         remote("remote-runtimes", transport=True),
     ],
     "remote-runtimes": [
         ui("debugger", RODE_DEBUGGER_UI_REMOTE_ONLY="1"),
         ui("notebooks", RODE_NOTEBOOK_UI_REMOTE_ONLY="1"),
+        ui("notebook-formats", RODE_NOTEBOOK_FORMAT_REMOTE="1"),
     ],
     "sandbox": [
         rust("private_tmp", RODE_TEST_REQUIRE_SANDBOX="1"),
