@@ -204,6 +204,9 @@ pub const CONNECTIONS: usize = 16;
 /// Bounded, replayable model diagnostics; endpoint capabilities never reach desktop snapshots.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct View {
+    /// Captured launch settings for editing a stopped server after its preset was deleted.
+    #[serde(default)]
+    pub profile: Option<Profile>,
     /// Recent startup/engine diagnostics.
     pub logs: String,
 }

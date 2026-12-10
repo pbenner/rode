@@ -79,3 +79,29 @@ fn failed_allocations_and_project_changes_cannot_silently_select_host_execution(
     assert!(app.models.allocation.is_none());
     assert!(app.models.target.is_none());
 }
+
+#[test]
+fn editing_an_unknown_server_does_not_substitute_an_unrelated_profile() {
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    app.workbench
+        .save_model_profile(Profile {
+            name: "Another server".into(),
+            model: "/another/model".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let info: Info = serde_json::from_value(serde_json::json!({
+        "id": "model", "name": "Deleted profile", "kind": "inference",
+        "root": app.root(), "policy": crate::sessions::fingerprint(&app.session_plan()),
+        "mode": "NORMAL MODE", "document": "", "python": "off",
+        "configuration": "colibri", "alive": false, "busy": false,
+        "status": "Failed", "attached": false, "persistent": true, "created": 0,
+    }))
+    .unwrap();
+    let draft = app.models.draft.clone();
+    let error = app.edit_model_server(&info).unwrap_err();
+    assert!(error.to_string().contains("Open this server's log"));
+    assert_eq!(app.models.draft, draft);
+    assert!(!app.models.open);
+}

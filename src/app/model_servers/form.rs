@@ -32,22 +32,23 @@ impl EditorApp {
             "Open this model server's original project and sandbox policy before editing its profile"
         );
         let profile = self
-            .workbench
-            .model_profiles()
+            .models
+            .owners
             .iter()
-            .find(|p| p.name == info.name && p.model_id == info.configuration)
+            .find(|owner| owner.id == info.id)
+            .and_then(|owner| owner.client.state.as_ref())
+            .and_then(|state| state.inference.as_ref())
+            .and_then(|view| view.profile.clone())
             .or_else(|| {
                 self.workbench
                     .model_profiles()
                     .iter()
-                    .find(|p| p.model_id == info.configuration)
+                    .find(|p| p.name == info.name && p.model_id == info.configuration)
+                    .cloned()
             })
-            .cloned()
-            .unwrap_or_else(|| Profile {
-                name: info.name.clone(),
-                model_id: info.configuration.clone(),
-                ..Default::default()
-            });
+            .ok_or_else(|| anyhow::anyhow!(
+                "Open this server's log to recover its launch settings before editing, or start a new server."
+            ))?;
         let target = info
             .target
             .as_ref()
@@ -333,16 +334,22 @@ impl EditorApp {
                             .find(|profile| **profile == self.models.draft)
                             .map(|profile| profile.name.as_str())
                             .unwrap_or("Custom settings");
-                        let selector =
-                            crate::keyboard::ComboBox::new("model-profile", "Saved profile")
-                                .width(ui.available_width().clamp(1., 360.))
+                        ui.horizontal_wrapped(|ui| {
+                            let width = (ui.available_width()
+                                - layout::button_width(ui, "Delete profile")
+                                - ui.spacing().item_spacing.x)
+                                .clamp(120., 360.)
+                                .min(ui.available_width().max(1.));
+                            let selector =
+                                crate::keyboard::ComboBox::new("model-profile", "Saved profile")
+                                .width(width)
                                 .truncate()
                                 .selected_text(selected)
                                 .show_ui(ui, |ui| {
-                                    for profile in profiles {
+                                    for profile in &profiles {
                                         let choice = crate::keyboard::selectable_label(
                                             ui,
-                                            profile == self.models.draft,
+                                            *profile == self.models.draft,
                                             &profile.name,
                                         );
                                         ui_probe::button(
@@ -351,12 +358,26 @@ impl EditorApp {
                                             &choice,
                                         );
                                         if choice.clicked() {
-                                            self.models.draft = profile;
+                                            self.models.draft = profile.clone();
                                             self.models.folder = None;
                                         }
                                     }
                                 });
-                        ui_probe::button(ui, "model-profile", &selector.response);
+                            ui_probe::button(ui, "model-profile", &selector.response);
+                            let saved = profiles.iter().find(|profile| **profile == self.models.draft);
+                            let delete = ui.add_enabled(
+                                saved.is_some(),
+                                crate::keyboard::Button::outlined("Delete profile"),
+                            )
+                            .on_hover_text("Remove this saved profile. Current settings and running servers are kept.")
+                            .on_disabled_hover_text("Select a saved profile to delete it.");
+                            ui_probe::button(ui, "model-profile-delete", &delete);
+                            if delete.clicked()
+                                && let Some(profile) = saved
+                            {
+                                self.workbench.delete_model_profile(&profile.name);
+                            }
+                        });
                         ui.end_row();
                     }
                     layout::field_label(ui, "Engine", compact);
@@ -511,7 +532,9 @@ impl EditorApp {
                         .map(|e| format!("{e:#}"))
                         .unwrap_or_default();
                 }
-                if crate::keyboard::button(ui, "Save profile").clicked() {
+                let save = crate::keyboard::button(ui, "Save profile");
+                ui_probe::button(ui, "model-profile-save", &save);
+                if save.clicked() {
                     self.models.error = self
                         .workbench
                         .save_model_profile(self.models.draft.clone())

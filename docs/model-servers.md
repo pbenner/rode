@@ -57,6 +57,11 @@ or stopped managed server is never replaced automatically with a cloud provider.
    **Saved profile** loads a previous configuration and appears only after a
    profile has been saved. **Engine** selects the server software; unsaved edits
    appear as **Custom settings** in the profile selector.
+   To remove a preset, select it and click **Delete profile**. The current form
+   values and running servers are kept; **Save profile** stores those values again.
+   A stopped server's **Edit profile…** restores its original launch settings,
+   even after deleting the preset. Open its server log first if it was discovered
+   from another window and its preset is no longer saved.
 3. To reserve resources first, choose **Create new allocation…** in **Run on**.
    The existing allocation form preserves the model draft. After submitting, the
    model form waits for that exact allocation to reach RUNNING and selects it.

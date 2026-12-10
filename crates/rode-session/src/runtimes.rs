@@ -266,17 +266,21 @@ impl Store {
             created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         };
         let (input, commands) = mpsc::sync_channel(64);
+        let model_profile = if let Start::Inference { profile } = &spec.start {
+            Some(profile.clone())
+        } else {
+            None
+        };
         let job = Arc::new(Job {
-            model_profile: if let Start::Inference { profile } = &spec.start {
-                Some(profile.clone())
-            } else {
-                None
-            },
+            model_profile: model_profile.clone(),
             dependents: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             shared: Mutex::new(Shared {
                 model_endpoint: None,
                 view: View {
-                    inference: None,
+                    inference: model_profile.map(|profile| rode_runtime_core::inference::View {
+                        profile: Some(profile),
+                        ..Default::default()
+                    }),
                     output_budget: Default::default(),
                     output_retained_bytes: 0,
                     acknowledgement: String::new(),
@@ -624,6 +628,7 @@ fn run(job: Arc<Job>, input: mpsc::Receiver<Envelope>, spec: Spec) {
                     None
                 };
                 shared.view.inference = Some(rode_runtime_core::inference::View {
+                    profile: Some(client.endpoint.profile.clone()),
                     logs: client.logs.clone(),
                 });
                 shared.view.error = client.error.clone();

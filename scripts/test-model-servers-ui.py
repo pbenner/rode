@@ -38,6 +38,11 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         PATH=str(tools) + os.pathsep + os.environ["PATH"],
         CUDA_VISIBLE_DEVICES="0,1",
     )
+    preferences = Path(environment["XDG_DATA_HOME"]) / "rode/app.ron"
+
+    def saved_profiles():
+        projects = json.loads(read_preferences(preferences).get("project_preferences", "{}"))
+        return [profile for project in projects.values() for profile in project["model_profiles"]]
 
     def rpc(action):
         result = subprocess.run(
@@ -168,6 +173,26 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
                 assert worker["visible"] == ("" if processor == "cpu" else "0,1"), worker
                 assert worker["args"]["tool_call_parser"] == "hermes", worker
                 assert worker["args"]["reasoning_parser"] == "deepseek_r1", worker
+            if backend == "colibri" and processor == "cpu":
+                # Deleting the only preset must persist without losing the form
+                # or stopping the server that was launched from that preset.
+                ui.wait(lambda: len(saved_profiles()) == 1, "First profile was not saved")
+                original = saved_profiles()
+                ui.click("model-server-new")
+                ui.edit("model-profile-name", "Unsaved changes")
+                ui.control("model-profile-delete", enabled=False)
+                ui.click("model-profile")
+                ui.click("model-profile-choice:Direct colibri cpu")
+                ui.click("model-profile-delete")
+                ui.absent("model-profile")
+                ui.value("model-profile-name-value", "Direct colibri cpu")
+                ui.value("model-program-value", str(program))
+                ui.value("model-folder-value", str(model))
+                ui.value("model-target-value", "host")
+                ui.wait(lambda: saved_profiles() == [], "Deleted profile remained in preferences")
+                running = next(item for item in rpc("runtimes") if item["id"] == direct["id"])
+                assert running["alive"] and Path(f"/proc/{worker['pid']}").exists(), running
+                ui.click("model-server-form-close")
             ui.click("model-server-stop:" + direct["id"])
             ui.click("model-server-stop-confirm")
             ui.wait(lambda: not rpc("runtimes"), "Direct server did not stop")
@@ -176,6 +201,20 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
                 lambda: not Path(f"/proc/{worker['child_pid']}").exists(),
                 "Model engine child survived",
             )
+            if backend == "colibri" and processor == "cpu":
+                ui.click("model-server-edit:" + direct["id"])
+                ui.value("model-backend-value", "Colibri")
+                ui.value("model-profile-name-value", "Direct colibri cpu")
+                ui.value("model-program-value", str(program))
+                ui.value("model-folder-value", str(model))
+                ui.value("model-target-value", "host")
+                ui.absent("model-profile")
+                ui.click("model-profile-save")
+                ui.wait(
+                    lambda: saved_profiles() == original, "Deleted profile could not be saved again"
+                )
+                ui.control("model-profile-delete")
+                ui.click("model-server-form-close")
             ui.click("model-server-dismiss:" + direct["id"])
             ui.absent("model-server-dismiss:" + direct["id"])
         (model / "worker.json").unlink()
@@ -253,7 +292,6 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         assert (
             json.loads((root / "model-agent-used.json").read_text())["model"] == "fixture-colibri"
         )
-        preferences = Path(environment["XDG_DATA_HOME"]) / "rode/app.ron"
         ui.wait(
             lambda: "fixture-colibri" in json.dumps(read_preferences(preferences)),
             "Model profile was not saved",

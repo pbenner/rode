@@ -415,7 +415,9 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             ..Default::default()
         };
         let info = fixture.create_target(
-            Start::Inference { profile },
+            Start::Inference {
+                profile: profile.clone(),
+            },
             argv,
             "off",
             false,
@@ -452,9 +454,19 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
                 .any(|i| i.id == info.id && !i.attached)
         });
         let view = fixture.attach(&info);
-        wait(
+        let Update::State(state) = wait(
             &view,
             |u| matches!(u, Update::State(s) if s.info.status == "Ready"),
+        ) else {
+            panic!()
+        };
+        assert_eq!(
+            state
+                .inference
+                .as_ref()
+                .and_then(|view| view.profile.as_ref()),
+            Some(&profile),
+            "Reattachment lost the server's captured launch settings"
         );
         let token = action(&view, Action::Persistence { persistent: false });
         wait(
@@ -744,6 +756,20 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
             };
             assert_eq!(state.info.status, "Failed", "{failure}: {}", state.error);
             assert!(!state.info.busy, "{failure}");
+            let captured = state
+                .inference
+                .as_ref()
+                .and_then(|view| view.profile.as_ref())
+                .expect("Failed server lost its launch settings");
+            assert_eq!(captured.backend, backend);
+            assert_eq!(
+                captured.executable,
+                if failure == "missing-name" {
+                    "rode-model-absence-fixture-c12a7f".into()
+                } else {
+                    executable.to_string_lossy().into_owned()
+                },
+            );
             let expected = match failure {
                 "permissions" => "Check executable permissions".into(),
                 "installation" => format!("{} failed before becoming ready", backend.label()),

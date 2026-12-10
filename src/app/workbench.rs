@@ -268,6 +268,16 @@ impl Workbench {
         self.save_preferences();
         Ok(())
     }
+    /// Delete only the saved preset; running model servers keep their captured profile.
+    pub(super) fn delete_model_profile(&mut self, name: &str) {
+        self.prefs
+            .model_profiles
+            .retain(|profile| profile.name != name);
+        self.draft
+            .model_profiles
+            .clone_from(&self.prefs.model_profiles);
+        self.save_preferences();
+    }
     /// Applied notebook RAM allowance; running queues keep their captured limit.
     pub(super) fn notebook_output_budget(
         &self,
