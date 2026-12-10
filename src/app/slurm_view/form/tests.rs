@@ -27,6 +27,7 @@ fn opening_allocations_preserves_saved_resources_and_terminal_preferences() {
             app.workbench.save_terminal_sandbox(terminal_mode);
             app.workbench.save_slurm_allocation(slurm::Allocation {
                 gpus: 3,
+                cpus: 4,
                 ..Default::default()
             });
             let project = app.session_plan();
@@ -34,6 +35,7 @@ fn opening_allocations_preserves_saved_resources_and_terminal_preferences() {
             app.slurm.busy = true;
             app.open_slurm(&ctx);
             assert_eq!(app.slurm.draft.gpus, 3);
+            assert_eq!(app.slurm.draft.cpus, 4);
             assert!(!app.slurm.keep);
             assert_eq!(app.workbench.terminal_sandbox(), terminal_mode);
             assert_eq!(
@@ -76,6 +78,14 @@ fn allocation_creation_controls_require_host_readiness_without_a_sandbox_choice(
                 render(&mut app);
                 let snapshot = render(&mut app);
                 let controls = snapshot["buttons"].as_array().unwrap();
+                for name in ["slurm-cpus", "slurm-gpus"] {
+                    assert!(
+                        controls
+                            .iter()
+                            .any(|button| button["name"] == name && button["enabled"] == true),
+                        "Missing primary resource control {name}: {snapshot}"
+                    );
+                }
                 assert!(!controls.iter().any(|button| {
                     let name = button["name"].as_str().unwrap();
                     name.starts_with("slurm-mode-") || name.starts_with("slurm-execution-mode:")
@@ -99,6 +109,80 @@ fn allocation_creation_controls_require_host_readiness_without_a_sandbox_choice(
                 assert_eq!(app.sessions.view_count(), 0);
             }
         }
+    }
+}
+
+#[test]
+fn custom_gres_can_be_cleared_without_hiding_cpu_or_gpu_settings() {
+    for width in [430., 900.] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("allocation.json");
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, false, false);
+        app.slurm.draft.cpus = 4;
+        app.slurm.draft.gpus = 3;
+        app.slurm.draft.gres = "gpu:a100:2".into();
+        super::super::super::ui_probe::install_at(&ctx, path.clone());
+        let render = |app: &mut EditorApp, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 1000.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.slurm_dialog(ui, ctx));
+                },
+            );
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        let control = |snapshot: &serde_json::Value, name: &str| {
+            snapshot["buttons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|button| button["name"] == name)
+                .unwrap_or_else(|| panic!("Missing {name}: {snapshot}"))
+                .clone()
+        };
+        render(&mut app, vec![]);
+        let snapshot = render(&mut app, vec![]);
+        assert_eq!(control(&snapshot, "slurm-cpus")["enabled"], true);
+        assert_eq!(control(&snapshot, "slurm-gpus")["enabled"], false);
+        assert_eq!(control(&snapshot, "slurm-gres-override")["enabled"], true);
+        let [left, top, right, bottom]: [f32; 4] =
+            serde_json::from_value(control(&snapshot, "slurm-use-gpu-total")["rect"].clone())
+                .unwrap();
+        let point = egui::pos2((left + right) / 2., (top + bottom) / 2.);
+        for pressed in [true, false] {
+            render(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        let snapshot = render(&mut app, vec![]);
+        assert!(app.slurm.draft.gres.is_empty());
+        assert_eq!(app.slurm.draft.cpus, 4);
+        assert_eq!(app.slurm.draft.gpus, 3);
+        assert_eq!(control(&snapshot, "slurm-gpus")["enabled"], true);
+        assert!(
+            !snapshot["buttons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|button| button["name"] == "slurm-gres-override")
+        );
     }
 }
 

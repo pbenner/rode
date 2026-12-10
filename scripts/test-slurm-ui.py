@@ -148,8 +148,24 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             screenshot(window, "compact-form.png")
             ui.resize(1380, 900)
             screenshot(window, "form.png")
-            # Request two GPUs through the real number field and form action.
+            # A saved GRES override must be visible and explicitly removable.
+            ui.click("slurm-advanced")
+            ui.hint("GRES per node")
+            key("a", ("Control_L",))
+            text("gpu:a100:2")
+            key("Return")
+            ui.click("slurm-advanced")
+            ui.control("slurm-gpus", enabled=False)
+            ui.control("slurm-gres-override")
+            ui.click("slurm-use-gpu-total")
+            ui.control("slurm-gpus")
+            ui.absent("slurm-gres-override")
+            # CPU and GPU counts are available with Advanced collapsed.
             # Focusing DragValue already opens its numeric text editor.
+            ui.hint("CPUs per node")
+            key("a", ("Control_L",))
+            text("4")
+            key("Return")
             ui.hint("GPUs (total)")
             key("a", ("Control_L",))
             text("2")
@@ -168,6 +184,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             assert json.loads((state / "job.json").read_text())["state"] == "PENDING"
             args = json.loads((state / "job.json").read_text())["args"]
             assert "--gpus=2" in args and "--time=2:00:00" in args and "--mem=80G" in args, args
+            assert "--cpus-per-task=4" in args and "--ntasks-per-node=1" in args, args
             ui.control("slurm-job:4242:PENDING")
             ui.control("slurm-job-status:4242:PENDING")
             ui.value("slurm-job-gpus:4242", "2 GPUs requested")

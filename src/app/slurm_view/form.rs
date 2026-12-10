@@ -134,11 +134,22 @@ impl EditorApp {
                 .num_columns(if compact { 1 } else { 2 })
                 .spacing([12., 6.])
                 .show(ui, |ui| {
-                    layout::field_label(ui, "GPUs (total)", compact);
-                    ui.add(crate::keyboard::named(
-                        "GPUs (total)",
-                        egui::DragValue::new(&mut draft.gpus).range(0..=65536),
+                    layout::field_label(ui, "CPUs per node", compact);
+                    let cpus = ui.add(crate::keyboard::named(
+                        "CPUs per node",
+                        egui::DragValue::new(&mut draft.cpus).range(1..=65536),
                     ));
+                    super::super::ui_probe::button(ui, "slurm-cpus", &cpus);
+                    ui.end_row();
+                    layout::field_label(ui, "GPUs (total)", compact);
+                    let gpus = ui.add_enabled(
+                        draft.gres.trim().is_empty(),
+                        crate::keyboard::named(
+                            "GPUs (total)",
+                            egui::DragValue::new(&mut draft.gpus).range(0..=65536),
+                        ),
+                    );
+                    super::super::ui_probe::button(ui, "slurm-gpus", &gpus);
                     ui.end_row();
                     for (label, value, hint) in [
                         (
@@ -163,6 +174,24 @@ impl EditorApp {
                         ui.end_row();
                     }
                 });
+            ui.small("CPU and memory requests apply to each node. The GPU count is for the whole allocation.");
+            if !draft.gres.trim().is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    let label = ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("Custom GRES per node: {}", draft.gres.trim()))
+                                .small(),
+                        )
+                        .wrap(),
+                    );
+                    super::super::ui_probe::button(ui, "slurm-gres-override", &label);
+                    let clear = ui.add(crate::keyboard::Button::outlined("Use GPU total"));
+                    super::super::ui_probe::button(ui, "slurm-use-gpu-total", &clear);
+                    if clear.clicked() {
+                        draft.gres.clear();
+                    }
+                });
+            }
             let advanced =
                 crate::keyboard::collapsing(ui, "Advanced resources / site settings", |ui| {
                     egui::Grid::new("slurm-advanced")
@@ -199,12 +228,6 @@ impl EditorApp {
                             ui.add(crate::keyboard::named(
                                 "Nodes",
                                 egui::DragValue::new(&mut draft.nodes).range(1..=4096),
-                            ));
-                            ui.end_row();
-                            layout::field_label(ui, "CPUs per task", compact);
-                            ui.add(crate::keyboard::named(
-                                "CPUs per task",
-                                egui::DragValue::new(&mut draft.cpus).range(1..=65536),
                             ));
                             ui.end_row();
                         });

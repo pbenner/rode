@@ -366,6 +366,9 @@ fn allocation_fields_are_literal_and_resource_defaults_are_normalized() {
         account: "science ' $(touch injected) ; echo wrong".into(),
         constraint: "gpu&fast".into(),
         time: "2:30".into(),
+        cpus: 4,
+        nodes: 2,
+        gpus: 2,
         ..Default::default()
     };
     let id = rode_session::new_id().unwrap();
@@ -383,7 +386,10 @@ fn allocation_fields_are_literal_and_resource_defaults_are_normalized() {
     assert!(args.contains(&"--constraint=gpu&fast".into()));
     assert!(args.contains(&"--time=2:30:00".into()));
     assert!(args.contains(&"--mem=80G".into()));
-    assert!(args.contains(&"--gpus=1".into()));
+    assert!(args.contains(&"--gpus=2".into()));
+    assert!(args.contains(&"--cpus-per-task=4".into()));
+    assert!(args.contains(&"--ntasks-per-node=1".into()));
+    assert!(args.contains(&"--nodes=2".into()));
     assert!(args.contains(&"--kill-command=TERM".into()));
     let command = args.iter().position(|arg| !arg.starts_with("--")).unwrap();
     assert_eq!(&args[command..], ["sleep", "infinity"]);
