@@ -41,6 +41,20 @@ pub struct Job {
     pub requested_gpus: Option<u64>,
 }
 impl Job {
+    /// One resource in Slurm's accounting summary, which describes the request
+    /// while pending and the allocation once active. Missing data stays absent.
+    pub fn resource(&self, name: &str) -> Option<&str> {
+        self.tres.split(',').find_map(|part| {
+            let (key, value) = part.trim().split_once('=')?;
+            (key == name && !value.is_empty()).then_some(value)
+        })
+    }
+
+    /// Total scheduler CPUs requested while queued or allocated while active.
+    pub fn cpus(&self) -> Option<u64> {
+        self.resource("cpu")?.parse().ok()
+    }
+
     /// Return whether the scheduler state still holds or is configuring an allocation.
     pub fn allocated(&self) -> bool {
         matches!(

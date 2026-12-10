@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Shared allocation panel, shell steps, independent lifetimes and confirmed release."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -203,6 +204,8 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             assert "--cpus-per-task=4" in args and "--ntasks-per-node=1" in args, args
             ui.control("slurm-job:4242:PENDING")
             ui.control("slurm-job-status:4242:PENDING")
+            ui.value("slurm-job-name:4242", info["name"])
+            ui.value("slurm-job-cpus:4242", "4 CPUs requested")
             ui.value("slurm-job-gpus:4242", "2 GPUs requested")
             screenshot(window, "pending.png")
             (state / "grant").touch()
@@ -213,13 +216,63 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             )
             ui.control("slurm-job:4242:RUNNING")
             ui.control("slurm-job-status:4242:RUNNING")
+            ui.value("slurm-job-cpus:4242", "4 CPUs allocated")
             ui.value("slurm-job-gpus:4242", "2 GPUs allocated")
             screenshot(window, "active.png")
+            ui.resize(850, 560)
+            gpu_label = "slurm-job-gpus:4242:" + hashlib.sha256(b"2 GPUs allocated").hexdigest()
+            ui.scroll_to_control(gpu_label, over="slurm-own-allocations")
+
+            def allocation_resources_fit(layout):
+                labels = [
+                    button["rect"]
+                    for button in layout["buttons"]
+                    if button["name"].startswith(("slurm-job-cpus:4242:", "slurm-job-gpus:4242:"))
+                ]
+                if len(labels) != 2:
+                    return False
+                title = next(
+                    (
+                        button["rect"]
+                        for button in layout["buttons"]
+                        if button["name"].startswith("slurm-job-name:4242:")
+                    ),
+                    None,
+                )
+                cancel = next(
+                    (
+                        button["rect"]
+                        for button in layout["buttons"]
+                        if button["name"] == "slurm-job-cancel:4242"
+                    ),
+                    None,
+                )
+                cpu, gpu = labels
+                return (
+                    title is not None
+                    and cancel is not None
+                    and title[3] <= cpu[1]
+                    and cpu[2] <= gpu[0]
+                    and max(cpu[1], gpu[1]) < min(cpu[3], gpu[3])
+                    and all(
+                        0 <= r[0] < r[2] <= layout["size"][0]
+                        and 0 <= r[1] < r[3] <= layout["size"][1]
+                        for r in [*labels, title, cancel]
+                    )
+                )
+
+            ui.layout(
+                allocation_resources_fit, "CPU and GPU counts overlap or leave the compact view"
+            )
+            ui.move_pointer(*ui.value("slurm-job-cpus:4242", "4 CPUs allocated"))
+            screenshot(window, "compact-resources.png")
+            ui.resize(1380, 900)
             # GPU requests remain visible when the cluster does not account for GPUs.
             (state / "gpu-accounting-omitted").touch()
             ui.hint("Refresh")
             key("Return")
             ui.value("slurm-job-gpus:4242", "2 GPUs requested")
+            ui.value("slurm-job-cpus:4242", "4 CPUs allocated")
             screenshot(window, "gpu-request-without-accounting.png")
             (state / "gpu-accounting-omitted").unlink()
             ui.hint("Refresh")

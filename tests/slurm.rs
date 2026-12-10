@@ -196,6 +196,15 @@ fn explicit_gpu_requests_remain_visible_without_gpu_accounting() {
             "14892|{state}|0:00|2:00:00|gpu-test|{accounting}|{per_job}|N/A|cpu=1|N/A|1|1|*|training|project"
         );
         let job = slurm::parse(&row).unwrap().jobs.remove(0);
+        assert_eq!(job.cpus(), Some(1));
+        assert_eq!(
+            job.resource("mem"),
+            if accounting.contains("mem=") {
+                Some("80G")
+            } else {
+                None
+            }
+        );
         assert_eq!(job.requested_gpus, Some(1));
         assert_eq!(job.gpus, expected);
         assert_eq!(job.name, "training|project");
@@ -280,6 +289,26 @@ fn explicit_gpu_requests_remain_visible_without_gpu_accounting() {
         let job = slurm::parse(&row).unwrap().jobs.remove(0);
         assert_eq!(job.requested_gpus, expected, "{row}");
         assert_eq!(job.gpus, None);
+    }
+}
+
+#[test]
+fn cpu_counts_do_not_treat_missing_or_malformed_accounting_as_zero() {
+    for (accounting, expected) in [
+        ("cpu=8,mem=80G", Some(8)),
+        ("cpu=0", Some(0)),
+        ("billing=8,mem=80G", None),
+        ("N/A", None),
+        ("cpu=invalid", None),
+        ("cpu=", None),
+        ("cpu=18446744073709551616", None),
+        ("cpufoo=4,gres/cpu=8", None),
+    ] {
+        let row = format!(
+            "42|RUNNING|0:00|2:00:00|gpu-test|{accounting}|N/A|N/A|cpu=1|N/A|1|1|*|training"
+        );
+        let job = slurm::parse(&row).unwrap().jobs.remove(0);
+        assert_eq!(job.cpus(), expected, "{row}");
     }
 }
 #[test]

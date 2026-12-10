@@ -28,7 +28,7 @@ fn queue_job(name: &str, state: &str) -> slurm::Snapshot {
 }
 
 #[test]
-fn gpu_labels_distinguish_queued_requests_and_missing_allocation_counts() {
+fn resource_labels_distinguish_queued_requests_and_missing_allocation_counts() {
     for (state, allocated, label) in [
         ("PENDING", None, "1 GPU requested"),
         ("RUNNING", None, "1 GPU requested"),
@@ -39,6 +39,8 @@ fn gpu_labels_distinguish_queued_requests_and_missing_allocation_counts() {
         let mut app = EditorApp::new(&cc, Startup::default());
         let mut snapshot = queue_job("training", state);
         snapshot.jobs[0].gpus = allocated;
+        snapshot.jobs[0].nodes.clear();
+        snapshot.jobs[0].tres = "cpu=1,mem=80G,node=1,billing=1".into();
         app.slurm.snapshot = Some(snapshot);
         let output = ctx.run(
             egui::RawInput {
@@ -64,9 +66,143 @@ fn gpu_labels_distinguish_queued_requests_and_missing_allocation_counts() {
             })
             .collect::<Vec<_>>();
         assert!(labels.contains(&label), "{state}/{allocated:?}: {labels:?}");
+        assert!(labels.contains(&if state == "PENDING" {
+            "1 CPU requested"
+        } else {
+            "1 CPU allocated"
+        }));
+        assert!(labels.iter().any(|label| label.contains("80G memory")));
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.contains("billing=1") || label.contains(" ·  · "))
+        );
         if state == "RUNNING" && allocated.is_none() {
             assert!(labels.contains(&"Allocated GPU counts unavailable"));
             assert!(!labels.iter().any(|label| label.starts_with("0 GPUs")));
+        }
+    }
+}
+
+#[test]
+fn allocation_cards_fit_long_names_fonts_and_detached_widths() {
+    for width in [320., 640., 1280.] {
+        for size in [12., 16., 22.] {
+            for scale in [1., 1.5] {
+                for (state, cancel) in [
+                    ("PENDING", "Cancel queued allocation"),
+                    ("RUNNING", "Cancel allocation"),
+                ] {
+                    for name in [
+                        "Slurm allocation 2",
+                        "Model training on the research cluster with a longer allocation name",
+                    ] {
+                        let ctx = egui::Context::default();
+                        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+                        let mut app = EditorApp::new(&cc, Startup::default());
+                        let mut owner = info("s-owner", "/project");
+                        owner.name = name.into();
+                        app.slurm.snapshot =
+                            Some(queue_job(owner.allocation.as_ref().unwrap(), state));
+                        app.sessions.available.push(owner);
+                        ctx.set_pixels_per_point(scale);
+                        ctx.style_mut(|style| {
+                            for kind in [egui::TextStyle::Body, egui::TextStyle::Button] {
+                                style
+                                    .text_styles
+                                    .insert(kind, egui::FontId::proportional(size));
+                            }
+                            style.text_styles.insert(
+                                egui::TextStyle::Small,
+                                egui::FontId::proportional(size - 2.),
+                            );
+                        });
+                        let input = egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 1800.),
+                            )),
+                            ..Default::default()
+                        };
+                        let _ = ctx.run(input.clone(), |_| {});
+                        let render = |app: &mut EditorApp| {
+                            ctx.run(input.clone(), |ctx| {
+                                egui::CentralPanel::default()
+                                    .show(ctx, |ui| app.slurm_allocations_ui(ui, ctx));
+                            })
+                        };
+                        render(&mut app);
+                        let output = render(&mut app);
+                        let labels: Vec<_> = output
+                            .shapes
+                            .iter()
+                            .filter_map(|shape| match &shape.shape {
+                                egui::Shape::Text(text) => {
+                                    Some((text.galley.text(), text.visual_bounding_rect()))
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        // Wrapped text can share its last line with a badge.
+                        // Check painted rows rather than the enclosing multi-line box.
+                        let rows: Vec<_> = output
+                            .shapes
+                            .iter()
+                            .flat_map(|shape| match &shape.shape {
+                                egui::Shape::Text(text) => text
+                                    .galley
+                                    .rows
+                                    .iter()
+                                    .map(|row| {
+                                        (
+                                            text.galley.text(),
+                                            row.visuals
+                                                .mesh_bounds
+                                                .translate(text.pos.to_vec2() + row.pos.to_vec2()),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>(),
+                                _ => vec![],
+                            })
+                            .filter(|(_, rect)| rect.is_positive())
+                            .collect();
+                        for (i, (text, rect)) in rows.iter().enumerate() {
+                            assert!(
+                                rect.left() >= 0. && rect.right() <= width + 0.5,
+                                "{width}px, font {size}, scale {scale}, {state}: {text:?} escapes the panel: {rect:?}"
+                            );
+                            for (other, bounds) in &rows[i + 1..] {
+                                let overlap = rect.intersect(*bounds);
+                                assert!(
+                                    overlap.width() < 0.5 || overlap.height() < 0.5,
+                                    "{width}px, font {size}, scale {scale}, {state}: {text:?} ({rect:?}) overlaps {other:?} ({bounds:?})"
+                                );
+                            }
+                        }
+                        let title = labels.iter().find(|(text, _)| *text == name).unwrap().1;
+                        let cpu = labels
+                            .iter()
+                            .rfind(|(text, _)| {
+                                text.ends_with("CPU requested") || text.ends_with("CPU allocated")
+                            })
+                            .unwrap()
+                            .1;
+                        assert!(
+                            title.bottom() <= cpu.top(),
+                            "Allocation name must precede its resources"
+                        );
+                        assert!(labels.iter().any(|(text, _)| *text == cancel));
+                        if width == 1280. && name == "Slurm allocation 2" {
+                            let cancel = labels.iter().find(|(text, _)| *text == cancel).unwrap().1;
+                            assert!(
+                                (cancel.center().y - title.center().y).abs() < size * 0.5,
+                                "Wide cards must keep actions alongside the name"
+                            );
+                            assert!(cancel.left() > title.right());
+                        }
+                    }
+                }
+            }
         }
     }
 }
