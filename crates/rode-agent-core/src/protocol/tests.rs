@@ -2,6 +2,70 @@
 use super::*;
 
 #[test]
+fn managed_model_requires_acknowledged_manual_mode_before_sending_a_prompt() {
+    struct Peer(std::sync::mpsc::Sender<Value>);
+    impl crate::Transport for Peer {
+        fn send(&self, value: &Value) -> Result<()> {
+            self.0.send(value.clone())?;
+            Ok(())
+        }
+        fn poll(&self) -> Option<Event> {
+            None
+        }
+        fn stop(&self) {}
+    }
+    let response = |mode: &str| {
+        json!({"configOptions":[{
+            "id":"mode", "type":"select", "currentValue":mode,
+            "options":[{"value":"auto"},{"value":"default"}]
+        }]})
+    };
+    for saved in [None, Some("auto")] {
+        for acknowledged in [false, true] {
+            let (sent, received) = std::sync::mpsc::channel();
+            let mut config = Config {
+                provider: Provider::Claude,
+                model_server: "s-model".into(),
+                ..Default::default()
+            };
+            if let Some(value) = saved {
+                config.claude_options.insert("mode".into(), json!(value));
+            }
+            let before = config.clone();
+            let mut chat = Chat {
+                config,
+                session: Some(Session::new(Peer(sent))),
+                conversation: "saved-session".into(),
+                pending: Some(("Run a command".into(), vec![])),
+                busy: true,
+                controls: controls::acp(&response("auto")),
+                ..Default::default()
+            };
+            chat.begin_turn().unwrap();
+            let request = received.try_recv().unwrap();
+            assert_eq!(request["method"], "session/set_config_option");
+            assert_eq!(request["params"]["value"], "default");
+            assert!(
+                received.try_recv().is_err(),
+                "A mode change is not an acknowledgement"
+            );
+            let reply = json!({"id":request["id"],"result":response(if acknowledged {"default"} else {"auto"})});
+            if acknowledged {
+                chat.receive(reply).unwrap();
+                assert_eq!(received.try_recv().unwrap()["method"], "session/prompt");
+            } else {
+                assert!(chat.receive(reply).is_err());
+                assert!(
+                    received.try_recv().is_err(),
+                    "Unreviewed Auto mode must not receive a prompt"
+                );
+            }
+            assert_eq!(chat.config, before);
+        }
+    }
+}
+
+#[test]
 fn tool_lifecycle_survives_streaming_snapshots_and_turn_exit() {
     let mut chat = Chat {
         busy: true,

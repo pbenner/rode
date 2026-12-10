@@ -468,6 +468,11 @@ fn choices(ui: &mut egui::Ui, name: &str, label: String, add: impl FnOnce(&mut e
 }
 
 fn acp(ui: &mut egui::Ui, config: &mut Config, chat: &Chat, permissions: bool) {
+    if permissions && config.managed_claude() {
+        ui.small(
+            "Auto mode is unavailable with managed model servers. New chats default to Manual.",
+        );
+    }
     if !chat.controls_match(config) || chat.controls.is_empty() {
         ui.label("This agent has not advertised model or mode selectors. Available controls appear after the first message.");
         return;
@@ -495,10 +500,8 @@ fn acp(ui: &mut egui::Ui, config: &mut Config, chat: &Chat, permissions: bool) {
 }
 
 fn option(ui: &mut egui::Ui, config: &mut Config, control: &Control) {
-    let value = config
-        .acp_options()
-        .get(&control.id)
-        .unwrap_or(&control.current);
+    let requested = control.requested_value(config);
+    let value = requested.as_ref().unwrap_or(&control.current);
     if control.boolean {
         let mut selected = value.as_bool().unwrap_or(false);
         let response = crate::keyboard::checkbox(ui, &mut selected, &control.name)
@@ -524,18 +527,19 @@ fn option(ui: &mut egui::Ui, config: &mut Config, control: &Control) {
             name.to_owned(),
             |ui| {
                 for item in &control.options {
-                    let response = crate::keyboard::selectable_value(
-                        ui,
-                        &mut selected,
-                        item.id.clone(),
-                        &item.name,
-                    )
-                    .on_hover_text(&item.description);
+                    let response = ui.add_enabled(
+                        control.supports(config, &Value::String(item.id.clone())),
+                        crate::keyboard::Button::selectable(selected == item.id, &item.name),
+                    ).on_hover_text(&item.description)
+                        .on_disabled_hover_text("Auto mode requires classifier support that this model server does not provide.");
                     crate::app::ui_probe::button(
                         ui,
                         &format!("agent-acp-choice-{}-{}", control.id, item.id),
                         &response,
                     );
+                    if response.clicked() {
+                        selected.clone_from(&item.id);
+                    }
                 }
             },
         );

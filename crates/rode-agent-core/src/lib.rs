@@ -199,6 +199,11 @@ impl Default for Config {
     }
 }
 impl Config {
+    /// Claude uses a managed self-hosted model without Anthropic's Auto classifier.
+    pub fn managed_claude(&self) -> bool {
+        self.provider == Provider::Claude && !self.model_server.is_empty()
+    }
+
     /// Executable for the selected ACP provider. Default Claude settings use managed discovery.
     pub fn acp_program(&self) -> &str {
         if self.provider == Provider::Claude {

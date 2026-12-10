@@ -187,6 +187,15 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.value("agent-response", "MANAGED_MODEL_OK")
         ui.control("agent-idle")
         assert (
+            json.loads((root / "model-agent-used.json").read_text())["permission_mode"] == "default"
+        )
+        ui.click("agent-access-menu")
+        ui.click("agent-acp-option-mode")
+        ui.control("agent-acp-choice-mode-auto", enabled=False)
+        ui.control("agent-acp-choice-mode-default")
+        key("Escape")
+        key("Escape")
+        assert (
             json.loads((root / "model-agent-used.json").read_text())["model"] == "fixture-colibri"
         )
         preferences = Path(environment["XDG_DATA_HOME"]) / "rode/app.ron"

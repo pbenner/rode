@@ -64,6 +64,13 @@ or stopped managed server is never replaced automatically with a cloud provider.
 5. In chat, select **Claude Code · Anthropic**, then choose the ready server in
    **Agent settings → Model server** and start a new conversation.
 
+Claude's **Auto** permission mode is disabled for managed model servers because
+they do not provide its action classifier. These chats default to **Manual**
+approval, including when Auto was previously saved; other explicitly selected
+permission modes remain available. Your normal Claude connection keeps its saved
+settings. Start a new chat to apply this behavior to a session that was already
+running before an update.
+
 Ollama runs as a separate loopback instance, leaving an existing Ollama service
 alone. RODE disables cloud inference and model pruning in its instance, checks
 model availability and tool support, then preloads the selected model. It does

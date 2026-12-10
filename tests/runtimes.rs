@@ -535,6 +535,7 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
         assert_eq!(used["context"], "32768");
         assert_eq!(used["auth_token_present"], backend != Backend::Colibri);
         assert_eq!(used["ollama_gateway_checked"], backend == Backend::Ollama);
+        assert_eq!(used["permission_mode"], "default");
         drop(view);
         until(|| {
             fixture

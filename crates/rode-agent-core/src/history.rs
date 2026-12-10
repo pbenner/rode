@@ -261,7 +261,11 @@ impl Browser {
         let result = if self.launch.config.provider.is_acp() {
             self.call(
                 "session/load",
-                json!({"sessionId":id,"cwd":self.launch.plan.root,"mcpServers":[]}),
+                crate::initialization::acp_session(
+                    &self.launch.config,
+                    &self.launch.plan.root,
+                    Some(id),
+                ),
                 Call::Load,
             )
         } else {

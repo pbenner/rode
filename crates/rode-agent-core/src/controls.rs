@@ -8,6 +8,7 @@
 //! Only explicit user choices are saved. Protocol updates are acknowledged
 //! before a queued prompt is sent; they cannot expand the enclosing sandbox.
 
+use crate::Config;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -146,6 +147,24 @@ pub struct Control {
     pub boolean: bool,
 }
 impl Control {
+    /// Whether an advertised choice is usable with the selected inference connection.
+    /// Managed model servers do not provide the classifier required by Claude Auto mode.
+    pub fn supports(&self, config: &Config, value: &Value) -> bool {
+        self.accepts(value) && !(config.managed_claude() && self.id == "mode" && value == "auto")
+    }
+
+    /// Staged choice, retaining saved cloud settings while substituting manual
+    /// approval for an inherited or saved Auto choice on a managed model server.
+    pub fn requested_value(&self, config: &Config) -> Option<Value> {
+        let saved = config.acp_options().get(&self.id);
+        if config.managed_claude() && self.id == "mode" && saved.unwrap_or(&self.current) == "auto"
+        {
+            Some(Value::String("default".into()))
+        } else {
+            saved.cloned()
+        }
+    }
+
     /// Validate an explicit user selection against this session's current capabilities.
     pub fn accepts(&self, value: &Value) -> bool {
         if self.boolean {
@@ -215,6 +234,72 @@ pub(crate) fn acp(result: &Value) -> Vec<Control> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn managed_claude_disables_only_auto_and_preserves_saved_provider_choices() {
+        let control = acp(&json!({"configOptions":[{
+            "id":"mode", "type":"select", "currentValue":"auto",
+            "options":(["default","auto","plan","acceptEdits","bypassPermissions"].map(|value| json!({"value":value})))
+        }]})).remove(0);
+        for provider in [
+            crate::Provider::Claude,
+            crate::Provider::Acp,
+            crate::Provider::Codex,
+            crate::Provider::Local,
+        ] {
+            for managed in [false, true] {
+                let mut config = Config {
+                    provider,
+                    model_server: if managed {
+                        "s-model".into()
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
+                };
+                for saved in [
+                    None,
+                    Some("auto"),
+                    Some("default"),
+                    Some("plan"),
+                    Some("acceptEdits"),
+                    Some("bypassPermissions"),
+                ] {
+                    config.acp_options_mut().clear();
+                    if let Some(value) = saved {
+                        config.acp_options_mut().insert("mode".into(), json!(value));
+                    }
+                    let before = config.clone();
+                    let restricted = provider == crate::Provider::Claude && managed;
+                    assert_eq!(control.supports(&config, &json!("auto")), !restricted);
+                    let expected = if restricted && saved.is_none_or(|value| value == "auto") {
+                        Some(json!("default"))
+                    } else {
+                        saved.map(|value| json!(value))
+                    };
+                    assert_eq!(control.requested_value(&config), expected);
+                    if saved.is_none() {
+                        for current in ["default", "plan", "acceptEdits", "bypassPermissions"] {
+                            let mut changed = control.clone();
+                            changed.current = json!(current);
+                            assert_eq!(
+                                changed.requested_value(&config),
+                                None,
+                                "A session's later mode changes must remain visible and effective"
+                            );
+                        }
+                    }
+                    for value in ["default", "plan", "acceptEdits", "bypassPermissions"] {
+                        assert!(control.supports(&config, &json!(value)));
+                    }
+                    assert_eq!(
+                        config, before,
+                        "Model-specific restrictions must not rewrite provider settings"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn model_pages_preserve_order_and_stop_duplicates_cycles_and_excess_pages() {

@@ -680,14 +680,14 @@ impl Chat {
                 .chain(self.controls.iter().filter(|c| c.category != "model"))
             {
                 let id = &control.id;
-                let Some(value) = self.config.acp_options().get(id) else {
+                let Some(value) = control.requested_value(&self.config) else {
                     continue;
                 };
                 ensure!(
-                    control.accepts(value),
+                    control.supports(&self.config, &value),
                     "Saved agent option {id} is unavailable. Reset agent controls in settings."
                 );
-                if control.current != *value {
+                if control.current != value {
                     ensure!(
                         self.settings_attempts < controls::CONTROL_LIMIT * 2,
                         "Agent kept changing the selected settings. No prompt was sent."
@@ -706,7 +706,7 @@ impl Chat {
                         params,
                         Call::Configure {
                             id: id.clone(),
-                            value: value.clone(),
+                            value,
                         },
                     );
                 }

@@ -1,7 +1,7 @@
 //! Initialization payloads shared by conversation and read-only metadata clients.
 //! Role-specific feature negotiation stays explicit; this module starts no
 //! transport and grants no executable or filesystem tools.
-use crate::Provider;
+use crate::{Config, Provider};
 use serde_json::{Value, json};
 
 /// Connection purpose, retaining the existing protocol capability differences.
@@ -35,5 +35,62 @@ pub(crate) fn parameters(provider: Provider, role: Role) -> Value {
             params["capabilities"] = json!({"experimentalApi":true});
         }
         params
+    }
+}
+
+/// Share session-scoped Claude settings across new chats, reconnects and history
+/// restores. No user settings file or permission rules are rewritten.
+pub(crate) fn acp_session(config: &Config, root: &str, resume: Option<&str>) -> Value {
+    let mut params = json!({"cwd":root,"mcpServers":[]});
+    if let Some(id) = resume {
+        params["sessionId"] = id.into();
+    }
+    if config.managed_claude() {
+        params["configOptions"] = json!([{"configId":"mode","value":"default"}]);
+        params["_meta"] = json!({"claudeCode":{"options":{"settings":{
+            "disableAutoMode":"disable", "useAutoModeDuringPlan":false
+        }}}});
+    }
+    params
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_claude_session_settings_apply_to_new_chats_and_restores_only() {
+        for provider in [Provider::Claude, Provider::Acp] {
+            for managed in [false, true] {
+                for resume in [None, Some("saved-session")] {
+                    let config = Config {
+                        provider,
+                        model_server: if managed {
+                            "s-model".into()
+                        } else {
+                            String::new()
+                        },
+                        ..Default::default()
+                    };
+                    let params = acp_session(&config, "/project", resume);
+                    assert_eq!(params["cwd"], "/project");
+                    assert_eq!(params["mcpServers"], json!([]));
+                    assert_eq!(params["sessionId"].as_str(), resume);
+                    if managed && provider == Provider::Claude {
+                        assert_eq!(
+                            params["configOptions"],
+                            json!([{"configId":"mode","value":"default"}])
+                        );
+                        assert_eq!(
+                            params["_meta"]["claudeCode"]["options"]["settings"],
+                            json!({"disableAutoMode":"disable", "useAutoModeDuringPlan":false})
+                        );
+                    } else {
+                        assert!(params.get("_meta").is_none());
+                        assert!(params.get("configOptions").is_none());
+                    }
+                }
+            }
+        }
     }
 }

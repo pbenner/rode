@@ -200,6 +200,32 @@ def server():
 
 
 def agent():
+    model = os.environ.get("ANTHROPIC_MODEL", "fixture-colibri")
+    mode = "auto"
+
+    def controls():
+        return [
+            {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": model,
+                "options": [{"value": model, "name": model}],
+            },
+            {
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": mode,
+                "options": [
+                    {"value": value, "name": name}
+                    for value, name in [("default", "Manual"), ("auto", "Auto"), ("plan", "Plan")]
+                ],
+            },
+        ]
+
     def emit(value):
         print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
 
@@ -210,21 +236,23 @@ def agent():
         if method == "initialize":
             result = {"protocolVersion": 1, "agentCapabilities": {}}
         elif method == "session/new":
-            model = os.environ.get("ANTHROPIC_MODEL", "fixture-colibri")
+            assert message["params"]["configOptions"] == [{"configId": "mode", "value": "default"}]
+            settings = message["params"]["_meta"]["claudeCode"]["options"]["settings"]
+            assert settings["disableAutoMode"] == "disable"
+            assert settings["useAutoModeDuringPlan"] is False
+            # Advertise Auto to exercise RODE's acknowledgement guard even when
+            # an adapter ignores the requested initial options.
             result = {
                 "sessionId": "model-agent",
-                "configOptions": [
-                    {
-                        "id": "model",
-                        "name": "Model",
-                        "category": "model",
-                        "type": "select",
-                        "currentValue": model,
-                        "options": [{"value": model, "name": model}],
-                    }
-                ],
+                "configOptions": controls(),
             }
+        elif method == "session/set_config_option":
+            assert message["params"]["configId"] == "mode"
+            mode = message["params"]["value"]
+            assert mode != "auto"
+            result = {"configOptions": controls()}
         elif method == "session/prompt":
+            assert mode != "auto", "Auto mode must be changed before submitting a prompt"
             token = os.environ.get("ANTHROPIC_AUTH_TOKEN")
             api_key = os.environ["ANTHROPIC_API_KEY"]
             if token:
@@ -320,6 +348,7 @@ def agent():
                     "context": os.environ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
                     "auth_token_present": bool(token),
                     "ollama_gateway_checked": ollama_gateway,
+                    "permission_mode": mode,
                 },
             )
             emit(

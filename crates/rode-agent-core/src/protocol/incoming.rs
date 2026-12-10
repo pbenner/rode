@@ -97,13 +97,13 @@ impl Chat {
                         );
                         self.call(
                             "session/load",
-                            json!({"sessionId":id,"cwd":self.root,"mcpServers":[]}),
+                            crate::initialization::acp_session(&self.config, &self.root, Some(&id)),
                             Call::Conversation,
                         )?;
                     } else {
                         self.call(
                             "session/new",
-                            json!({"cwd":self.root,"mcpServers":[]}),
+                            crate::initialization::acp_session(&self.config, &self.root, None),
                             Call::Conversation,
                         )?;
                     }
