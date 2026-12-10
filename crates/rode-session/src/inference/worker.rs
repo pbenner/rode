@@ -1,5 +1,6 @@
 //! Compute-side model supervision and forwarding to its fixed loopback endpoint.
 mod launch;
+mod ollama;
 use anyhow::{Context, Result, ensure};
 use rode_runtime_core::inference::{self, Command as Input, Event};
 use std::{
@@ -124,6 +125,7 @@ fn serve(output: Output) -> Result<()> {
     let Input::Start { profile, key } = packet(&mut input)? else {
         anyhow::bail!("Missing model launch profile")
     };
+    let profile = *profile;
     profile.validate()?;
     ensure!(
         key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -163,6 +165,10 @@ fn serve(output: Output) -> Result<()> {
     }
     drop(logged);
     let mut server = Server(child);
+    let mut preparation = (profile.backend == inference::Backend::Ollama)
+        .then(|| ollama::start(profile.clone(), port, key.clone()));
+    let mut gateway = None;
+    let mut relay_port = port;
     let (send, incoming) = mpsc::sync_channel(32);
     std::thread::spawn(move || {
         while let Ok(value) = packet(&mut input) {
@@ -200,7 +206,23 @@ fn serve(output: Output) -> Result<()> {
                     profile.backend.label()
                 );
             }
-            if !ready && checked.elapsed() >= Duration::from_millis(200) {
+            if let Some(pending) = &preparation {
+                match pending.try_recv() {
+                    Ok(result) => {
+                        let prepared = result?;
+                        relay_port = prepared.port;
+                        gateway = Some(prepared);
+                        preparation = None;
+                        ready = true;
+                        emit(&output, Event::Ready)?;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        anyhow::bail!("Ollama preparation ended unexpectedly")
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+            }
+            if !ready && preparation.is_none() && checked.elapsed() >= Duration::from_millis(200) {
                 checked = Instant::now();
                 if get(port, "/health", &key).ok().is_some_and(|body| {
                     profile.backend == inference::Backend::Vllm
@@ -235,7 +257,7 @@ fn serve(output: Output) -> Result<()> {
                         emit(&output, Event::Close { id })?;
                         continue;
                     }
-                    match TcpStream::connect(("127.0.0.1", port)) {
+                    match TcpStream::connect(("127.0.0.1", relay_port)) {
                         Ok(socket) => {
                             socket.set_write_timeout(Some(Duration::from_secs(5)))?;
                             let mut reader = socket.try_clone()?;
@@ -289,6 +311,7 @@ fn serve(output: Output) -> Result<()> {
     for socket in sockets.into_values() {
         let _ = socket.shutdown(Shutdown::Both);
     }
+    drop(gateway);
     result
 }
 

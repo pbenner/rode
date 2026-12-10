@@ -32,7 +32,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
     shutil.copy2(ROOT / "tests/fixtures/model_server.py", program)
     program.chmod(0o700)
     # The peer records visibility without accessing devices. Give GPU profiles a
-    # deterministic inherited set; CPU vLLM must hide it only in its child.
+    # deterministic inherited set; CPU profiles must hide it only in their child.
     environment = fixture_environment(
         base,
         PATH=str(tools) + os.pathsep + os.environ["PATH"],
@@ -64,15 +64,31 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
             ("colibri", "gpu", "auto"),
             ("vllm", "cpu", "none"),
             ("vllm", "gpu", "auto"),
+            ("ollama", "cpu", "none"),
+            ("ollama", "gpu", "auto"),
         ]:
             ui.click("model-server-new")
             ui.click("model-backend")
             ui.click("model-backend-" + backend)
             ui.edit("model-profile-name", "Direct " + backend + " " + processor)
             ui.edit("model-program", str(program))
-            ui.edit("model-folder", str(model))
+            ui.edit("model-folder", "fixture:latest" if backend == "ollama" else str(model))
+            if backend == "ollama":
+                ui.edit("model-ollama-store", str(model))
+                ui.hint("Browse model store…")
+                key("Return")
+                ui.click("model-folder-use")
+                ui.value("model-ollama-store-value", str(model))
+                ui.value("model-folder-value", "fixture:latest")
             ui.edit("model-id", "direct-" + backend + "-" + processor)
             ui.click("model-device-" + processor)
+            if backend == "ollama":
+                screenshot(ui.window, "ollama-" + processor + "-form.png")
+                if processor == "gpu":
+                    ui.resize(850, 560)
+                    ui.control("model-ollama-store")
+                    screenshot(ui.window, "ollama-compact-form.png")
+                    ui.resize(1380, 900)
             if backend == "vllm":
                 ui.edit("model-vllm-tool-parser", "hermes")
                 ui.click("model-vllm-settings")
@@ -91,6 +107,10 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
             worker = json.loads((model / "worker.json").read_text())
             assert worker["job"] is None and worker["gpu"] == flag, worker
             assert worker["backend"] == backend, worker
+            if backend == "ollama":
+                assert worker["visible"] == ("-1" if processor == "cpu" else "0,1"), worker
+                load = json.loads((model / "load.json").read_text())
+                assert load["options"]["num_ctx"] == 32768, load
             if backend == "vllm":
                 assert worker["visible"] == ("" if processor == "cpu" else "0,1"), worker
                 assert worker["args"]["tool_call_parser"] == "hermes", worker
@@ -293,5 +313,5 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.click("session-confirm")
         ui.wait(lambda: not (root / "slurm-state/job.json").exists(), "Allocation did not cancel")
     print(
-        "Model servers: Colibri/vLLM, direct CPU/GPU, new and existing allocations, profile repair, streamed chat, log reattachment and independent shutdown passed."
+        "Model servers: Colibri/vLLM/Ollama, direct CPU/GPU, new and existing allocations, profile repair, streamed chat, log reattachment and independent shutdown passed."
     )

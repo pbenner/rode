@@ -11,6 +11,8 @@ pub enum Backend {
     Colibri,
     /// vLLM's model loader and native Messages endpoint.
     Vllm,
+    /// Ollama's installed model tags and native Messages endpoint.
+    Ollama,
 }
 impl Backend {
     /// Display name shared by setup, diagnostics and the native launch worker.
@@ -18,6 +20,7 @@ impl Backend {
         match self {
             Self::Colibri => "Colibri",
             Self::Vllm => "vLLM",
+            Self::Ollama => "Ollama",
         }
     }
     /// Default installed launcher, resolved on the execution host.
@@ -25,6 +28,7 @@ impl Backend {
         match self {
             Self::Colibri => "coli",
             Self::Vllm => "vllm",
+            Self::Ollama => "ollama",
         }
     }
 }
@@ -66,7 +70,7 @@ pub struct Profile {
     pub name: String,
     /// Installed engine launcher, never a shell command line.
     pub executable: String,
-    /// Prepared local model directory, or a Hugging Face model ID for vLLM.
+    /// Model folder, vLLM Hub ID, or installed Ollama model tag.
     pub model: String,
     /// Exact model ID advertised to clients.
     pub model_id: String,
@@ -78,6 +82,9 @@ pub struct Profile {
     pub gpu: bool,
     /// vLLM-only launch settings, retained when switching backends in a draft.
     pub vllm: Vllm,
+    /// Optional Ollama model-store directory on the execution host.
+    /// Empty retains the engine's inherited OLLAMA_MODELS/default location.
+    pub ollama_models: String,
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -91,6 +98,7 @@ impl Default for Profile {
             output: 4096,
             gpu: true,
             vllm: Default::default(),
+            ollama_models: String::new(),
         }
     }
 }
@@ -162,6 +170,29 @@ impl Profile {
             );
             ensure!(token(&self.vllm.dtype), "Invalid vLLM precision");
         }
+        if self.backend == Backend::Ollama {
+            ensure!(
+                self.model.len() <= 256
+                    && self
+                        .model
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-/:".contains(&b))
+                    && !self.model.starts_with(['/', '.'])
+                    && !self.model.contains("..")
+                    && !self.model.ends_with(['/', ':'])
+                    && !self.model.contains("://"),
+                "Choose an installed Ollama model tag, such as qwen3-coder:latest"
+            );
+            ensure!(
+                !self.model_id.contains('/'),
+                "Choose a simple API model ID without '/' for Claude Code"
+            );
+            ensure!(
+                self.ollama_models.len() <= 4096
+                    && !self.ollama_models.chars().any(char::is_control),
+                "Invalid Ollama model-store directory"
+            );
+        }
         Ok(())
     }
 }
@@ -184,7 +215,7 @@ pub enum Command {
     /// Start one model, with the private capability transported over stdin rather than argv.
     Start {
         /// Captured model and engine settings.
-        profile: Profile,
+        profile: Box<Profile>,
         /// Owner-private HTTP capability.
         key: String,
     },
@@ -297,6 +328,33 @@ mod tests {
         }
         p.vllm.memory_percent = 80;
         p.model = "--config".into();
+        assert!(p.validate().is_err());
+    }
+    #[test]
+    fn ollama_profiles_keep_installed_tags_separate_from_api_ids_and_model_stores() {
+        let mut p = Profile::default();
+        p.select_backend(Backend::Ollama);
+        assert_eq!(p.executable, "ollama");
+        assert_eq!(p.name, "Ollama");
+        assert_eq!(p.model_id, "ollama");
+        p.model = "qwen3-coder:latest".into();
+        p.ollama_models = "/shared/ollama models".into();
+        assert!(p.validate().is_ok());
+        let saved = serde_json::to_value(&p).unwrap();
+        assert_eq!(serde_json::from_value::<Profile>(saved).unwrap(), p);
+        for model in [
+            "/models/weights",
+            "../model",
+            "https://example.org/model",
+            "model --help",
+            "model:",
+        ] {
+            p.model = model.into();
+            assert!(p.validate().is_err(), "{model}");
+        }
+        p.model = "team/coder:q4".into();
+        assert!(p.validate().is_ok());
+        p.model_id = "team/coder".into();
         assert!(p.validate().is_err());
     }
     #[test]

@@ -220,7 +220,7 @@ Native launch revalidates
 the job and applies that policy on the compute node. The project, tools and helper
 must be available there; per-node helper staging is not implemented. See [Slurm](slurm.md).
 
-Managed Colibri and vLLM workers expose only loopback HTTP. A bounded framed relay over
+Managed Colibri, vLLM and Ollama workers expose only loopback HTTP. A bounded framed relay over
 `srun` keeps the agent on the project host and inference on compute. Endpoint
 capabilities stay in the native service; desktop preferences retain profile data
 and opaque runtime IDs. Native agents retain a model lease, so closing its log

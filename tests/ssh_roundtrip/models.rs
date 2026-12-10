@@ -1,7 +1,7 @@
 //! Managed inference crosses the SSH and scheduler boundaries without exposing an endpoint.
 use super::*;
 use rode_runtime_core::{
-    inference::Profile as Model,
+    inference::{Backend as Engine, Profile as Model},
     service::{Spec, Start},
 };
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, sync::Arc};
@@ -51,7 +51,14 @@ impl Drop for Owned {
 fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
     let config = std::env::var("RODE_TEST_SSH_CONFIG").expect("Use scripts/test-ssh.sh");
     for backend in [rode::ssh::Backend::Russh, rode::ssh::Backend::OpenSsh] {
-        for jump in ["", "rode-jump"] {
+        for (jump, engine) in [
+            ("", Engine::Colibri),
+            ("rode-jump", Engine::Colibri),
+            ("", Engine::Vllm),
+            ("rode-jump", Engine::Vllm),
+            ("", Engine::Ollama),
+            ("rode-jump", Engine::Ollama),
+        ] {
             let base = tempfile::tempdir().unwrap();
             let root = base.path();
             let model = root.join("model");
@@ -112,13 +119,14 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
                 runner: tools.join("srun").to_string_lossy().into(),
             };
             let program = tools.join("model-peer").to_string_lossy().into_owned();
+            let model_id = format!("ssh-{}", engine.label().to_lowercase());
             let mut client = rode::runtime::Client::start(
                 plan.clone(),
                 Some(remote.clone()),
                 Spec {
                     sources: Default::default(),
                     id: rode_session::new_id().unwrap(),
-                    name: "SSH Colibri".into(),
+                    name: format!("SSH {}", engine.label()),
                     root: plan.root.clone(),
                     policy: String::new(),
                     mode: String::new(),
@@ -132,9 +140,19 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
                     target: Some(serde_json::to_value(target).unwrap()),
                     start: Start::Inference {
                         profile: Model {
+                            backend: engine,
                             executable: program.clone(),
-                            model: model.to_string_lossy().into(),
-                            model_id: "ssh-colibri".into(),
+                            model: if engine == Engine::Ollama {
+                                "fixture:latest".into()
+                            } else {
+                                model.to_string_lossy().into()
+                            },
+                            ollama_models: model.to_string_lossy().into(),
+                            model_id: model_id.clone(),
+                            vllm: rode_runtime_core::inference::Vllm {
+                                tool_parser: "hermes".into(),
+                                ..Default::default()
+                            },
                             ..Default::default()
                         },
                     },
@@ -215,10 +233,8 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
                 );
                 std::thread::sleep(Duration::from_millis(10));
             }
-            assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&fs::read(used).unwrap()).unwrap()["model"],
-                "ssh-colibri"
-            );
+            let used: serde_json::Value = serde_json::from_slice(&fs::read(used).unwrap()).unwrap();
+            assert_eq!(used["model"], model_id, "{used}");
             // Explicit stop is synchronous through the native host and reaps compute.
             rode::runtime::end(&plan, Some(&remote), client.info.as_ref().unwrap()).unwrap();
             owned.runtime = None;

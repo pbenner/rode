@@ -220,8 +220,11 @@ fn launch_step(arguments: &[String], terminal: bool) -> Result<()> {
         ]],
         "Selected allocation is no longer your running job; refresh Slurm targets"
     );
-    let bytes = crate::persistence::read(Path::new(&spec.helper), 24 * 1024 * 1024)?
-        .context("Missing native compute helper")?;
+    let bytes = crate::persistence::read(
+        Path::new(&spec.helper),
+        rode_host_protocol::helper::MAX_EXECUTABLE as usize,
+    )?
+    .context("Missing native compute helper")?;
     spec.digest = crate::files::digest(&bytes);
     spec.architecture = std::env::consts::ARCH.into();
     let quote = crate::command::quote;

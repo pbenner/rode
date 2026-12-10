@@ -157,7 +157,8 @@ file-only and model-only-network modes are unavailable for ACP providers.
 
 ### Managed model servers
 
-[vLLM](https://docs.vllm.ai/en/latest/serving/integrations/claude_code/) or
+[vLLM](https://docs.vllm.ai/en/latest/serving/integrations/claude_code/),
+[Ollama](https://docs.ollama.com/api/anthropic-compatibility) or
 [Colibri](https://github.com/JustVugg/colibri) supplies inference through its
 Messages endpoint while **Claude Code · Anthropic** supplies coding tools.
 In **Project tools → Model servers**, use **Start model server…**, choose the
@@ -174,7 +175,7 @@ Managed server selection currently connects through **Claude Code · Anthropic**
 **Codex · local model** uses its separate provider configuration. Small models
 can have limited coding ability or insufficient context for Claude's tool prompt.
 Colibri was checked with Qwen3-4B Q4_K_M on an H100 and the native 0.115.0 Claude
-ACP adapter. vLLM launch, authentication, streaming and lifecycle are covered by
+ACP adapter. vLLM and Ollama launch, authentication, streaming and lifecycle are covered by
 local/Slurm peer fixtures; these checks do not measure model coding quality.
 
 ## Authentication inside a sandbox

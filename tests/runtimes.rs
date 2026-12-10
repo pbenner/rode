@@ -345,6 +345,8 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
         (Backend::Colibri, true),
         (Backend::Vllm, false),
         (Backend::Vllm, true),
+        (Backend::Ollama, false),
+        (Backend::Ollama, true),
     ] {
         let mut fixture = Fixture::new();
         let root = fixture.root.path().to_str().unwrap().to_string();
@@ -402,7 +404,12 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
                 ..Default::default()
             },
             executable: executable.to_string_lossy().into(),
-            model: model.to_string_lossy().into(),
+            model: if backend == Backend::Ollama {
+                "fixture:latest".into()
+            } else {
+                model.to_string_lossy().into()
+            },
+            ollama_models: model.to_string_lossy().into(),
             model_id: model_id.clone(),
             gpu: slurm,
             ..Default::default()
@@ -524,9 +531,10 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             &fs::read(fixture.root.path().join("model-agent-used.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(used["model"], model_id);
+        assert_eq!(used["model"], model_id, "{used}");
         assert_eq!(used["context"], "32768");
-        assert_eq!(used["auth_token_present"], backend == Backend::Vllm);
+        assert_eq!(used["auth_token_present"], backend != Backend::Colibri);
+        assert_eq!(used["ollama_gateway_checked"], backend == Backend::Ollama);
         drop(view);
         until(|| {
             fixture
@@ -624,6 +632,8 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
         (Backend::Colibri, true),
         (Backend::Vllm, false),
         (Backend::Vllm, true),
+        (Backend::Ollama, false),
+        (Backend::Ollama, true),
     ] {
         for failure in [
             "missing-name",
@@ -702,7 +712,12 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
                         } else {
                             executable.to_string_lossy().into()
                         },
-                        model: model.to_string_lossy().into(),
+                        model: if backend == Backend::Ollama {
+                            "fixture:latest".into()
+                        } else {
+                            model.to_string_lossy().into()
+                        },
+                        ollama_models: model.to_string_lossy().into(),
                         ..Default::default()
                     },
                 },
@@ -1363,4 +1378,83 @@ for line in sys.stdin:
         |update| matches!(update, Update::Cell(cell) if cell.run.cell == "probe" && cell.done.as_deref() == Some("ok")),
     );
     assert!(fixture.infos()[0].alive);
+}
+
+#[test]
+fn ollama_checks_installed_models_and_cancels_loading_without_leaving_runners() {
+    use std::os::unix::fs::PermissionsExt;
+    if model_helper_fixture(
+        "ollama_checks_installed_models_and_cancels_loading_without_leaving_runners",
+    ) {
+        return;
+    }
+    for (case, expected) in [
+        ("missing-model", "is unavailable"),
+        ("no-tools", "tool-calling support"),
+        ("wrong-context", "fixes num_ctx"),
+        ("wrong-processor", "does not match"),
+        ("delay-load", ""),
+    ] {
+        let mut fixture = Fixture::new();
+        let model = fixture.root.path().join("model");
+        fs::create_dir(&model).unwrap();
+        fs::write(model.join(case), "fixture condition").unwrap();
+        let program = fixture.root.path().join("model-peer");
+        fs::write(&program, include_str!("fixtures/model_server.py")).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let info = fixture.create_target(
+            Start::Inference {
+                profile: rode_runtime_core::inference::Profile {
+                    backend: rode_runtime_core::inference::Backend::Ollama,
+                    executable: program.to_string_lossy().into(),
+                    model: if case == "missing-model" {
+                        "missing:latest"
+                    } else {
+                        "fixture:latest"
+                    }
+                    .into(),
+                    ollama_models: model.to_string_lossy().into(),
+                    gpu: false,
+                    ..Default::default()
+                },
+            },
+            vec![
+                env!("CARGO_BIN_EXE_rode-sessiond").into(),
+                "--inference-worker".into(),
+            ],
+            "off",
+            false,
+            None,
+        );
+        let view = fixture.attach(&info);
+        if case == "delay-load" {
+            until(|| model.join("load.json").exists());
+            fixture
+                .rpc(rode_session::Request::EndRuntime {
+                    id: info.id.clone(),
+                    policy: info.policy.clone(),
+                })
+                .unwrap();
+        } else {
+            let Update::State(state) = wait(
+                &view,
+                |update| matches!(update, Update::State(state) if state.info.status == "Failed"),
+            ) else {
+                panic!()
+            };
+            assert!(state.error.contains(expected), "{case}: {}", state.error);
+        }
+        let worker: serde_json::Value =
+            serde_json::from_slice(&fs::read(model.join("worker.json")).unwrap()).unwrap();
+        for pid in [
+            worker["pid"].as_u64().unwrap(),
+            worker["child_pid"].as_u64().unwrap(),
+        ] {
+            until(|| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+        }
+        assert!(
+            model.join(case).exists(),
+            "Stopping Ollama changed its model store"
+        );
+    }
 }

@@ -1,13 +1,16 @@
 #!/usr/bin/python3
-"""Deterministic Colibri/vLLM HTTP/ACP peer; no model download or GPU required."""
+"""Deterministic Colibri/vLLM/Ollama HTTP/ACP peer; no model download or GPU required."""
 
 import argparse
 import json
 import os
+import socket
 import subprocess
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -19,12 +22,14 @@ def publish(path, value):
 
 
 def server():
+    ollama = sys.argv[1:] == ["serve"]
     vllm = "VLLM_API_KEY" in os.environ
     parser = argparse.ArgumentParser()
     parser.add_argument("serve")
-    parser.add_argument("model" if vllm else "--model", type=Path)
-    parser.add_argument("--host")
-    parser.add_argument("--port", type=int)
+    if not ollama:
+        parser.add_argument("model" if vllm else "--model", type=Path)
+        parser.add_argument("--host")
+        parser.add_argument("--port", type=int)
     if vllm:
         parser.add_argument("--served-model-name", dest="model_id", required=True)
         parser.add_argument("--max-model-len", dest="ctx", required=True)
@@ -37,17 +42,30 @@ def server():
         parser.add_argument("--enable-auto-tool-choice", action="store_true", required=True)
         parser.add_argument("--tool-call-parser", required=True)
         parser.add_argument("--reasoning-parser")
-    else:
+    elif not ollama:
         parser.add_argument("--model-id")
         parser.add_argument("--ctx")
         parser.add_argument("--ngen")
         parser.add_argument("--gpu")
     args = parser.parse_args()
+    if ollama:
+        args.host, port = os.environ["OLLAMA_HOST"].rsplit(":", 1)
+        args.port = int(port)
+        args.model = Path(os.environ["OLLAMA_MODELS"])
+        args.model_id = "fixture:latest"
+        args.ctx = os.environ["OLLAMA_CONTEXT_LENGTH"]
+        args.gpu = "none" if os.environ.get("OLLAMA_LLM_LIBRARY") == "cpu" else "auto"
+        assert args.host == "127.0.0.1" and args.port != 11434
+        assert os.environ["OLLAMA_NO_CLOUD"] == "1"
+        assert os.environ["OLLAMA_NOPRUNE"] == "1"
+        assert os.environ["OLLAMA_KEEP_ALIVE"] == "-1"
+        assert os.environ["OLLAMA_NUM_PARALLEL"] == "1"
     child = None
-    if vllm:
+    if vllm or ollama:
         child = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"])
-        args.gpu = "none" if os.environ.get("CUDA_VISIBLE_DEVICES") == "" else "auto"
-    key = os.environ["VLLM_API_KEY" if vllm else "COLI_API_KEY"]
+        if vllm:
+            args.gpu = "none" if os.environ.get("CUDA_VISIBLE_DEVICES") == "" else "auto"
+    key = None if ollama else os.environ["VLLM_API_KEY" if vllm else "COLI_API_KEY"]
     publish(
         args.model / "worker.json",
         {
@@ -55,7 +73,7 @@ def server():
             "visible": os.environ.get("CUDA_VISIBLE_DEVICES"),
             "job": os.environ.get("SLURM_JOB_ID"),
             "gpu": args.gpu,
-            "backend": "vllm" if vllm else "colibri",
+            "backend": "ollama" if ollama else "vllm" if vllm else "colibri",
             "child_pid": child.pid if child else None,
             "args": vars(args) | {"model": str(args.model)},
         },
@@ -77,12 +95,32 @@ def server():
 
         def do_GET(self):
             if (
-                not (vllm and self.path == "/health")
+                not ollama
+                and not (vllm and self.path == "/health")
                 and self.headers.get("Authorization") != "Bearer " + key
             ):
                 return self.reply({"error": "unauthorized"}, 401)
             if (args.model / "delay-ready").exists() and not (args.model / "model-ready").exists():
                 return self.reply({"status": "loading"}, 503)
+            if ollama:
+                if self.path == "/api/version":
+                    return self.reply({"version": "0.99.0"})
+                if self.path == "/api/ps":
+                    cpu = args.gpu == "none"
+                    if (args.model / "wrong-processor").exists():
+                        cpu = not cpu
+                    return self.reply(
+                        {
+                            "models": [
+                                {
+                                    "name": args.model_id,
+                                    "context_length": int(args.ctx),
+                                    "size_vram": 0 if cpu else 1024,
+                                }
+                            ]
+                        }
+                    )
+                return self.reply({"error": "unknown route"}, 404)
             if self.path == "/health":
                 if vllm:
                     self.send_response(200)
@@ -93,15 +131,60 @@ def server():
             self.reply({"data": [{"id": args.model_id}]})
 
         def do_POST(self):
-            if self.headers.get("Authorization") != "Bearer " + key:
+            if not ollama and self.headers.get("Authorization") != "Bearer " + key:
                 return self.reply({"error": "unauthorized"}, 401)
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            publish(args.model / "request.json", {"body": body, "key_present": True})
+            if ollama:
+                assert self.headers.get("Authorization") is None, (
+                    "The gateway leaked its capability"
+                )
+                if self.path == "/api/show":
+                    if body["model"] not in (args.model_id, "fixture"):
+                        return self.reply({"error": "model not found"}, 404)
+                    return self.reply(
+                        {
+                            "capabilities": []
+                            if (args.model / "no-tools").exists()
+                            else ["completion", "tools"],
+                            "parameters": "num_ctx 1024"
+                            if (args.model / "wrong-context").exists()
+                            else "",
+                        }
+                    )
+                if self.path == "/api/generate":
+                    assert body["stream"] is False and body["keep_alive"] == -1
+                    assert body["options"]["num_ctx"] == int(args.ctx)
+                    if args.gpu == "none":
+                        assert body["options"]["num_gpu"] == 0
+                    publish(args.model / "load.json", body)
+                    until = time.monotonic() + 30
+                    while (args.model / "delay-load").exists():
+                        assert time.monotonic() < until
+                        time.sleep(0.01)
+                    return self.reply({"model": args.model_id, "done": True})
+                assert self.path == "/v1/messages", "Unexpected model-management request"
+                assert body["model"] == args.model_id
+                assert (
+                    body["max_tokens"]
+                    <= json.loads((args.model / "load.json").read_text())["options"]["num_predict"]
+                )
+                if body.get("fixture_disconnect"):
+                    self.close_connection = True
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return
+            publish(args.model / "request.json", {"body": body, "key_present": not ollama})
             if body.get("stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Connection", "close")
                 self.end_headers()
+                if body.get("fixture_short_stream"):
+                    self.wfile.write(b"data: FIRST\n\n")
+                    self.wfile.flush()
+                    until = time.monotonic() + 10
+                    while not (args.model / "continue-stream").exists():
+                        assert time.monotonic() < until, "First token was buffered by the gateway"
+                        time.sleep(0.01)
                 # Cross many relay packets so framing and backpressure cannot
                 # accidentally be validated by a single short HTTP response.
                 for _ in range(body.get("fixture_blocks", 0)):
@@ -146,10 +229,76 @@ def agent():
             api_key = os.environ["ANTHROPIC_API_KEY"]
             if token:
                 assert token == api_key, "Managed provider credentials disagree"
+            endpoint = os.environ["ANTHROPIC_BASE_URL"]
+            with urlopen(
+                Request(endpoint + "/v1/models", headers={"Authorization": "Bearer " + api_key}),
+                timeout=10,
+            ) as response:
+                ollama_gateway = json.load(response)["data"][0].get("owned_by") == "ollama"
+            if ollama_gateway:
+                with urlopen(
+                    Request(endpoint + "/v1/models", headers={"x-api-key": api_key}), timeout=10
+                ) as response:
+                    assert json.load(response)["data"][0]["id"] == model
+                valid = {"x-api-key": api_key, "Content-Type": "application/json"}
+                for headers, path, body, status, kind in [
+                    ({}, "/v1/models", None, 401, "authentication_error"),
+                    (
+                        {"Authorization": "Bearer wrong"},
+                        "/v1/models",
+                        None,
+                        401,
+                        "authentication_error",
+                    ),
+                    (valid, "/api/delete", {"model": model}, 404, "invalid_request_error"),
+                    (
+                        valid,
+                        "/v1/messages",
+                        {"model": "another-model", "max_tokens": 1},
+                        400,
+                        "invalid_request_error",
+                    ),
+                    (
+                        valid,
+                        "/v1/messages",
+                        {"model": model, "max_tokens": 1, "fixture_disconnect": True},
+                        502,
+                        "api_error",
+                    ),
+                ]:
+                    try:
+                        urlopen(
+                            Request(
+                                endpoint + path,
+                                headers=headers,
+                                data=None if body is None else json.dumps(body).encode(),
+                            ),
+                            timeout=10,
+                        )
+                        raise AssertionError("Gateway accepted an invalid request")
+                    except HTTPError as error:
+                        if error.code != status:
+                            publish(
+                                Path("model-agent-used.json"),
+                                {
+                                    "error": "Gateway status",
+                                    "path": path,
+                                    "actual": error.code,
+                                    "expected": status,
+                                },
+                            )
+                        assert error.code == status, (path, error.code, status)
+                        assert json.load(error)["error"]["type"] == kind
             req = Request(
-                os.environ["ANTHROPIC_BASE_URL"] + "/v1/messages",
+                endpoint + "/v1/messages",
                 data=json.dumps(
-                    {"model": os.environ["ANTHROPIC_MODEL"], "stream": True, "fixture_blocks": 512}
+                    {
+                        "model": os.environ["ANTHROPIC_MODEL"],
+                        "max_tokens": 8192,
+                        "stream": True,
+                        "fixture_blocks": 512,
+                        "fixture_short_stream": ollama_gateway,
+                    }
                 ).encode(),
                 headers={
                     "Authorization": "Bearer " + (token or api_key),
@@ -157,6 +306,9 @@ def agent():
                 },
             )
             with urlopen(req, timeout=10) as response:
+                if ollama_gateway:
+                    assert response.read(len(b"data: FIRST\n\n")) == b"data: FIRST\n\n"
+                    Path("model/continue-stream").touch()
                 chunks = response.read().decode()
             assert "MANAGED_MODEL_OK" in chunks and chunks.count("RELAY_DATA_") == 512, (
                 "Truncated model stream"
@@ -167,6 +319,7 @@ def agent():
                     "model": os.environ["ANTHROPIC_MODEL"],
                     "context": os.environ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
                     "auth_token_present": bool(token),
+                    "ollama_gateway_checked": ollama_gateway,
                 },
             )
             emit(

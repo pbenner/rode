@@ -110,7 +110,11 @@ impl EditorApp {
         let mut choose = false;
         let mut cancel = false;
         ui.group(|ui| {
-            ui.strong("Choose prepared model folder");
+            ui.strong(if self.models.draft.backend == Backend::Ollama {
+                "Choose Ollama model store"
+            } else {
+                "Choose prepared model folder"
+            });
             ui.horizontal(|ui| {
                 if crate::keyboard::button(ui, "Up").clicked() {
                     path = Some(file_browser::parent(&folder.browser.directory));
@@ -169,10 +173,15 @@ impl EditorApp {
             });
         });
         if choose {
-            self.models.draft.model = folder
+            let path = folder
                 .selected
                 .clone()
                 .unwrap_or_else(|| folder.browser.directory.clone());
+            if self.models.draft.backend == Backend::Ollama {
+                self.models.draft.ollama_models = path;
+            } else {
+                self.models.draft.model = path;
+            }
             self.models.folder = None;
         } else if cancel {
             self.models.folder = None;
@@ -325,6 +334,7 @@ impl EditorApp {
                             .clicked()
                             {
                                 self.models.draft = profile;
+                                self.models.folder = None;
                             }
                         }
                     });
@@ -335,6 +345,7 @@ impl EditorApp {
                         for (value, probe) in [
                             (Backend::Colibri, "model-backend-colibri"),
                             (Backend::Vllm, "model-backend-vllm"),
+                            (Backend::Ollama, "model-backend-ollama"),
                         ] {
                             let option = crate::keyboard::selectable_value(
                                 ui,
@@ -351,16 +362,14 @@ impl EditorApp {
                     self.models.folder = None;
                 }
             });
-            let vllm = self.models.draft.backend == Backend::Vllm;
-            let executable_label = if vllm {
-                "vLLM executable"
-            } else {
-                "Colibri executable"
-            };
-            let model_label = if vllm {
-                "Model location"
-            } else {
-                "Model folder"
+            let backend = self.models.draft.backend;
+            let vllm = backend == Backend::Vllm;
+            let ollama = backend == Backend::Ollama;
+            let executable_label = format!("{} executable", backend.label());
+            let model_label = match backend {
+                Backend::Colibri => "Model folder",
+                Backend::Vllm => "Model location",
+                Backend::Ollama => "Installed model",
             };
             let compact = ui.available_width() < 480.;
             egui::Grid::new("model-profile-fields")
@@ -374,14 +383,29 @@ impl EditorApp {
                             &mut self.models.draft.name,
                         ),
                         (
-                            executable_label,
+                            executable_label.as_str(),
                             "model-program",
                             &mut self.models.draft.executable,
                         ),
                         (model_label, "model-folder", &mut self.models.draft.model),
                         ("Model ID", "model-id", &mut self.models.draft.model_id),
                     ] {
-                        field(ui, compact, label, name, value, "");
+                        let hint = if ollama && name == "model-folder" {
+                            "e.g. qwen3-coder:latest"
+                        } else {
+                            ""
+                        };
+                        field(ui, compact, label, name, value, hint);
+                    }
+                    if ollama {
+                        field(
+                            ui,
+                            compact,
+                            "Model store",
+                            "model-ollama-store",
+                            &mut self.models.draft.ollama_models,
+                            "Optional; inherited OLLAMA_MODELS or Ollama default",
+                        );
                     }
                     if vllm {
                         field(
@@ -402,17 +426,34 @@ impl EditorApp {
                     );
                     crate::keyboard::target(ui, "vLLM tool-call parser documentation", &link);
                 }
-                if crate::keyboard::button(ui, "Browse model folders…").clicked() {
-                    let path = if self.models.draft.model.is_empty() {
+                if crate::keyboard::button(
+                    ui,
+                    if ollama {
+                        "Browse model store…"
+                    } else {
+                        "Browse model folders…"
+                    },
+                )
+                .clicked()
+                {
+                    let value = if ollama {
+                        &self.models.draft.ollama_models
+                    } else {
+                        &self.models.draft.model
+                    };
+                    let path = if value.is_empty() {
                         self.root()
                     } else {
-                        self.models.draft.model.clone()
+                        value.clone()
                     };
                     self.models.folder = Some(Folder::default());
                     self.load_model_folder(path, ctx);
                 }
             });
             self.model_folder_ui(ui, ctx);
+            if ollama {
+                ui.small("Use a model already pulled into this store. RODE starts its own local-only instance and leaves existing Ollama services and model tags unchanged.");
+            }
             self.model_target_ui(ui, ctx);
             ui.horizontal_wrapped(|ui| {
                 ui.label("Context tokens");

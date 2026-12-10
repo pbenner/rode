@@ -16,11 +16,19 @@ engine on the execution host, including any compute node used through Slurm:
   required by the model. For example, Qwen2.5-Coder uses `hermes`.
   Starting with a Hub ID lets vLLM download that model; its cache and network
   access must be available under the project's sandbox policy.
+- **Ollama:** install a recent [Ollama release](https://docs.ollama.com/cli) with
+  [Messages support](https://docs.ollama.com/api/anthropic-compatibility), and pull
+  a model with tool-calling support before starting it in RODE. Enter its installed
+  tag, such as `qwen3-coder:latest`. **Model store** selects the directory containing
+  Ollama's `blobs` and `manifests`; its folder browser works on the project host.
+  Leave it empty to use inherited `OLLAMA_MODELS` or Ollama's user default.
+  The store must be accessible to your account on the execution host. A system
+  Ollama service may use a different store from your account.
 - **Colibri:** install [Colibri](https://github.com/JustVugg/colibri), prepare the
   model with its import tools, then select the `coli` executable and prepared
   model folder.
 
-RODE does not install either engine automatically. A launcher can be a full path
+RODE does not install engines automatically. A launcher can be a full path
 into a virtual environment or a site wrapper; it is an executable, not a shell
 command line. Engines, model files and driver libraries must be accessible on
 the execution host.
@@ -34,11 +42,12 @@ or stopped managed server is never replaced automatically with a cloud provider.
 1. Open **Project tools → Model servers** (or **Models: Manage model servers**
    in the command palette) and click **Start model server…**. A running allocation
    card in Slurm also opens this tool with that job selected.
-2. Select **Colibri** or **vLLM**, then enter a profile name, executable path,
+2. Select **Colibri**, **vLLM** or **Ollama**, then enter a profile name, executable path,
    model location and API model ID (a simple name such as `my-model`, without `/`,
-   for vLLM). **Browse model folders…** uses the project
-   host's folder browser. For vLLM, choose the model's tool-call parser. Set context
-   and output tokens to limits supported by the model. Under **Run on**, choose
+   for vLLM and Ollama). For Ollama this is an API alias; its installed tag remains
+   unchanged. The folder browser uses the project host. For vLLM, choose the
+   model's tool-call parser. Set context and output tokens to limits supported
+   by the model. Under **Run on**, choose
    **Project host** for direct execution or an existing Slurm allocation. Choose
    **CPU** or **GPU** under **Processor**; GPU is the default.
    vLLM CPU mode requires a CPU build; a GPU build is not converted into one.
@@ -49,11 +58,24 @@ or stopped managed server is never replaced automatically with a cloud provider.
    The existing allocation form preserves the model draft. After submitting, the
    model form waits for that exact allocation to reach RUNNING and selects it.
    Closing the allocation form leaves the draft unchanged.
-4. Click **Start server**. Profiles are saved per host/project. Readiness requires
-   a health check and an authenticated model-ID check; startup errors and recent diagnostics
+4. Click **Start server**. Profiles are saved per host/project. RODE checks that
+   the engine and selected model are ready; startup errors and recent diagnostics
    appear in the server card's log.
 5. In chat, select **Claude Code · Anthropic**, then choose the ready server in
    **Agent settings → Model server** and start a new conversation.
+
+Ollama runs as a separate loopback instance, leaving an existing Ollama service
+alone. RODE disables cloud inference and model pruning in its instance, checks
+model availability and tool support, then preloads the selected model. It does
+not pull, create or delete model tags. CPU selection forces CPU execution; GPU
+selection requires the loaded model to use GPU memory. If the model pins
+`num_ctx` in its Modelfile, match that value in the profile or choose another tag.
+
+The Ollama gateway authenticates RODE clients, maps the API alias to the installed
+tag and caps `max_tokens` at the profile's output limit while streaming replies.
+Only Messages and model-discovery routes are exposed through this gateway.
+Ollama's underlying loopback API has no native authentication, so local access on
+the execution machine follows Ollama's own trust model.
 
 For a Slurm target, the native worker runs through `srun --jobid=… --overlap`
 and reapplies the captured project sandbox policy on compute. It preserves Slurm's

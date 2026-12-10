@@ -10,7 +10,8 @@ pub const INFO_FORMAT: u32 = 1;
 /// Maximum discovery response size.
 pub const MAX_INFO: usize = 16 * 1024;
 /// Maximum executable size accepted by deployment and identity checks.
-pub const MAX_EXECUTABLE: u64 = 24 * 1024 * 1024;
+// The native HTTP gateway is included in headless helpers as well as the desktop.
+pub const MAX_EXECUTABLE: u64 = 32 * 1024 * 1024;
 /// Required host functionality; additive capabilities remain compatible.
 pub const CAPABILITIES: &[&str] = &[
     "files",

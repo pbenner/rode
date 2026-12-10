@@ -43,7 +43,10 @@ impl Endpoint {
         let model = &self.profile.model_id;
         env.insert("ANTHROPIC_BASE_URL".into(), self.url.clone());
         env.insert("ANTHROPIC_API_KEY".into(), self.key.clone());
-        if self.profile.backend == inference::Backend::Vllm {
+        if matches!(
+            self.profile.backend,
+            inference::Backend::Vllm | inference::Backend::Ollama
+        ) {
             env.insert("ANTHROPIC_AUTH_TOKEN".into(), self.key.clone());
         }
         env.insert("ANTHROPIC_MODEL".into(), model.clone());
@@ -112,7 +115,7 @@ impl Client {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         session.send(&serde_json::to_value(Command::Start {
-            profile: profile.clone(),
+            profile: Box::new(profile.clone()),
             key: key.clone(),
         })?)?;
         Ok(Self {
