@@ -36,14 +36,15 @@ impl EditorApp {
             .iter()
             .filter(|job| job.allocated() && job.gpus.is_none())
             .count();
-        ui.strong(format!(
-            "{allocated} GPUs allocated{}",
-            if unknown > 0 {
-                format!(" · {unknown} allocations have unknown GPU counts")
-            } else {
-                String::new()
-            }
-        ));
+        ui.strong(if unknown > 0 && allocated == 0 {
+            "Allocated GPU counts unavailable".into()
+        } else if unknown > 0 {
+            format!(
+                "{allocated} GPUs confirmed allocated · {unknown} GPU allocation counts unavailable"
+            )
+        } else {
+            format!("{allocated} GPUs allocated")
+        });
         ui.label(
             palette.tag(
                 "Scheduler allocations, not GPU utilization. Pending GPU requests are separate.",
@@ -102,17 +103,25 @@ impl EditorApp {
                             }));
                         }
                     }
-                    ui.label(format!(
-                        "{} GPUs {}",
+                    let confirmed = job.allocated() && job.gpus.is_some();
+                    let count = if confirmed {
                         job.gpus
-                            .map(|n| n.to_string())
-                            .unwrap_or_else(|| "?".into()),
-                        if job.allocated() {
-                            "allocated"
-                        } else {
-                            "requested"
-                        }
-                    ));
+                    } else {
+                        job.requested_gpus
+                    };
+                    let text = format!(
+                        "{} {} {}",
+                        count.map(|n| n.to_string()).unwrap_or_else(|| "?".into()),
+                        if count == Some(1) { "GPU" } else { "GPUs" },
+                        if confirmed { "allocated" } else { "requested" }
+                    );
+                    let label = ui.label(&text);
+                    ui_probe::value(ui, &format!("slurm-job-gpus:{}", job.id), &label, &text);
+                    if job.allocated() && !confirmed {
+                        label.on_hover_text(
+                            "Slurm's allocated GPU count is unavailable; showing its GPU request.",
+                        );
+                    }
                     let action = if job.state == "PENDING" {
                         "Cancel queued allocation"
                     } else {

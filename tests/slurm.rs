@@ -144,6 +144,12 @@ fn slurm_tres_counts_do_not_double_count_typed_gpu_resources() {
     for (tres, expected) in [
         ("cpu=16,gres/gpu=4,gres/gpu:a100=4", Some(4)),
         ("gres/gpu:a100=2,gres/gpu:h100=3", Some(5)),
+        ("gres/gpu:1", Some(1)),
+        ("gres/gpu:a100:2,gres/gpu:h100:3", Some(5)),
+        ("gres:gpu:a100:2", Some(2)),
+        ("gres/gpu", None),
+        ("gres:gpu", None),
+        ("gres/gpu::2", None),
         ("cpu=16,mem=64G", Some(0)),
         ("", None),
         ("N/A", None),
@@ -167,13 +173,131 @@ fn slurm_tres_counts_do_not_double_count_typed_gpu_resources() {
         assert!(!slurm::valid_id(id), "{id}");
     }
 }
+
+#[test]
+fn explicit_gpu_requests_remain_visible_without_gpu_accounting() {
+    for (state, accounting, per_job, expected) in [
+        (
+            "PENDING",
+            "cpu=1,mem=80G,node=1,billing=1",
+            "gres/gpu:1",
+            None,
+        ),
+        (
+            "RUNNING",
+            "cpu=1,mem=80G,node=1,billing=1",
+            "gres/gpu:1",
+            None,
+        ),
+        ("RUNNING", "cpu=1,gres/gpu=4", "gres/gpu:1", Some(4)),
+        ("PENDING", "cpu=1,gres/gpu=1", "gres/gpu:1", None),
+    ] {
+        let row = format!(
+            "14892|{state}|0:00|2:00:00|gpu-test|{accounting}|{per_job}|N/A|cpu=1|N/A|1|1|*|training|project"
+        );
+        let job = slurm::parse(&row).unwrap().jobs.remove(0);
+        assert_eq!(job.requested_gpus, Some(1));
+        assert_eq!(job.gpus, expected);
+        assert_eq!(job.name, "training|project");
+    }
+    for (scopes, nodes, tasks, sockets, expected) in [
+        (
+            ["N/A", "gres/gpu:a100:2", "cpu=1", "N/A"],
+            "3",
+            "3",
+            "*",
+            Some(6),
+        ),
+        (
+            ["N/A", "gres:gpu:a100:2", "cpu=1", "N/A"],
+            "3",
+            "3",
+            "*",
+            Some(6),
+        ),
+        (
+            ["N/A", "N/A", "cpu=1,gres/gpu:2", "N/A"],
+            "1",
+            "4",
+            "*",
+            Some(8),
+        ),
+        (
+            ["N/A", "N/A", "cpu=1", "gres/gpu:2"],
+            "3",
+            "3",
+            "2",
+            Some(12),
+        ),
+        (
+            ["gres/gpu:8", "gres/gpu:4", "gres/gpu:2", "N/A"],
+            "2",
+            "4",
+            "*",
+            Some(8),
+        ),
+        (
+            ["gres/gpu:a100:1", "gres/gpu:h100:2", "cpu=1", "N/A"],
+            "3",
+            "3",
+            "*",
+            Some(7),
+        ),
+        (
+            [
+                "gres/gpu:8",
+                "gres/gpu:a100:2,gres/gpu:h100:1",
+                "cpu=1",
+                "N/A",
+            ],
+            "3",
+            "3",
+            "*",
+            Some(9),
+        ),
+        (["N/A", "N/A", "cpu=1", "N/A"], "1", "N/A", "*", Some(0)),
+        (
+            ["N/A", "gres/gpu:2", "cpu=1", "N/A"],
+            "N/A",
+            "N/A",
+            "*",
+            None,
+        ),
+        (["N/A", "N/A", "cpu=1", "gres/gpu:2"], "3", "3", "*", None),
+        (["gres/gpu:bad", "N/A", "cpu=1", "N/A"], "1", "1", "*", None),
+        (
+            ["N/A", "gres/gpu:18446744073709551615", "cpu=1", "N/A"],
+            "2",
+            "2",
+            "*",
+            None,
+        ),
+    ] {
+        let row = format!(
+            "42|PENDING|0:00|2:00:00|(Resources)|cpu=1|{}|{nodes}|{tasks}|{sockets}|training",
+            scopes.join("|")
+        );
+        let job = slurm::parse(&row).unwrap().jobs.remove(0);
+        assert_eq!(job.requested_gpus, expected, "{row}");
+        assert_eq!(job.gpus, None);
+    }
+}
 #[test]
 fn native_and_remote_slurm_queries_and_releases_use_exact_owned_allocations() {
     let root = tempfile::tempdir().unwrap();
     let queue = root.path().join("queue");
     let cancel = root.path().join("cancel");
     let log = root.path().join("cancelled");
-    fs::write(&queue,"#!/usr/bin/python3\nimport os,sys\nassert 'SLURM_CLUSTERS' not in os.environ\nassert 'SQUEUE_STATES' not in os.environ\nassert sys.argv[sys.argv.index('--user')+1]==str(os.geteuid())\nassert '--local' in sys.argv\nprint('12|RUNNING|2:30|1:00:00|gpu01|cpu=16,gres/gpu=4,gres/gpu:a100=4|training')\nprint('13|PENDING|0:00|2:00:00|(Resources)|gres/gpu=8|waiting')\n").unwrap();
+    fs::write(&queue, r#"#!/usr/bin/python3
+import os,sys
+assert 'SLURM_CLUSTERS' not in os.environ
+assert 'SQUEUE_STATES' not in os.environ
+assert sys.argv[sys.argv.index('--user')+1] == str(os.geteuid())
+assert '--local' in sys.argv
+assert 'tres-per-job:0|' in sys.argv[sys.argv.index('--Format')+1]
+print('12|RUNNING|2:30|1:00:00|gpu01|cpu=16,gres/gpu=4,gres/gpu:a100=4|gres/gpu:4|N/A|cpu=16|N/A|1|1|*|training')
+print('13|PENDING|0:00|2:00:00|(Resources)|cpu=1,mem=80G,node=1|gres/gpu:8|N/A|cpu=1|N/A|1|1|*|waiting')
+"#).unwrap();
     fs::write(&cancel,format!("#!/usr/bin/python3\nimport os,sys,json\nassert 'SCANCEL_SIGNAL' not in os.environ\nassert 'SLURM_CLUSTERS' not in os.environ\nassert sys.argv[1:4]==['--user',str(os.geteuid()),'--']\nassert sys.argv[4] in ('12','13')\nopen({:?},'w').write(json.dumps(sys.argv[1:]))\n",log.to_str().unwrap())).unwrap();
     for path in [&queue, &cancel] {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -190,6 +314,9 @@ fn native_and_remote_slurm_queries_and_releases_use_exact_owned_allocations() {
             panic!()
         };
         assert_eq!(snapshot.jobs[0].gpus, Some(4));
+        assert_eq!(snapshot.jobs[0].requested_gpus, Some(4));
+        assert_eq!(snapshot.jobs[1].gpus, None);
+        assert_eq!(snapshot.jobs[1].requested_gpus, Some(8));
         assert!(snapshot.jobs[0].allocated());
         assert!(!snapshot.jobs[1].allocated());
         if let Some(previous) = previous {

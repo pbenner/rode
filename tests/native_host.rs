@@ -768,7 +768,8 @@ fn slurm_host_queries_and_releases_work_without_a_project_context() {
     let cancel = root.path().join("scancel");
     let cancelled = root.path().join("cancelled");
     let name = rode::slurm::owner_name("s-0123456789abcdef0123456789abcdef");
-    let record = format!("4242|RUNNING|7:51|7:52:09|gpu-test|cpu=1,mem=300G|{name}");
+    let record =
+        format!("4242|RUNNING|7:51|7:52:09|gpu-test|cpu=1,mem=300G|N/A|N/A|cpu=1|N/A|1|1|*|{name}");
     executable(
         &queue,
         &format!(

@@ -24,6 +24,10 @@ previous figures with a warning. Overview failures do not disable allocation con
 4. In a terminal, open **New terminal**, choose the running job as the execution target, then select **Sandboxed** or **Outside sandbox**. This creates a new shell step; it does not move or restart an existing shell. In a notebook, open **Kernel settings → Execution target**; in the debugger use **Execution target**. **Project host** is the default. Pending jobs are visible but disabled. Ordinary running jobs created outside RODE can also be selected; arrays and heterogeneous jobs are not execution targets in this version.
 5. Use **Cancel allocation** in Slurm when finished. Confirming releases the allocation and its steps, including shells, kernels and debugging work using it.
 
+GPU requests are read from Slurm's explicit request fields, including per-node
+GRES. If GPU accounting is unavailable, the job card shows its requested GPUs
+and the allocation summary marks the actual count as unknown.
+
 **Keep after disconnect** is off by default. Enable it in the form or allocation card to retain the allocation after closing RODE or losing SSH. This is independent of terminal **Persist**, notebook **Persist kernel** and debugger **Persist debugger**. To retain compute work across a disconnect, both its allocation and its consumer must persist. A persistent shell or kernel cannot keep a released or expired allocation alive. Slurm cancellation or expiry also ends RODE's allocation owner and removes its session, even with **Keep after disconnect** enabled.
 
 Terminal steps use `srun --jobid=… --overlap --pty`; notebook, debugger and model steps use noninteractive `srun --jobid=… --overlap`. They share the allocation's resources, including GPU memory. Slurm supplies job identity and device visibility; RODE does not synthesize these from queue output. For example, inspect a terminal step with:

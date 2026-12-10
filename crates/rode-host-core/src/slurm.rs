@@ -3,9 +3,11 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, process::Command, time::Duration};
 mod allocation;
+mod gpus;
 mod overview;
 mod target;
 pub use allocation::{Allocation, Launch};
+pub use gpus::count as gpu_count;
 pub use overview::{Capacity, JobCounts, Overview, Partition, Usage, overview};
 pub use target::Target;
 /// Stable scheduler name for a resource-owner session. Consumers retain their
@@ -28,12 +30,15 @@ pub struct Job {
     pub remaining: String,
     /// Assigned or pending node-list text.
     pub nodes: String,
-    /// Allocated trackable resources string from `squeue`.
+    /// Accounting TRES from `squeue`: allocated when active, requested while pending.
     pub tres: String,
     /// Allocation's display name.
     pub name: String,
     /// Allocated GPU count when known; `None` means unavailable, not zero.
     pub gpus: Option<u64>,
+    /// GPU request from the scheduler's explicit per-job/node/task/socket fields.
+    #[serde(default)]
+    pub requested_gpus: Option<u64>,
 }
 impl Job {
     /// Return whether the scheduler state still holds or is configuring an allocation.
@@ -68,44 +73,44 @@ pub fn valid_id(id: &str) -> bool {
         && parts.next().is_none_or(numeric)
         && parts.next().is_none()
 }
-/// Read allocated GPU counts from TRES, preferring the generic total over typed subtotals to
-/// avoid double counting.
-pub fn gpu_count(tres: &str) -> Option<u64> {
-    if tres.trim().is_empty() || matches!(tres.trim(), "N/A" | "(null)" | "None") {
-        return None;
-    }
-    let mut typed = 0u64;
-    let mut generic = None;
-    for token in tres.split(',') {
-        if let Some((key, value)) = token.trim().split_once('=') {
-            if key == "gres/gpu" {
-                generic = Some(value.parse().ok()?);
-            } else if key.starts_with("gres/gpu:") {
-                typed = typed.checked_add(value.parse().ok()?)?;
-            }
-        }
-    }
-    generic.or(Some(typed))
-}
 /// Parse the controlled pipe-delimited `squeue` output format with bounded records.
 pub fn parse(text: &str) -> Result<Snapshot> {
     let mut jobs = vec![];
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let fields: Vec<_> = line.splitn(7, '|').map(str::trim).collect();
+        let fields: Vec<_> = line.splitn(14, '|').map(str::trim).collect();
         ensure!(
-            fields.len() == 7 && valid_id(fields[0]),
+            fields.len() == 14 && valid_id(fields[0]),
             "Slurm returned an unsupported job record"
         );
-        jobs.push(Job {
+        let mut job = Job {
             id: fields[0].into(),
             state: fields[1].into(),
             elapsed: fields[2].into(),
             remaining: fields[3].into(),
             nodes: fields[4].into(),
             tres: fields[5].into(),
-            name: fields[6].into(),
+            name: fields[13].into(),
             gpus: gpu_count(fields[5]),
-        });
+            requested_gpus: gpus::requested(
+                [fields[6], fields[7], fields[8], fields[9]],
+                fields[10],
+                fields[11],
+                fields[12],
+            ),
+        };
+        if !job.allocated() {
+            job.requested_gpus = match (job.requested_gpus, job.gpus) {
+                (Some(explicit), Some(accounting)) => Some(explicit.max(accounting)),
+                (None, Some(n)) if n > 0 => Some(n),
+                (request, _) => request,
+            };
+        }
+        // Some clusters do not include GPUs in AccountingStorageTRES. An
+        // omitted entry must not contradict a positive or unknown GPU request.
+        if !job.allocated() || (job.gpus == Some(0) && job.requested_gpus != Some(0)) {
+            job.gpus = None;
+        }
+        jobs.push(job);
         ensure!(
             jobs.len() <= 512,
             "More than 512 Slurm jobs; use squeue in the terminal to inspect them all"
@@ -149,7 +154,11 @@ pub fn snapshot(root: &Path, queue: &str) -> Result<Snapshot> {
         "--user",
         &unsafe { libc::geteuid() }.to_string(),
         "--Format",
-        "JobID:0|,State:0|,TimeUsed:0|,TimeLeft:0|,NodeList:0|,tres-alloc:0|,Name:0",
+        concat!(
+            "JobID:0|,State:0|,TimeUsed:0|,TimeLeft:0|,NodeList:0|,tres-alloc:0|,",
+            "tres-per-job:0|,tres-per-node:0|,tres-per-task:0|,tres-per-socket:0|,",
+            "NumNodes:0|,NumTasks:0|,Sockets:0|,Name:0"
+        ),
     ]);
     let text=crate::project::run(cmd,vec![],Duration::from_secs(15)).context("Cannot query Slurm. Configure the squeue executable or a wrapper that loads your site's Slurm environment.")?.checked()?;
     parse(&text)

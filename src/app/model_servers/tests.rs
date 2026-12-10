@@ -35,7 +35,8 @@ fn a_new_model_allocation_waits_for_its_exact_owner_without_changing_the_profile
                 elapsed: "0:00".into(),
                 remaining: "1:00:00".into(),
                 tres: "cpu=1".into(),
-                gpus: Some(0),
+                gpus: (state == "RUNNING").then_some(0),
+                requested_gpus: Some(0),
             }],
             warning: String::new(),
         });

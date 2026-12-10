@@ -170,6 +170,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             assert "--gpus=2" in args and "--time=2:00:00" in args and "--mem=80G" in args, args
             ui.control("slurm-job:4242:PENDING")
             ui.control("slurm-job-status:4242:PENDING")
+            ui.value("slurm-job-gpus:4242", "2 GPUs requested")
             screenshot(window, "pending.png")
             (state / "grant").touch()
             ui.wait(
@@ -179,7 +180,18 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             )
             ui.control("slurm-job:4242:RUNNING")
             ui.control("slurm-job-status:4242:RUNNING")
+            ui.value("slurm-job-gpus:4242", "2 GPUs allocated")
             screenshot(window, "active.png")
+            # GPU requests remain visible when the cluster does not account for GPUs.
+            (state / "gpu-accounting-omitted").touch()
+            ui.hint("Refresh")
+            key("Return")
+            ui.value("slurm-job-gpus:4242", "2 GPUs requested")
+            screenshot(window, "gpu-request-without-accounting.png")
+            (state / "gpu-accounting-omitted").unlink()
+            ui.hint("Refresh")
+            key("Return")
+            ui.value("slurm-job-gpus:4242", "2 GPUs allocated")
             theme("phosphor", ui=ui)
             ui.control("slurm-job:4242:RUNNING")
             screenshot(window, "active-phosphor.png")

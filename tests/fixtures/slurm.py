@@ -173,8 +173,42 @@ def run():
                 assert sys.argv[sys.argv.index("--jobs") + 1] == job["id"]
                 print(f"{job['id']}|{job['state']}|{job['name']}")
             else:
+                options = job.get("args", ["--gpus=2"])
+
+                def option(name, default):
+                    return next(
+                        (
+                            value.split("=", 1)[1]
+                            for value in options
+                            if value.startswith(name + "=")
+                        ),
+                        default,
+                    )
+
+                total = option("--gpus", "0")
+                gres = option("--gres", "")
+                per_job = "gres/gpu:" + total if total != "0" else "N/A"
+                per_node = (
+                    ",".join("gres/" + resource for resource in gres.split(",")) if gres else "N/A"
+                )
+                nodes = option("--nodes", "1")
+                accounting = "cpu=4,mem=80G,node=1"
+                if job["state"] == "RUNNING" and not (state / "gpu-accounting-omitted").exists():
+                    gpu_count = (
+                        sum(
+                            int(resource.rsplit(":", 1)[1])
+                            for resource in gres.split(",")
+                            if resource.startswith("gpu:")
+                        )
+                        * int(nodes)
+                        if gres
+                        else int(total)
+                    )
+                    if gpu_count:
+                        accounting += f",gres/gpu={gpu_count}"
                 print(
-                    f"{job['id']}|{job['state']}|0:00|1:00:00|gpu-test|cpu=4,gres/gpu=2|{job['name']}"
+                    f"{job['id']}|{job['state']}|0:00|1:00:00|gpu-test|{accounting}|"
+                    f"{per_job}|{per_node}|cpu=4|N/A|{nodes}|{nodes}|*|{job['name']}"
                 )
         return 0
     if program == "sinfo":

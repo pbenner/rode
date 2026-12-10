@@ -77,8 +77,8 @@ def run():
             queue,
             "from pathlib import Path\n"
             f"if not Path({str(released)!r}).exists():\n"
-            " print('42|RUNNING|2:30|1:00:00|gpu01|cpu=16,gres/gpu=4,gres/gpu:a100=4|training')\n"
-            "print('43|PENDING|0:00|2:00:00|(Resources)|gres/gpu=8|waiting')\n",
+            " print('42|RUNNING|2:30|1:00:00|gpu01|cpu=16,gres/gpu=4,gres/gpu:a100=4|gres/gpu:4|N/A|cpu=16|N/A|1|1|*|training')\n"
+            "print('43|PENDING|0:00|2:00:00|(Resources)|gres/gpu=8|gres/gpu:8|N/A|cpu=1|N/A|1|1|*|waiting')\n",
         )
         cancel = tools / "scancel"
         write_python_launcher(

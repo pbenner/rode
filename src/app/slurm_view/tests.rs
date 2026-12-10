@@ -20,9 +20,54 @@ fn queue_job(name: &str, state: &str) -> slurm::Snapshot {
             elapsed: "0:00".into(),
             remaining: "1:00:00".into(),
             tres: "cpu=1,gres/gpu=1".into(),
-            gpus: Some(1),
+            gpus: (state != "PENDING").then_some(1),
+            requested_gpus: Some(1),
         }],
         warning: String::new(),
+    }
+}
+
+#[test]
+fn gpu_labels_distinguish_queued_requests_and_missing_allocation_counts() {
+    for (state, allocated, label) in [
+        ("PENDING", None, "1 GPU requested"),
+        ("RUNNING", None, "1 GPU requested"),
+        ("RUNNING", Some(3), "3 GPUs allocated"),
+    ] {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        let mut snapshot = queue_job("training", state);
+        snapshot.jobs[0].gpus = allocated;
+        app.slurm.snapshot = Some(snapshot);
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1380., 900.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.slurm_allocations_ui(ui, ctx));
+            },
+        );
+        let labels = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    Some(text.galley.text())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert!(labels.contains(&label), "{state}/{allocated:?}: {labels:?}");
+        if state == "RUNNING" && allocated.is_none() {
+            assert!(labels.contains(&"Allocated GPU counts unavailable"));
+            assert!(!labels.iter().any(|label| label.starts_with("0 GPUs")));
+        }
     }
 }
 
@@ -212,6 +257,7 @@ fn owned_allocations_offer_confirmed_cancellation_while_the_queue_is_busy() {
                     tres: "cpu=1".into(),
                     name: slurm::owner_name("s-owner"),
                     gpus: Some(0),
+                    requested_gpus: Some(0),
                 }],
                 warning: String::new(),
             });
