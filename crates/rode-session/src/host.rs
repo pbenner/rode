@@ -243,6 +243,7 @@ impl Gateway {
                                 request: project::Request::Sessions { .. }
                                     | project::Request::Monitor { .. }
                                     | project::Request::Slurm { .. }
+                                    | project::Request::SlurmOverview { .. }
                             }
                     ),
                     "This operation requires a prepared project context"
@@ -263,6 +264,7 @@ impl Gateway {
                                 request: project::Request::Sessions { .. }
                                     | project::Request::Monitor { .. }
                                     | project::Request::Slurm { .. }
+                                    | project::Request::SlurmOverview { .. }
                             }
                     ),
                     "Use the explicit host administration operation"

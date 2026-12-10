@@ -339,7 +339,13 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
     ) {
         return;
     }
-    for slurm in [false, true] {
+    use rode_runtime_core::inference::{Backend, Vllm};
+    for (backend, slurm) in [
+        (Backend::Colibri, false),
+        (Backend::Colibri, true),
+        (Backend::Vllm, false),
+        (Backend::Vllm, true),
+    ] {
         let mut fixture = Fixture::new();
         let root = fixture.root.path().to_str().unwrap().to_string();
         let model = fixture.root.path().join("model");
@@ -387,10 +393,17 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
                 "--inference-worker".into(),
             ],
         };
+        let model_id = format!("fixture-{}", backend.label().to_lowercase());
         let profile = rode_runtime_core::inference::Profile {
+            backend,
+            vllm: Vllm {
+                tool_parser: "hermes".into(),
+                tensor_parallel: if slurm { 2 } else { 1 },
+                ..Default::default()
+            },
             executable: executable.to_string_lossy().into(),
             model: model.to_string_lossy().into(),
-            model_id: "fixture-colibri".into(),
+            model_id: model_id.clone(),
             gpu: slurm,
             ..Default::default()
         };
@@ -448,6 +461,14 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             assert_eq!(worker["job"], "4242");
             assert_eq!(worker["visible"], "0,1");
         }
+        if backend == Backend::Vllm {
+            assert_eq!(worker["backend"], "vllm");
+            assert_eq!(worker["args"]["tool_call_parser"], "hermes");
+            assert_eq!(
+                worker["args"]["tensor_parallel_size"],
+                if slurm { 2 } else { 1 }
+            );
+        }
         let id = rode_session::new_id().unwrap();
         let agent = rode_agent_core::service::Spec {
             id: id.clone(),
@@ -503,8 +524,9 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             &fs::read(fixture.root.path().join("model-agent-used.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(used["model"], "fixture-colibri");
+        assert_eq!(used["model"], model_id);
         assert_eq!(used["context"], "32768");
+        assert_eq!(used["auth_token_present"], backend == Backend::Vllm);
         drop(view);
         until(|| {
             fixture
@@ -532,6 +554,9 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             !std::path::Path::new(&format!("/proc/{}", worker["pid"])).exists(),
             "Model subprocess survived its final owner"
         );
+        if let Some(pid) = worker["child_pid"].as_u64() {
+            until(|| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+        }
     }
     // Startup errors and cancellation while loading must reap the owned process,
     // without waiting for health readiness or touching the allocation itself.
@@ -586,14 +611,20 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
 }
 
 #[test]
-fn unavailable_colibri_fails_cleanly_on_project_and_compute_hosts_without_starting_an_agent() {
+fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting_an_agent() {
     use std::os::unix::fs::PermissionsExt;
     if model_helper_fixture(
-        "unavailable_colibri_fails_cleanly_on_project_and_compute_hosts_without_starting_an_agent",
+        "unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting_an_agent",
     ) {
         return;
     }
-    for slurm in [false, true] {
+    use rode_runtime_core::inference::{Backend, Vllm};
+    for (backend, slurm) in [
+        (Backend::Colibri, false),
+        (Backend::Colibri, true),
+        (Backend::Vllm, false),
+        (Backend::Vllm, true),
+    ] {
         for failure in [
             "missing-name",
             "missing-path",
@@ -605,12 +636,12 @@ fn unavailable_colibri_fails_cleanly_on_project_and_compute_hosts_without_starti
             let root = fixture.root.path().to_str().unwrap().to_string();
             let model = fixture.root.path().join("model");
             fs::create_dir(&model).unwrap();
-            let executable = fixture.root.path().join("colibri-not-installed");
+            let executable = fixture.root.path().join("model-not-installed");
             if ["permissions", "interpreter", "installation"].contains(&failure) {
                 let code = if failure == "interpreter" {
                     "#!/rode-nonexistent-python\n"
                 } else {
-                    "#!/bin/sh\nprintf 'ModuleNotFoundError: colibri_fixture_dependency\n' >&2\nexit 1\n"
+                    "#!/bin/sh\nprintf 'ModuleNotFoundError: model_fixture_dependency\n' >&2\nexit 1\n"
                 };
                 fs::write(&executable, code).unwrap();
                 fs::set_permissions(
@@ -661,8 +692,13 @@ fn unavailable_colibri_fails_cleanly_on_project_and_compute_hosts_without_starti
             let info = fixture.create_target(
                 Start::Inference {
                     profile: rode_runtime_core::inference::Profile {
+                        backend,
+                        vllm: Vllm {
+                            tool_parser: "hermes".into(),
+                            ..Default::default()
+                        },
                         executable: if failure == "missing-name" {
-                            "rode-colibri-absence-fixture-c12a7f".into()
+                            "rode-model-absence-fixture-c12a7f".into()
                         } else {
                             executable.to_string_lossy().into()
                         },
@@ -685,11 +721,18 @@ fn unavailable_colibri_fails_cleanly_on_project_and_compute_hosts_without_starti
             assert_eq!(state.info.status, "Failed", "{failure}: {}", state.error);
             assert!(!state.info.busy, "{failure}");
             let expected = match failure {
-                "permissions" => "Check executable permissions",
-                "installation" => "Colibri failed before becoming ready",
-                _ => "Install Colibri there or select its full executable path",
+                "permissions" => "Check executable permissions".into(),
+                "installation" => format!("{} failed before becoming ready", backend.label()),
+                _ => format!(
+                    "Install {} there or select its full executable path",
+                    backend.label()
+                ),
             };
-            assert!(state.error.contains(expected), "{failure}: {}", state.error);
+            assert!(
+                state.error.contains(&expected),
+                "{failure}: {}",
+                state.error
+            );
             if failure == "installation" {
                 assert!(
                     state
@@ -697,7 +740,7 @@ fn unavailable_colibri_fails_cleanly_on_project_and_compute_hosts_without_starti
                         .as_ref()
                         .unwrap()
                         .logs
-                        .contains("ModuleNotFoundError: colibri_fixture_dependency"),
+                        .contains("ModuleNotFoundError: model_fixture_dependency"),
                     "Startup diagnostics were lost"
                 );
             }

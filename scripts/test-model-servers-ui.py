@@ -21,7 +21,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
     tools.mkdir(parents=True)
     model = root / "model"
     model.mkdir()
-    for name in ["salloc", "squeue", "srun", "scancel"]:
+    for name in ["salloc", "squeue", "srun", "scancel", "sinfo"]:
         shutil.copy2(ROOT / "tests/fixtures/slurm.py", tools / name)
         (tools / name).chmod(0o700)
     (root / "slurm-state").mkdir()
@@ -31,7 +31,13 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
     program = tools / "model-peer"
     shutil.copy2(ROOT / "tests/fixtures/model_server.py", program)
     program.chmod(0o700)
-    environment = fixture_environment(base, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+    # The peer records visibility without accessing devices. Give GPU profiles a
+    # deterministic inherited set; CPU vLLM must hide it only in its child.
+    environment = fixture_environment(
+        base,
+        PATH=str(tools) + os.pathsep + os.environ["PATH"],
+        CUDA_VISIBLE_DEVICES="0,1",
+    )
 
     def rpc(action):
         result = subprocess.run(
@@ -53,13 +59,30 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.command("Models: Manage model servers")
         ui.absent("slurm-new")
         # Direct CPU and GPU choices are independent of any scheduler target.
-        for processor, flag in [("cpu", "none"), ("gpu", "auto")]:
+        for backend, processor, flag in [
+            ("colibri", "cpu", "none"),
+            ("colibri", "gpu", "auto"),
+            ("vllm", "cpu", "none"),
+            ("vllm", "gpu", "auto"),
+        ]:
             ui.click("model-server-new")
-            ui.edit("model-profile-name", "Direct " + processor)
+            ui.click("model-backend")
+            ui.click("model-backend-" + backend)
+            ui.edit("model-profile-name", "Direct " + backend + " " + processor)
             ui.edit("model-program", str(program))
             ui.edit("model-folder", str(model))
-            ui.edit("model-id", "direct-" + processor)
+            ui.edit("model-id", "direct-" + backend + "-" + processor)
             ui.click("model-device-" + processor)
+            if backend == "vllm":
+                ui.edit("model-vllm-tool-parser", "hermes")
+                ui.click("model-vllm-settings")
+                ui.scroll_to_control("model-vllm-reasoning-parser", over="model-vllm-settings")
+                ui.edit("model-vllm-reasoning-parser", "deepseek_r1")
+                screenshot(ui.window, "vllm-" + processor + "-form.png")
+                ui.scroll_to_control(
+                    "model-vllm-settings", over="model-vllm-reasoning-parser", direction="up"
+                )
+                ui.click("model-vllm-settings")
             ui.value("model-target-value", "host")
             ui.click("model-server-start")
             ui.control("model-server-status:Ready")
@@ -67,12 +90,26 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
             assert direct.get("target") is None, direct
             worker = json.loads((model / "worker.json").read_text())
             assert worker["job"] is None and worker["gpu"] == flag, worker
+            assert worker["backend"] == backend, worker
+            if backend == "vllm":
+                assert worker["visible"] == ("" if processor == "cpu" else "0,1"), worker
+                assert worker["args"]["tool_call_parser"] == "hermes", worker
+                assert worker["args"]["reasoning_parser"] == "deepseek_r1", worker
             ui.click("model-server-stop:" + direct["id"])
             ui.click("model-server-stop-confirm")
             ui.wait(lambda: not rpc("runtimes"), "Direct server did not stop")
             ui.wait(lambda: not Path(f"/proc/{worker['pid']}").exists(), "Direct worker survived")
+            if worker["child_pid"]:
+                ui.wait(
+                    lambda: not Path(f"/proc/{worker['child_pid']}").exists(), "GPU rank survived"
+                )
+            ui.click("model-server-dismiss:" + direct["id"])
+            ui.absent("model-server-dismiss:" + direct["id"])
         (model / "worker.json").unlink()
         ui.command("Slurm: Manage allocations")
+        # Discovery inserts the capacity overview above the allocation rows.
+        # Observe its final layout before clicking a row that can move during loading.
+        ui.value("slurm-overview-queued", "12")
         ui.click("model-server-for-job:4242")
         ui.absent("slurm-new")
         ui.edit("model-profile-name", "Qwen fixture")
@@ -206,6 +243,9 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.click("model-server-dismiss:" + server["id"])
         ui.absent("model-server-dismiss:" + server["id"])
         ui.click("model-server-new")
+        ui.click("model-backend")
+        ui.click("model-backend-vllm")
+        ui.edit("model-vllm-tool-parser", "hermes")
         ui.edit("model-profile-name", "New allocation model")
         ui.edit("model-program", str(program))
         ui.edit("model-folder", str(model))
@@ -238,6 +278,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         assert allocated["target"]["id"] == "4242", allocated
         worker = json.loads((model / "worker.json").read_text())
         assert worker["job"] == "4242" and worker["gpu"] == "none", worker
+        assert worker["backend"] == "vllm", worker
         screenshot(ui.window, "new-allocation-model.png")
         ui.click("model-server-stop:" + allocated["id"])
         ui.click("model-server-stop-confirm")
@@ -252,5 +293,5 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.click("session-confirm")
         ui.wait(lambda: not (root / "slurm-state/job.json").exists(), "Allocation did not cancel")
     print(
-        "Model servers: direct CPU/GPU, new and existing allocations, missing Colibri, profile repair, streamed chat, log reattachment and independent shutdown passed."
+        "Model servers: Colibri/vLLM, direct CPU/GPU, new and existing allocations, profile repair, streamed chat, log reattachment and independent shutdown passed."
     )

@@ -22,6 +22,7 @@ pub const CAPABILITIES: &[&str] = &[
     "sessions",
     // Scheduler discovery and confirmed release are host administration, outside project contexts.
     "host_slurm",
+    "slurm_overview",
     "native_landlock",
     // Resolver targets, login profiles and command lookup defaults must match
     // the desktop's path controls, even when an older helper is preinstalled.

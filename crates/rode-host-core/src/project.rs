@@ -89,6 +89,15 @@ pub enum Request<S = serde_json::Value> {
         /// Exact allocation identifier to cancel; `None` requests a snapshot.
         cancel: Option<String>,
     },
+    /// Aggregate visible scheduler load without returning other users' job details.
+    SlurmOverview {
+        /// Working directory on the scheduler host.
+        root: String,
+        /// Installed squeue executable or site wrapper.
+        queue: String,
+        /// Installed sinfo executable or site wrapper.
+        info: String,
+    },
     /// Execute an explicit Git argument vector.
     Git {
         /// Repository working directory on the project host.
@@ -177,6 +186,8 @@ pub enum Response<S = serde_json::Value> {
     Sessions(S),
     /// User-owned scheduler allocation snapshot.
     Slurm(crate::slurm::Snapshot),
+    /// Visible scheduler pressure and capacity, independent of personal allocations.
+    SlurmOverview(crate::slurm::Overview),
     /// Explicit command output, including cancellation commands.
     Command(Output),
     /// Sanitized command result from an operation-scoped HTTPS authentication retry.
@@ -404,6 +415,9 @@ pub fn local<S, R>(request: &Request<S>) -> Result<Response<R>> {
             root, invocation,
         )?)),
         Request::Sessions { .. } => bail!("Session control must be dispatched by the host service"),
+        Request::SlurmOverview { root, queue, info } => Ok(Response::SlurmOverview(
+            crate::slurm::overview(&crate::files::expand_home(root), queue, info)?,
+        )),
         Request::Slurm {
             root,
             queue,

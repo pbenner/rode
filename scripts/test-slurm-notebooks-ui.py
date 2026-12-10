@@ -48,7 +48,7 @@ with fixture_directory(prefix="rode-slurm-notebook-ui-") as base:
     tools.mkdir(parents=True)
     python = Path(os.environ["RODE_TEST_JUPYTER"]).absolute()
     (root / ".venv").symlink_to(python.parent.parent)
-    for name in ["salloc", "srun", "squeue", "scancel"]:
+    for name in ["salloc", "srun", "squeue", "scancel", "sinfo"]:
         shutil.copy2(ROOT / "tests/fixtures/slurm.py", tools / name)
         (tools / name).chmod(0o755)
     state = root / "slurm-state"

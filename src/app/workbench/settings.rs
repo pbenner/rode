@@ -700,6 +700,13 @@ impl EditorApp {
             },
         )
     }
+    pub(in crate::app) fn slurm_info_program(&self) -> String {
+        if self.workbench.prefs.slurm_info.trim().is_empty() {
+            "sinfo".into()
+        } else {
+            self.workbench.prefs.slurm_info.clone()
+        }
+    }
     /// Edit host-side Slurm executable/wrapper paths in the uncommitted project settings draft.
     pub(in crate::app) fn slurm_settings_ui(&mut self, ui: &mut egui::Ui) {
         crate::keyboard::collapsing(ui, "Slurm executable paths / wrappers", |ui| {
@@ -714,9 +721,16 @@ impl EditorApp {
                 "scancel executable",
                 layout::text_input(ui, &mut self.workbench.draft.slurm_cancel),
             ));
+            ui.label("sinfo (capacity overview)");
+            ui.add(crate::keyboard::named(
+                "sinfo executable",
+                layout::text_input(ui, &mut self.workbench.draft.slurm_info),
+            ));
             if crate::keyboard::button(ui, "Save Slurm settings").clicked() {
                 self.workbench.prefs.slurm_queue = self.workbench.draft.slurm_queue.trim().into();
                 self.workbench.prefs.slurm_cancel = self.workbench.draft.slurm_cancel.trim().into();
+                self.workbench.prefs.slurm_info = self.workbench.draft.slurm_info.trim().into();
+                self.slurm.overview.reset();
                 self.workbench.save_preferences();
             }
         });

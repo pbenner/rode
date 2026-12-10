@@ -772,7 +772,7 @@ fn slurm_host_queries_and_releases_work_without_a_project_context() {
     executable(
         &queue,
         &format!(
-            "#!/usr/bin/python3\nimport os,sys\nassert '--local' in sys.argv\nassert sys.argv[sys.argv.index('--user')+1] == str(os.geteuid())\nprint({record:?})\n"
+            "#!/usr/bin/python3\nimport os,sys\nassert '--local' in sys.argv\nif '--user' not in sys.argv:\n print('batch|PENDING|[0-1]')\n sys.exit(0)\nassert sys.argv[sys.argv.index('--user')+1] == str(os.geteuid())\nprint({record:?})\n"
         ),
     );
     executable(
@@ -807,6 +807,33 @@ fn slurm_host_queries_and_releases_work_without_a_project_context() {
     assert_eq!(snapshot.jobs[0].state, "RUNNING");
     assert_eq!(snapshot.jobs[0].name, name);
     assert_eq!(snapshot.jobs[0].gpus, Some(0));
+
+    let info = root.path().join("sinfo");
+    executable(
+        &info,
+        "#!/bin/sh\nprintf '%s\\n' 'batch|n1|2/6/0/8|mixed|gpu:2|gpu:1|up'\n",
+    );
+    let overview = FileRequest::Tool {
+        request: project::Request::SlurmOverview {
+            root: root.path().to_string_lossy().into(),
+            queue: queue.to_string_lossy().into(),
+            info: info.to_string_lossy().into(),
+        },
+    };
+    let Response::Completed { response } = gateway
+        .call(Operation::Run {
+            context: None,
+            request: overview.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("Expected scheduler overview")
+    };
+    let Some(project::Response::SlurmOverview(summary)) = response.tool else {
+        panic!("Expected scheduler overview")
+    };
+    assert_eq!(summary.jobs.unwrap().queued, 2);
+    assert_eq!(summary.capacity.unwrap().gpus.available, 1);
 
     // The host path retains fresh ownership checks before invoking cancellation.
     assert!(
@@ -843,6 +870,12 @@ fn slurm_host_queries_and_releases_work_without_a_project_context() {
             .is_err()
     );
     let plan = gateway.prepare(root.path(), Default::default());
+    assert!(
+        gateway
+            .run(&plan, overview)
+            .unwrap_err()
+            .contains("host administration")
+    );
     assert!(
         gateway
             .run(&plan, request(None))

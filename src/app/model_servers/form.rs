@@ -1,6 +1,28 @@
 //! Model profiles and host/processor selection, with the shared Slurm allocation form.
 use super::*;
 use crate::app::slurm_view::target_choices;
+use rode_runtime_core::inference::Backend;
+
+fn field(
+    ui: &mut egui::Ui,
+    compact: bool,
+    label: &str,
+    name: &str,
+    value: &mut String,
+    hint: &str,
+) {
+    layout::field_label(ui, label, compact);
+    let response = ui.add(crate::keyboard::named(
+        label,
+        crate::text_edit::TextEdit::singleline(value)
+            .hint_text(hint)
+            .desired_width(ui.available_width().max(1.))
+            .char_limit(4096),
+    ));
+    ui_probe::button(ui, name, &response);
+    ui_probe::value(ui, &format!("{name}-value"), &response, value);
+    ui.end_row();
+}
 
 impl EditorApp {
     pub(super) fn edit_model_server(&mut self, info: &Info) -> anyhow::Result<()> {
@@ -13,7 +35,13 @@ impl EditorApp {
             .workbench
             .model_profiles()
             .iter()
-            .find(|p| p.model_id == info.configuration)
+            .find(|p| p.name == info.name && p.model_id == info.configuration)
+            .or_else(|| {
+                self.workbench
+                    .model_profiles()
+                    .iter()
+                    .find(|p| p.model_id == info.configuration)
+            })
             .cloned()
             .unwrap_or_else(|| Profile {
                 name: info.name.clone(),
@@ -232,61 +260,158 @@ impl EditorApp {
                 ui_probe::button(ui, name, &button);
             }
         });
+        if self.models.draft.backend == Backend::Vllm && !self.models.draft.gpu {
+            ui.small("CPU mode requires a vLLM CPU build. It does not switch a GPU build to CPU.");
+        }
+    }
+    fn vllm_settings_ui(&mut self, ui: &mut egui::Ui) {
+        let response = crate::keyboard::collapsing(ui, "vLLM settings", |ui| {
+            let compact = ui.available_width() < 480.;
+            let settings = &mut self.models.draft.vllm;
+            egui::Grid::new("vllm-settings")
+                .num_columns(if compact { 1 } else { 2 })
+                .spacing([12., 6.])
+                .show(ui, |ui| {
+                    layout::field_label(ui, "Parallel ranks", compact);
+                    let ranks = ui.add(crate::keyboard::named(
+                        "Parallel ranks",
+                        egui::DragValue::new(&mut settings.tensor_parallel).range(1..=128),
+                    ));
+                    ui_probe::button(ui, "model-vllm-tensor-parallel", &ranks);
+                    ui.end_row();
+                    layout::field_label(ui, "GPU memory (%)", compact);
+                    ui.add(crate::keyboard::named(
+                        "GPU memory (%)",
+                        egui::DragValue::new(&mut settings.memory_percent).range(1..=100),
+                    ));
+                    ui.end_row();
+                    field(
+                        ui,
+                        compact,
+                        "Precision",
+                        "model-vllm-dtype",
+                        &mut settings.dtype,
+                        "auto, bfloat16, float16…",
+                    );
+                    field(
+                        ui,
+                        compact,
+                        "Reasoning parser",
+                        "model-vllm-reasoning-parser",
+                        &mut settings.reasoning_parser,
+                        "Optional; model-specific",
+                    );
+                });
+            ui.small("Parallel ranks stay on one node. For GPU execution on Slurm, reserve at least that many GPUs in the allocation.");
+        });
+        ui_probe::button(ui, "model-vllm-settings", &response.header_response);
     }
     pub(super) fn model_server_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
         layout::card(ui, palette, |ui| {
             ui.strong("Start model server");
-            ui.add(egui::Label::new("Colibri is optional. To use it, install it on the selected execution host and choose its executable and prepared model folder.").wrap());
+            ui.add(egui::Label::new("Install the selected engine on the execution host, then choose a model and where to run it.").wrap());
             let profiles = self.workbench.model_profiles().to_vec();
-            crate::keyboard::ComboBox::new("model-profile", "Saved model profile")
-                .selected_text(&self.models.draft.name)
-                .show_ui(ui, |ui| {
-                    for profile in profiles {
-                        if crate::keyboard::selectable_label(
-                            ui,
-                            profile == self.models.draft,
-                            &profile.name,
-                        )
-                        .clicked()
-                        {
-                            self.models.draft = profile;
+            ui.horizontal_wrapped(|ui| {
+                crate::keyboard::ComboBox::new("model-profile", "Saved model profile")
+                    .selected_text(&self.models.draft.name)
+                    .show_ui(ui, |ui| {
+                        for profile in profiles {
+                            if crate::keyboard::selectable_label(
+                                ui,
+                                profile == self.models.draft,
+                                &profile.name,
+                            )
+                            .clicked()
+                            {
+                                self.models.draft = profile;
+                            }
                         }
+                    });
+                let mut backend = self.models.draft.backend;
+                let engine = crate::keyboard::ComboBox::new("model-backend", "Model engine")
+                    .selected_text(backend.label())
+                    .show_ui(ui, |ui| {
+                        for (value, probe) in [
+                            (Backend::Colibri, "model-backend-colibri"),
+                            (Backend::Vllm, "model-backend-vllm"),
+                        ] {
+                            let option = crate::keyboard::selectable_value(
+                                ui,
+                                &mut backend,
+                                value,
+                                value.label(),
+                            );
+                            ui_probe::button(ui, probe, &option);
+                        }
+                    });
+                ui_probe::button(ui, "model-backend", &engine.response);
+                if backend != self.models.draft.backend {
+                    self.models.draft.select_backend(backend);
+                    self.models.folder = None;
+                }
+            });
+            let vllm = self.models.draft.backend == Backend::Vllm;
+            let executable_label = if vllm {
+                "vLLM executable"
+            } else {
+                "Colibri executable"
+            };
+            let model_label = if vllm {
+                "Model location"
+            } else {
+                "Model folder"
+            };
+            let compact = ui.available_width() < 480.;
+            egui::Grid::new("model-profile-fields")
+                .num_columns(if compact { 1 } else { 2 })
+                .spacing([12., 6.])
+                .show(ui, |ui| {
+                    for (label, name, value) in [
+                        (
+                            "Profile name",
+                            "model-profile-name",
+                            &mut self.models.draft.name,
+                        ),
+                        (
+                            executable_label,
+                            "model-program",
+                            &mut self.models.draft.executable,
+                        ),
+                        (model_label, "model-folder", &mut self.models.draft.model),
+                        ("Model ID", "model-id", &mut self.models.draft.model_id),
+                    ] {
+                        field(ui, compact, label, name, value, "");
+                    }
+                    if vllm {
+                        field(
+                            ui,
+                            compact,
+                            "Tool-call parser",
+                            "model-vllm-tool-parser",
+                            &mut self.models.draft.vllm.tool_parser,
+                            "e.g. hermes, openai, qwen3_coder",
+                        );
                     }
                 });
-            for (label, name, value) in [
-                (
-                    "Profile name",
-                    "model-profile-name",
-                    &mut self.models.draft.name,
-                ),
-                (
-                    "Colibri executable",
-                    "model-program",
-                    &mut self.models.draft.executable,
-                ),
-                ("Model folder", "model-folder", &mut self.models.draft.model),
-                ("Model ID", "model-id", &mut self.models.draft.model_id),
-            ] {
-                ui.label(label);
-                let field = ui.add(crate::keyboard::named(
-                    label,
-                    crate::text_edit::TextEdit::singleline(value)
-                        .desired_width(f32::INFINITY)
-                        .char_limit(4096),
-                ));
-                ui_probe::button(ui, name, &field);
-                ui_probe::value(ui, &format!("{name}-value"), &field, value);
-            }
-            if crate::keyboard::button(ui, "Browse model folders…").clicked() {
-                let path = if self.models.draft.model.is_empty() {
-                    self.root()
-                } else {
-                    self.models.draft.model.clone()
-                };
-                self.models.folder = Some(Folder::default());
-                self.load_model_folder(path, ctx);
-            }
+            ui.horizontal_wrapped(|ui| {
+                if vllm {
+                    let link = ui.hyperlink_to(
+                        "Choose the parser for your model",
+                        "https://docs.vllm.ai/en/latest/features/tool_calling/",
+                    );
+                    crate::keyboard::target(ui, "vLLM tool-call parser documentation", &link);
+                }
+                if crate::keyboard::button(ui, "Browse model folders…").clicked() {
+                    let path = if self.models.draft.model.is_empty() {
+                        self.root()
+                    } else {
+                        self.models.draft.model.clone()
+                    };
+                    self.models.folder = Some(Folder::default());
+                    self.load_model_folder(path, ctx);
+                }
+            });
             self.model_folder_ui(ui, ctx);
             self.model_target_ui(ui, ctx);
             ui.horizontal_wrapped(|ui| {
@@ -295,8 +420,11 @@ impl EditorApp {
                 ui.label("Output tokens");
                 ui.add(egui::DragValue::new(&mut self.models.draft.output).range(1..=262144));
             });
+            if vllm {
+                self.vllm_settings_ui(ui);
+            }
             crate::keyboard::checkbox(ui, &mut self.models.keep, "Keep server after disconnect");
-            ui.small("Uses the project sandbox policy. Model files, Colibri and GPU drivers must be available on the execution host. For Slurm, keep the allocation alive too.");
+            ui.small("Uses the project sandbox policy. The engine, model files/cache and GPU drivers must be accessible on the execution host. For Slurm, keep the allocation alive too.");
             ui.horizontal(|ui| {
                 let start = ui.add_enabled(
                     self.terminal_creation_ready() && self.models.allocation.is_none(),

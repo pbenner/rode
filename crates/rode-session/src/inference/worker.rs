@@ -1,4 +1,5 @@
-//! Compute-side Colibri supervision and forwarding to its fixed loopback endpoint.
+//! Compute-side model supervision and forwarding to its fixed loopback endpoint.
+mod launch;
 use anyhow::{Context, Result, ensure};
 use rode_runtime_core::inference::{self, Command as Input, Event};
 use std::{
@@ -39,7 +40,7 @@ impl Drop for Server {
         }
     }
 }
-fn get(port: u16, path: &str, key: &str) -> Result<serde_json::Value> {
+fn get(port: u16, path: &str, key: &str) -> Result<Vec<u8>> {
     let mut socket =
         TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(200))?;
     socket.set_read_timeout(Some(Duration::from_millis(500)))?;
@@ -55,12 +56,12 @@ fn get(port: u16, path: &str, key: &str) -> Result<serde_json::Value> {
         text.starts_with("HTTP/1.1 200 ") || text.starts_with("HTTP/1.0 200 "),
         "Model health check failed"
     );
-    serde_json::from_str(
-        text.split_once("\r\n\r\n")
-            .context("Invalid model HTTP response")?
-            .1,
-    )
-    .context("Invalid model health JSON")
+    Ok(text
+        .split_once("\r\n\r\n")
+        .context("Invalid model HTTP response")?
+        .1
+        .as_bytes()
+        .to_vec())
 }
 
 /// Keep only a small undecided tail so a capability split between reads cannot
@@ -128,51 +129,16 @@ fn serve(output: Output) -> Result<()> {
         key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
         "Invalid model capability"
     );
-    let model = rode_host_core::files::expand_home(&profile.model)
-        .canonicalize()
-        .context("Model folder is unavailable on the execution host")?;
-    ensure!(model.is_dir(), "Choose a prepared Colibri model folder");
     let reservation = TcpListener::bind(("127.0.0.1", 0))?;
     let port = reservation.local_addr()?.port();
     drop(reservation);
-    let program =
-        rode_host_core::command::resolve_program(&std::env::current_dir()?, &profile.executable);
     emit(
         &output,
         Event::Log {
             text: "Loading model…".into(),
         },
     )?;
-    let mut child = Command::new(&program)
-        .args(["serve", "--model"])
-        .arg(model)
-        .args([
-            "--host",
-            "127.0.0.1",
-            "--port",
-            &port.to_string(),
-            "--model-id",
-            &profile.model_id,
-            "--ctx",
-            &profile.context.to_string(),
-            "--ngen",
-            &profile.output.to_string(),
-            "--gpu",
-            if profile.gpu { "auto" } else { "none" },
-        ])
-        .env("COLI_API_KEY", &key)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            let help = match error.kind() {
-                std::io::ErrorKind::NotFound => "Install Colibri there or select its full executable path. If it is installed, check its interpreter and sandbox access.",
-                std::io::ErrorKind::PermissionDenied => "Check executable permissions and project sandbox access.",
-                _ => "Check the Colibri installation and project sandbox access.",
-            };
-            anyhow::Error::new(error).context(format!("Cannot start Colibri '{}' on the execution host. {help}", program.display()))
-        })?;
+    let mut child = launch::spawn(&profile, &key, port)?;
     let (logged, logs_done) = mpsc::channel();
     for mut pipe in [
         child
@@ -224,19 +190,27 @@ fn serve(output: Output) -> Result<()> {
                 }
                 if !ready {
                     anyhow::bail!(
-                        "Colibri failed before becoming ready ({status}). Check the model server log and the Colibri installation, model files and GPU drivers on the execution host."
+                        "{} failed before becoming ready ({status}). Check the model server log and the {} installation, model files and GPU drivers on the execution host.",
+                        profile.backend.label(),
+                        profile.backend.label()
                     );
                 }
                 anyhow::bail!(
-                    "Colibri stopped unexpectedly ({status}). Check the model server log."
+                    "{} stopped unexpectedly ({status}). Check the model server log.",
+                    profile.backend.label()
                 );
             }
             if !ready && checked.elapsed() >= Duration::from_millis(200) {
                 checked = Instant::now();
-                if get(port, "/health", &key)
+                if get(port, "/health", &key).ok().is_some_and(|body| {
+                    profile.backend == inference::Backend::Vllm
+                        || serde_json::from_slice::<serde_json::Value>(&body)
+                            .ok()
+                            .is_some_and(|v| v["status"] == "ok")
+                }) && get(port, "/v1/models", &key)
                     .ok()
-                    .is_some_and(|v| v["status"] == "ok")
-                    && get(port, "/v1/models", &key).ok().is_some_and(|v| {
+                    .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+                    .is_some_and(|v| {
                         v["data"]
                             .as_array()
                             .is_some_and(|rows| rows.iter().any(|r| r["id"] == profile.model_id))

@@ -43,6 +43,9 @@ impl Endpoint {
         let model = &self.profile.model_id;
         env.insert("ANTHROPIC_BASE_URL".into(), self.url.clone());
         env.insert("ANTHROPIC_API_KEY".into(), self.key.clone());
+        if self.profile.backend == inference::Backend::Vllm {
+            env.insert("ANTHROPIC_AUTH_TOKEN".into(), self.key.clone());
+        }
         env.insert("ANTHROPIC_MODEL".into(), model.clone());
         env.insert("ANTHROPIC_CUSTOM_MODEL_OPTION".into(), model.clone());
         for family in ["OPUS", "SONNET", "HAIKU", "FABLE"] {

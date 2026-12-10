@@ -1,9 +1,10 @@
 #!/usr/bin/python3
-"""Deterministic Colibri HTTP/ACP peer; no model download, GPU or timed startup sleep."""
+"""Deterministic Colibri/vLLM HTTP/ACP peer; no model download or GPU required."""
 
 import argparse
 import json
 import os
+import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,16 +19,35 @@ def publish(path, value):
 
 
 def server():
+    vllm = "VLLM_API_KEY" in os.environ
     parser = argparse.ArgumentParser()
     parser.add_argument("serve")
-    parser.add_argument("--model", type=Path)
+    parser.add_argument("model" if vllm else "--model", type=Path)
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
-    parser.add_argument("--model-id")
-    parser.add_argument("--ctx")
-    parser.add_argument("--ngen")
-    parser.add_argument("--gpu")
+    if vllm:
+        parser.add_argument("--served-model-name", dest="model_id", required=True)
+        parser.add_argument("--max-model-len", dest="ctx", required=True)
+        parser.add_argument("--generation-config", choices=["vllm"], required=True)
+        parser.add_argument("--override-generation-config", type=json.loads, required=True)
+        parser.add_argument("--tensor-parallel-size", type=int, required=True)
+        parser.add_argument("--distributed-executor-backend", choices=["mp"], required=True)
+        parser.add_argument("--gpu-memory-utilization", type=float, required=True)
+        parser.add_argument("--dtype", required=True)
+        parser.add_argument("--enable-auto-tool-choice", action="store_true", required=True)
+        parser.add_argument("--tool-call-parser", required=True)
+        parser.add_argument("--reasoning-parser")
+    else:
+        parser.add_argument("--model-id")
+        parser.add_argument("--ctx")
+        parser.add_argument("--ngen")
+        parser.add_argument("--gpu")
     args = parser.parse_args()
+    child = None
+    if vllm:
+        child = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"])
+        args.gpu = "none" if os.environ.get("CUDA_VISIBLE_DEVICES") == "" else "auto"
+    key = os.environ["VLLM_API_KEY" if vllm else "COLI_API_KEY"]
     publish(
         args.model / "worker.json",
         {
@@ -35,6 +55,9 @@ def server():
             "visible": os.environ.get("CUDA_VISIBLE_DEVICES"),
             "job": os.environ.get("SLURM_JOB_ID"),
             "gpu": args.gpu,
+            "backend": "vllm" if vllm else "colibri",
+            "child_pid": child.pid if child else None,
+            "args": vars(args) | {"model": str(args.model)},
         },
     )
 
@@ -53,16 +76,24 @@ def server():
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.headers.get("Authorization") != "Bearer " + os.environ["COLI_API_KEY"]:
+            if (
+                not (vllm and self.path == "/health")
+                and self.headers.get("Authorization") != "Bearer " + key
+            ):
                 return self.reply({"error": "unauthorized"}, 401)
             if (args.model / "delay-ready").exists() and not (args.model / "model-ready").exists():
                 return self.reply({"status": "loading"}, 503)
             if self.path == "/health":
+                if vllm:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
                 return self.reply({"status": "ok"})
             self.reply({"data": [{"id": args.model_id}]})
 
         def do_POST(self):
-            if self.headers.get("Authorization") != "Bearer " + os.environ["COLI_API_KEY"]:
+            if self.headers.get("Authorization") != "Bearer " + key:
                 return self.reply({"error": "unauthorized"}, 401)
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             publish(args.model / "request.json", {"body": body, "key_present": True})
@@ -111,13 +142,17 @@ def agent():
                 ],
             }
         elif method == "session/prompt":
+            token = os.environ.get("ANTHROPIC_AUTH_TOKEN")
+            api_key = os.environ["ANTHROPIC_API_KEY"]
+            if token:
+                assert token == api_key, "Managed provider credentials disagree"
             req = Request(
                 os.environ["ANTHROPIC_BASE_URL"] + "/v1/messages",
                 data=json.dumps(
                     {"model": os.environ["ANTHROPIC_MODEL"], "stream": True, "fixture_blocks": 512}
                 ).encode(),
                 headers={
-                    "Authorization": "Bearer " + os.environ["ANTHROPIC_API_KEY"],
+                    "Authorization": "Bearer " + (token or api_key),
                     "Content-Type": "application/json",
                 },
             )
@@ -131,6 +166,7 @@ def agent():
                 {
                     "model": os.environ["ANTHROPIC_MODEL"],
                     "context": os.environ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
+                    "auth_token_present": bool(token),
                 },
             )
             emit(

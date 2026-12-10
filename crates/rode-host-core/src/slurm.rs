@@ -3,8 +3,10 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, process::Command, time::Duration};
 mod allocation;
+mod overview;
 mod target;
 pub use allocation::{Allocation, Launch};
+pub use overview::{Capacity, JobCounts, Overview, Partition, Usage, overview};
 pub use target::Target;
 /// Stable scheduler name for a resource-owner session. Consumers retain their
 /// independently captured job ID and name in [`Target`].
@@ -127,7 +129,7 @@ fn command(program: &str, root: &Path) -> Command {
         .env("LC_ALL", "C")
         .env_remove("SLURM_CLUSTERS");
     for (key, _) in std::env::vars_os() {
-        if ["SCANCEL_", "SQUEUE_"]
+        if ["SCANCEL_", "SQUEUE_", "SINFO_"]
             .iter()
             .any(|prefix| key.to_string_lossy().starts_with(prefix))
         {

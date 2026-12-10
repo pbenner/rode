@@ -3,6 +3,7 @@
 use super::sessions::{Confirm, Job};
 mod allocations;
 mod form;
+mod overview;
 mod readiness;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ pub(super) struct State {
     host: String,
     owners: Vec<Owner>,
     readiness: readiness::Readiness,
+    pub(super) overview: overview::State,
 }
 struct Owner {
     info: rode_session::Info,
@@ -120,6 +122,7 @@ impl State {
         self.busy = false;
         self.cancelling = false;
         self.last = None;
+        self.overview.reset();
     }
     /// Keep polling this window's submitted reservations until their first ready state.
     pub(super) fn waiting_for_allocations(&self) -> bool {
@@ -370,6 +373,9 @@ impl EditorApp {
         {
             return;
         }
+        if visible {
+            self.slurm_overview_tick(ctx);
+        }
         for owner in &mut self.slurm.owners {
             if owner.info.alive && !owner.view.is_alive() {
                 owner.info.alive = false;
@@ -419,42 +425,48 @@ impl EditorApp {
 
     pub(super) fn slurm_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
-        layout::heading(
+        layout::header(
             ui,
             "Slurm",
             "Reserve resources once, then use them for terminals, notebooks, debugging or model inference.",
             palette,
+            |ui| {
+                let new = ui.add_enabled(
+                    self.terminal_creation_ready(),
+                    crate::keyboard::Button::new(
+                        RichText::new("New allocation")
+                            .color(palette.background)
+                            .strong(),
+                    )
+                    .fill(palette.accent),
+                );
+                ui_probe::button(ui, "slurm-new", &new);
+                if new.clicked() {
+                    self.open_slurm(ctx);
+                }
+                if crate::keyboard::button(ui, "Refresh").clicked() {
+                    self.refresh_slurm(None, ctx);
+                    self.refresh_sessions(ctx);
+                    self.refresh_slurm_overview(ctx);
+                }
+                if self.slurm.busy || self.sessions.starting {
+                    ui.spinner();
+                }
+            },
         );
         let host = self
             .session_remote()
             .map(|r| format!("SSH · {}", r.profile.endpoint()))
             .unwrap_or_else(|| "Local host".into());
-        ui.label(palette.tag(host));
-        ui.horizontal_wrapped(|ui| {
-            let new = ui.add_enabled(
-                self.terminal_creation_ready(),
-                crate::keyboard::Button::new(
-                    RichText::new("New allocation")
-                        .color(palette.background)
-                        .strong(),
-                )
-                .fill(palette.accent),
-            );
-            ui_probe::button(ui, "slurm-new", &new);
-            if new.clicked() {
-                self.open_slurm(ctx);
-            }
-            if crate::keyboard::button(ui, "Refresh").clicked() {
-                self.refresh_slurm(None, ctx);
-                self.refresh_sessions(ctx);
-            }
-            if self.slurm.busy || self.sessions.starting {
-                ui.spinner();
-            }
-        });
         self.session_confirmation(ui, ctx);
-        ui.collapsing("Scheduler commands", |ui| self.slurm_settings_ui(ui));
         egui::ScrollArea::vertical().id_salt("slurm-allocations").auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(palette.tag(host));
+                ui.collapsing("Scheduler commands", |ui| self.slurm_settings_ui(ui));
+            });
+            self.slurm_overview_ui(ui);
+            let heading = ui.strong("Your allocations");
+            ui_probe::button(ui, "slurm-own-allocations", &heading);
             self.slurm_allocations_ui(ui, ctx);
             if self.slurm.snapshot.as_ref().is_some_and(|snapshot| snapshot.jobs.is_empty()) && !self.sessions.available.iter().any(is_owner) && self.slurm.owners.is_empty() {
                 ui.label("No allocations on this host. Create one, then select it as an execution target.");

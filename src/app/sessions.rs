@@ -45,6 +45,7 @@ pub(super) enum Job {
     Rename,
     End(String),
     Slurm,
+    SlurmOverview(u64),
     Release,
     Persistence,
 }
@@ -539,6 +540,10 @@ impl EditorApp {
         result: Result<project::Response, String>,
         ctx: &egui::Context,
     ) {
+        if let Job::SlurmOverview(epoch) = job {
+            self.slurm.overview.complete(epoch, result);
+            return;
+        }
         if matches!(job, Job::Slurm | Job::Release) {
             if self.slurm.complete(result) {
                 self.refresh_slurm(None, ctx);

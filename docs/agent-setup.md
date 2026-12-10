@@ -155,13 +155,13 @@ publication. Other platforms can use a compatible custom adapter.
 History, image and control availability depend on ACP capabilities. Codex's
 file-only and model-only-network modes are unavailable for ACP providers.
 
-### Colibri model servers
+### Managed model servers
 
-[Colibri](https://github.com/JustVugg/colibri) supplies local inference through its
-Anthropic Messages endpoint while **Claude Code · Anthropic** supplies coding
-tools. In **Project tools → Model servers**, use **Start model server…**, choose a saved
-profile or enter an installed `coli` executable and prepared model folder, then
-select **Project host** or a running Slurm allocation. See
+[vLLM](https://docs.vllm.ai/en/latest/serving/integrations/claude_code/) or
+[Colibri](https://github.com/JustVugg/colibri) supplies inference through its
+Messages endpoint while **Claude Code · Anthropic** supplies coding tools.
+In **Project tools → Model servers**, use **Start model server…**, choose the
+engine and model profile, then select **Project host** or a Slurm allocation. See
 [model server setup](model-servers.md) for shared paths and GPU requirements.
 
 Once the server shows **Ready**, select it in **Agent settings → Model server**
@@ -170,11 +170,12 @@ and token limits on the project host. Select the installed Claude ACP adapter as
 usual; no agent wrapper or API key entry is needed. The agent and its tools stay
 on the project host even when inference runs on a compute node.
 
-Colibri currently lacks the Responses endpoint required by **Codex · local
-model**. Small models can also have limited coding ability or insufficient context
-for Claude's full tool prompt. The managed route has been checked with Qwen3-4B
-Q4_K_M on an H100 and the native 0.115.0 Claude ACP adapter; this is a compatibility
-check, not a coding-quality benchmark.
+Managed server selection currently connects through **Claude Code · Anthropic**.
+**Codex · local model** uses its separate provider configuration. Small models
+can have limited coding ability or insufficient context for Claude's tool prompt.
+Colibri was checked with Qwen3-4B Q4_K_M on an H100 and the native 0.115.0 Claude
+ACP adapter. vLLM launch, authentication, streaming and lifecycle are covered by
+local/Slurm peer fixtures; these checks do not measure model coding quality.
 
 ## Authentication inside a sandbox
 

@@ -27,7 +27,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
     root = base / "project"
     tools = root / "tools"
     tools.mkdir(parents=True)
-    for name in ["salloc", "srun", "squeue", "scancel"]:
+    for name in ["salloc", "srun", "squeue", "scancel", "sinfo"]:
         shutil.copy2(ROOT / "tests/fixtures/slurm.py", tools / name)
         (tools / name).chmod(0o755)
     shell = tools / "shell"
@@ -83,6 +83,54 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             ui.terminal_input()
             text("TOKEN=untouched\n")
             command("Slurm: Manage allocations")
+            ui.value("slurm-overview-running", "4")
+            ui.value("slurm-overview-queued", "12")
+            ui.click("slurm-overview-partitions")
+            ui.control("slurm-overview-partitions-open")
+            screenshot(window, "queue-overview.png")
+            ui.click("slurm-overview-partitions")
+            ui.control("slurm-overview-partitions-closed")
+            ui.resize(850, 560)
+            ui.value("slurm-overview-queued", "12")
+            ui.control("slurm-own-allocations")
+            screenshot(window, "compact-queue-overview.png")
+            ui.resize(1380, 900)
+            ui.click("menu-view")
+            ui.click("submenu:Interface scale: 100%")
+            ui.click("interface-scale-125")
+            ui.layout(
+                lambda layout: abs(layout["pixels_per_point"] - 1.25) < 0.01,
+                "Interface scale was not applied",
+            )
+            ui.control("slurm-own-allocations")
+            screenshot(window, "scaled-queue-overview.png")
+            ui.click("menu-view")
+            ui.click("submenu:Interface scale: 125%")
+            ui.click("interface-scale-100")
+            ui.layout(
+                lambda layout: abs(layout["pixels_per_point"] - 1.0) < 0.01,
+                "Interface scale was not restored",
+            )
+            ui.click("workspace-detach-tab:Slurm")
+            detached = ui.child_window("RODE · Slurm")
+            detached.resize(640, 520)
+            detached.value("slurm-overview-queued", "12")
+            detached.control("slurm-own-allocations")
+            screenshot(detached.window, "detached-queue-overview.png")
+            detached.click("workspace-reattach:Slurm")
+            ui.control("slurm-new")
+            # Capacity discovery is independent of counts and allocation controls.
+            state = root / "slurm-state"
+            (state / "overview-error").touch()
+            ui.hint("Refresh")
+            key("Return")
+            ui.control("slurm-overview-warning")
+            ui.value("slurm-overview-running", "4")
+            screenshot(window, "partial-queue-overview.png")
+            (state / "overview-error").unlink()
+            ui.hint("Refresh")
+            key("Return")
+            ui.absent("slurm-overview-warning")
             ui.click("slurm-new")
             ui.control("slurm-create")
             ui.layout(
@@ -116,7 +164,6 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             assert not info["persistent"]
             assert info["mode"] == "NORMAL MODE", info
             assert any(i["id"] == original["id"] and i["alive"] for i in rpc("list"))
-            state = root / "slurm-state"
             ui.wait(lambda: (state / "job.json").exists(), "No pending allocation", timeout=18)
             assert json.loads((state / "job.json").read_text())["state"] == "PENDING"
             args = json.loads((state / "job.json").read_text())["args"]
@@ -306,7 +353,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             screenshot(window, "scheduler-cancelled.png")
             close_window(window, process)
             print(
-                "Shared Slurm allocations, shell steps, scheduler environment, independent lifetimes, persistence and confirmed cancellation with and without scheduler status passed."
+                "Slurm queue overview and partial failure handling, shared allocations, shell steps, scheduler environment, persistence and confirmed cancellation passed."
             )
         except Exception:
             if process and process.poll() is None and window:

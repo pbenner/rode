@@ -1,16 +1,72 @@
-//! Captured Colibri profiles and the bounded compute relay protocol.
+//! Captured model-server profiles and the bounded compute relay protocol.
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-/// A saved launch profile. Model weights and executables must already exist on compute.
+/// Installed inference engine; old profiles without this field remain Colibri.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    /// Colibri's prepared model format and native Messages endpoint.
+    #[default]
+    Colibri,
+    /// vLLM's model loader and native Messages endpoint.
+    Vllm,
+}
+impl Backend {
+    /// Display name shared by setup, diagnostics and the native launch worker.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Colibri => "Colibri",
+            Self::Vllm => "vLLM",
+        }
+    }
+    /// Default installed launcher, resolved on the execution host.
+    pub fn executable(self) -> &'static str {
+        match self {
+            Self::Colibri => "coli",
+            Self::Vllm => "vllm",
+        }
+    }
+}
+
+/// Typed vLLM options. Endpoint, authentication and process ownership stay managed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Vllm {
+    /// Tensor-parallel ranks within the selected compute node.
+    pub tensor_parallel: u16,
+    /// Per-GPU memory budget, in percent.
+    pub memory_percent: u8,
+    /// Model-specific tool parser, required for coding-agent tool calls.
+    pub tool_parser: String,
+    /// Optional model-specific reasoning parser.
+    pub reasoning_parser: String,
+    /// vLLM precision selector; normally `auto`.
+    pub dtype: String,
+}
+impl Default for Vllm {
+    fn default() -> Self {
+        Self {
+            tensor_parallel: 1,
+            memory_percent: 90,
+            tool_parser: String::new(),
+            reasoning_parser: String::new(),
+            dtype: "auto".into(),
+        }
+    }
+}
+
+/// A saved launch profile with an installed engine and a captured model location.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    /// Inference engine. Missing fields in older saved profiles use Colibri.
+    pub backend: Backend,
     /// Display name, independent of the model's API identity.
     pub name: String,
-    /// Installed Colibri launcher (`coli`), never a shell command line.
+    /// Installed engine launcher, never a shell command line.
     pub executable: String,
-    /// Model directory prepared for Colibri on a shared filesystem.
+    /// Prepared local model directory, or a Hugging Face model ID for vLLM.
     pub model: String,
     /// Exact model ID advertised to clients.
     pub model_id: String,
@@ -18,12 +74,15 @@ pub struct Profile {
     pub context: u32,
     /// Per-response output ceiling.
     pub output: u32,
-    /// Require a GPU-enabled Colibri build; false explicitly runs on the CPU.
+    /// Request GPU inference; CPU vLLM requires a CPU build of that engine.
     pub gpu: bool,
+    /// vLLM-only launch settings, retained when switching backends in a draft.
+    pub vllm: Vllm,
 }
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            backend: Backend::Colibri,
             name: "Colibri".into(),
             executable: "coli".into(),
             model: String::new(),
@@ -31,10 +90,27 @@ impl Default for Profile {
             context: 32768,
             output: 4096,
             gpu: true,
+            vllm: Default::default(),
         }
     }
 }
 impl Profile {
+    /// Change engines without discarding model paths or user-defined names/launchers.
+    pub fn select_backend(&mut self, backend: Backend) {
+        if self.backend == backend {
+            return;
+        }
+        if self.name == self.backend.label() {
+            self.name = backend.label().into();
+        }
+        if self.executable == self.backend.executable() {
+            self.executable = backend.executable().into();
+        }
+        if self.model_id == self.backend.label().to_lowercase() {
+            self.model_id = backend.label().to_lowercase();
+        }
+        self.backend = backend;
+    }
     /// Reject malformed profiles before reserving a runtime or spawning a scheduler step.
     pub fn validate(&self) -> Result<()> {
         for value in [&self.name, &self.executable, &self.model, &self.model_id] {
@@ -42,17 +118,50 @@ impl Profile {
                 !value.trim().is_empty()
                     && value.len() <= 4096
                     && !value.chars().any(char::is_control),
-                "Choose a name, installed Colibri executable, model folder and model ID"
+                "Choose a name, installed model-server executable, model location and model ID"
             );
         }
         ensure!(
-            !self.executable.starts_with('-') && !self.model_id.starts_with('-'),
+            !self.executable.starts_with('-')
+                && !self.model_id.starts_with('-')
+                && !self.model.starts_with('-'),
             "Invalid model executable or model ID"
         );
         ensure!(
             (256..=262144).contains(&self.context) && (1..=self.context).contains(&self.output),
             "Context must be 256–262144 tokens; output must fit within context"
         );
+        if self.backend == Backend::Vllm {
+            ensure!(
+                !self.model_id.contains('/'),
+                "Choose a simple API model ID without '/' for Claude Code; a Hub model ID belongs in Model location"
+            );
+            ensure!(
+                (1..=128).contains(&self.vllm.tensor_parallel),
+                "Tensor parallelism must be 1–128 ranks on one node"
+            );
+            ensure!(
+                (1..=100).contains(&self.vllm.memory_percent),
+                "GPU memory budget must be 1–100 percent"
+            );
+            let token = |value: &str| {
+                !value.is_empty()
+                    && value.len() <= 128
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                    && !value.starts_with('-')
+            };
+            ensure!(
+                token(&self.vllm.tool_parser),
+                "Choose the vLLM tool-call parser required by your model"
+            );
+            ensure!(
+                self.vllm.reasoning_parser.is_empty() || token(&self.vllm.reasoning_parser),
+                "Invalid vLLM reasoning parser"
+            );
+            ensure!(token(&self.vllm.dtype), "Invalid vLLM precision");
+        }
         Ok(())
     }
 }
@@ -130,6 +239,66 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_profiles_remain_colibri_and_engine_changes_preserve_user_values() {
+        let old: Profile =
+            serde_json::from_str(r#"{"executable":"coli","model":"/models/old"}"#).unwrap();
+        assert_eq!(old.backend, Backend::Colibri);
+        assert!(old.validate().is_ok());
+        let mut profile = old;
+        profile.select_backend(Backend::Vllm);
+        assert_eq!(profile.executable, "vllm");
+        assert_eq!(profile.name, "vLLM");
+        assert_eq!(profile.model, "/models/old");
+        assert!(
+            profile.validate().is_err(),
+            "A model's parser must be selected explicitly"
+        );
+        profile.vllm.tool_parser = "hermes".into();
+        assert!(profile.validate().is_ok());
+        assert_eq!(
+            serde_json::from_value::<Profile>(serde_json::to_value(&profile).unwrap()).unwrap(),
+            profile
+        );
+        profile.name = "My model".into();
+        profile.executable = "/env/bin/model-wrapper".into();
+        profile.model_id = "my-id".into();
+        profile.select_backend(Backend::Colibri);
+        assert_eq!(profile.name, "My model");
+        assert_eq!(profile.executable, "/env/bin/model-wrapper");
+        assert_eq!(profile.model_id, "my-id");
+        assert_eq!(profile.vllm.tool_parser, "hermes");
+    }
+    #[test]
+    fn vllm_profiles_bound_settings_and_reject_malformed_parser_options() {
+        let mut p = Profile {
+            backend: Backend::Vllm,
+            model: "Qwen/Qwen2.5-Coder-7B-Instruct".into(),
+            ..Default::default()
+        };
+        p.vllm.tool_parser = "hermes".into();
+        assert!(p.validate().is_ok());
+        p.model_id = "owner/model".into();
+        assert!(p.validate().is_err());
+        p.model_id = "my-model".into();
+        for value in ["", "--host", "hermes --port 1", "hermes\n"] {
+            p.vllm.tool_parser = value.into();
+            assert!(p.validate().is_err());
+        }
+        p.vllm.tool_parser = "qwen3_coder".into();
+        for n in [0, 129] {
+            p.vllm.tensor_parallel = n;
+            assert!(p.validate().is_err());
+        }
+        p.vllm.tensor_parallel = 2;
+        for n in [0, 101] {
+            p.vllm.memory_percent = n;
+            assert!(p.validate().is_err());
+        }
+        p.vllm.memory_percent = 80;
+        p.model = "--config".into();
+        assert!(p.validate().is_err());
+    }
     #[test]
     fn profiles_require_explicit_installed_models_and_consistent_limits() {
         let mut p = Profile::default();

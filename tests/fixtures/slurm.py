@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Deterministic Slurm peer: explicit grant/cancel files, no scheduler or GPU access.
 
-Copy this executable as salloc/srun/squeue/scancel into a fixture's tools directory.
+Copy this executable as salloc/srun/squeue/scancel/sinfo into a fixture's tools directory.
 The parent project contains slurm-state; grant releases the pending request and
 expire revokes it. Revocation signals the command only with --kill-command=TERM,
 matching salloc rather than hiding a missing launcher lifetime option.
@@ -147,10 +147,26 @@ def run():
                 child.wait()
         return child.returncode
     if program == "squeue":
-        assert sys.argv[sys.argv.index("--user") + 1] == str(os.geteuid())
         if (state / "queue-error").exists():
             print("Fixture scheduler unavailable", file=sys.stderr)
             return 1
+        if "--user" not in sys.argv:
+            assert sys.argv[sys.argv.index("--format") + 1] == "%P|%T|%K"
+            assert "--local" in sys.argv
+            for row in [
+                "gpu|RUNNING|N/A",
+                "gpu|RUNNING|N/A",
+                "cpu|RUNNING|N/A",
+                "debug|RUNNING|N/A",
+                "gpu|PENDING|[0-7%2]",
+                "cpu|PENDING|N/A",
+                "cpu|PENDING|N/A",
+                "cpu|PENDING|N/A",
+                "gpu,debug|PENDING|N/A",
+            ]:
+                print(row)
+            return 0
+        assert sys.argv[sys.argv.index("--user") + 1] == str(os.geteuid())
         if record.exists():
             job = json.loads(record.read_text())
             if "--jobs" in sys.argv:
@@ -160,6 +176,19 @@ def run():
                 print(
                     f"{job['id']}|{job['state']}|0:00|1:00:00|gpu-test|cpu=4,gres/gpu=2|{job['name']}"
                 )
+        return 0
+    if program == "sinfo":
+        if (state / "overview-error").exists():
+            print("Fixture capacity restricted", file=sys.stderr)
+            return 1
+        assert "--Node" in sys.argv and "--local" in sys.argv
+        for row in [
+            "gpu|n1|24/8/0/32|mixed|gpu:a100:4(S:0-1)|gpu:a100:3(IDX:0,1,2)|up",
+            "debug|n1|24/8/0/32|mixed|gpu:a100:4(S:0-1)|gpu:a100:3(IDX:0,1,2)|up",
+            "gpu|n2|16/16/0/32|mixed+drain|gpu:4|gpu:1(IDX:0)|up",
+            "cpu|n3|0/64/0/64|idle|(null)|(null)|up",
+        ]:
+            print(row)
         return 0
     if program == "scancel":
         assert sys.argv[1:] == ["--user", str(os.geteuid()), "--", "4242"]

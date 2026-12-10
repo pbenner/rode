@@ -27,6 +27,7 @@ fn execute(request: &Request, peer: bool) -> anyhow::Result<Response> {
     let mut child = command
         .env("SCANCEL_SIGNAL", "KILL")
         .env("SQUEUE_STATES", "PENDING")
+        .env("SINFO_FORMAT", "must-not-leak")
         .env("SLURM_CLUSTERS", "must-not-leak")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -483,5 +484,85 @@ fn compute_steps_revalidate_identity_preserve_stdio_and_enforce_compute_policy()
         let mut invalid = target.clone();
         invalid.id = id.into();
         assert!(invalid.notebook_argv(&plan, "off").is_err());
+    }
+}
+
+#[test]
+fn scheduler_overview_stays_aggregate_and_partial_failures_do_not_hide_available_data() {
+    let root = tempfile::tempdir().unwrap();
+    let queue = root.path().join("queue");
+    let info = root.path().join("info");
+    fs::write(
+        &queue,
+        r#"#!/usr/bin/python3
+import os, sys
+assert 'SQUEUE_STATES' not in os.environ
+assert 'SLURM_CLUSTERS' not in os.environ
+assert '--user' not in sys.argv and '--local' in sys.argv
+assert sys.argv[sys.argv.index('--format')+1] == '%P|%T|%K'
+assert os.environ['SLURM_BITSTR_LEN'] == '0'
+print('gpu|RUNNING|N/A')
+print('gpu,cpu|PENDING|[0-10:2,15%2]')
+"#,
+    )
+    .unwrap();
+    fs::write(&info, r#"#!/usr/bin/python3
+import os, sys
+assert 'SINFO_FORMAT' not in os.environ
+assert 'SLURM_CLUSTERS' not in os.environ
+assert '--Node' in sys.argv and '--local' in sys.argv
+assert sys.argv[sys.argv.index('--Format')+1] == 'PartitionName:0|,NodeList:0|,CPUsState:0|,StateLong:0|,Gres:0|,GresUsed:0|,Available:0'
+print('gpu*|n1|2/2/0/4|mixed|gpu:4|gpu:2(IDX:0,1)|up')
+print('debug|n1|2/2/0/4|mixed|gpu:4|gpu:2(IDX:0,1)|up')
+"#).unwrap();
+    for path in [&queue, &info] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let request = Request::SlurmOverview {
+        root: root.path().to_string_lossy().into(),
+        queue: queue.to_string_lossy().into(),
+        info: info.to_string_lossy().into(),
+    };
+    for peer in [false, true] {
+        let Response::SlurmOverview(overview) = execute(&request, peer).unwrap() else {
+            panic!()
+        };
+        assert_eq!(overview.jobs.as_ref().unwrap().queued, 7);
+        assert_eq!(overview.capacity.as_ref().unwrap().nodes, 1);
+        assert_eq!(overview.capacity.as_ref().unwrap().gpus.total, 4);
+        assert_eq!(
+            overview
+                .partitions
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["cpu", "debug", "gpu"]
+        );
+        assert!(overview.partitions[0].capacity.is_none());
+        let mut capacity_only = request.clone();
+        if let Request::SlurmOverview { queue, .. } = &mut capacity_only {
+            *queue = root.path().join("missing-squeue").to_string_lossy().into();
+        }
+        let Response::SlurmOverview(overview) = execute(&capacity_only, peer).unwrap() else {
+            panic!()
+        };
+        assert!(overview.jobs.is_none());
+        assert_eq!(overview.capacity.unwrap().gpus.available, 2);
+        assert!(overview.partitions.iter().all(|p| p.jobs.is_none()));
+        assert!(overview.warning.contains("Queue counts unavailable"));
+        let mut partial = request.clone();
+        if let Request::SlurmOverview { info, .. } = &mut partial {
+            *info = root.path().join("missing-sinfo").to_string_lossy().into();
+        }
+        let Response::SlurmOverview(overview) = execute(&partial, peer).unwrap() else {
+            panic!()
+        };
+        assert!(overview.capacity.is_none());
+        assert_eq!(overview.jobs.unwrap().running, 1);
+        assert!(overview.warning.contains("Partition capacity unavailable"));
+        if let Request::SlurmOverview { queue, .. } = &mut partial {
+            *queue = root.path().join("missing-squeue").to_string_lossy().into();
+        }
+        assert!(execute(&partial, peer).is_err());
     }
 }

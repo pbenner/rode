@@ -2,6 +2,20 @@
 
 Open **Project tools → Slurm**, next to **Debugger**, or use **Slurm: Manage allocations** in the command palette. This panel manages resources separately from the terminals, notebooks and debugger steps using them. A machine without Slurm can use all ordinary terminal features.
 
+## Queue overview
+
+The overview shows running and queued jobs visible to your account, plus CPU and
+GPU slots reserved and available. Pending array tasks count individually.
+Expand **Partitions** for a breakdown; partitions may share nodes and pending
+jobs, so their figures should not be added together. GPU slots are scheduler
+resources (possibly MIG instances), rather than live GPU utilization. Available
+capacity excludes drained nodes and disabled partitions, and does not predict when a request will start.
+
+The overview updates every 30 seconds while Slurm is visible. **Refresh** updates
+it immediately along with your allocations. Cluster permissions limit visibility;
+unavailable statistics are marked explicitly, and failed refreshes retain the
+previous figures with a warning. Overview failures do not disable allocation controls.
+
 ## Create and use an allocation
 
 1. Connect to the cluster's login host and open a project folder available on its compute nodes.
@@ -45,9 +59,9 @@ Closing a terminal or stopping a kernel/debugger ends only its step. The allocat
 
 ## Executables and sandbox
 
-Advanced allocation settings select installed `salloc` and `srun` programs or site wrappers. **Scheduler commands → Slurm executable paths / wrappers** selects `squeue` and `scancel`; **Save Slurm settings** persists those paths. Values are executable paths, not shell command lines; a wrapper can load your site's modules/environment first. Nothing installs Slurm or allocates resources before an explicit request.
+Advanced allocation settings select installed `salloc` and `srun` programs or site wrappers. **Scheduler commands → Slurm executable paths / wrappers** selects `squeue`, `scancel` and `sinfo` (capacity overview); **Save Slurm settings** persists those paths. Values are executable paths, not shell command lines; a wrapper can load your site's modules/environment first. Nothing installs Slurm or allocates resources before an explicit request.
 
-Allocation management (`salloc`, `squeue` and `scancel`) uses normal permissions on the project host, usually the cluster's login host. The allocation form has no sandbox choice. Reserving resources does not select the policy for work using them.
+Allocation management (`salloc`, `squeue`, `sinfo` and `scancel`) uses normal permissions on the project host, usually the cluster's login host. The allocation form has no sandbox choice. Reserving resources does not select the policy for work using them.
 
 Each terminal step uses **Sandboxed** or **Outside sandbox** as selected in **New terminal**. Notebooks select the same modes under **Kernel settings → Execution mode**; debugger steps use the project sandbox policy. Compute steps reapply their captured policy because scheduler execution does not inherit the login host's mount namespace. Compute nodes must provide the selected sandbox support and granted paths; a failed sandboxed launch never retries outside the sandbox. The selected Python environment is inherited, but no activation keystrokes are sent while allocation is pending. Shell startup files can still adjust that environment.
 
@@ -60,6 +74,11 @@ changes and restart the kernel; existing kernels retain their captured sandbox.
 
 Terminal, notebook and debugger steps verify the selected job ID and the shared native helper's architecture, owner, permissions and digest on the compute node before execution. The `~/.rode-host/host-<digest>` path, project and granted tools must be shared with the compute node. Local compute shells and runtimes use a headless `rode-sessiond-static` or `rode-sessiond` beside the editor, or the executable selected by `RODE_SESSION_HELPER`. That path must also be shared with compute nodes; a desktop GUI executable is not a compute helper. Include the helper path in a read-only grant if the active policy hides its location. The shared helper must be owned by the current user or root and must not be writable by group or others. Per-node helper staging is not implemented. Missing or mismatched helpers fail explicitly; RODE never substitutes a login-node shell or kernel. The captured sandbox is reapplied on compute before resolving the interpreter. Jupyter still requires its Python environment and packages on the compute host.
 
-Queue polling runs at five-second intervals while Slurm, the allocation form, the debugger or a Slurm terminal is visible, while **New terminal** is open, while an open notebook uses Slurm, or while an allocation created in this window is waiting to become ready. **Refresh** in Slurm and the notebook/debugger target controls request a fresh snapshot. Hiding Slurm stops panel-only polling and preserves allocation leases. Merely listing another window's jobs does not attach to their owners or extend their lifetime; **Open scheduler log** explicitly attaches a progress view and enables lifetime changes for that allocation. Allocation owners remain attached across project-folder changes on the same host. Changing hosts, disconnecting or quitting drops their attachments according to **Keep after disconnect**. Persistent allocations that retain an encrypted project must be released before locking it.
+Your allocation polling runs at five-second intervals while Slurm, the allocation form, the debugger or a Slurm terminal is visible, while **New terminal** is open, while an open notebook uses Slurm, or while an allocation created in this window is waiting to become ready. **Refresh** in Slurm and the notebook/debugger target controls request a fresh snapshot. Hiding Slurm stops panel-only polling and preserves allocation leases. Merely listing another window's jobs does not attach to their owners or extend their lifetime; **Open scheduler log** explicitly attaches a progress view and enables lifetime changes for that allocation. Allocation owners remain attached across project-folder changes on the same host. Changing hosts, disconnecting or quitting drops their attachments according to **Keep after disconnect**. Persistent allocations that retain an encrypted project must be released before locking it.
 
-The implementation uses [`squeue`](https://slurm.schedmd.com/squeue.html) with `--local --user <uid> --Format` and `tres-alloc`, and `scancel --user <uid> -- <job-id>`. It requires a Slurm version supporting these fields/options. Inherited `SCANCEL_*`, `SQUEUE_*`, and `SLURM_CLUSTERS` overrides are removed to keep cancellation scoped as displayed. Queue parsing, ownership checks and cancellation arguments are covered by deterministic local/SSH-peer fixtures; a real Slurm controller/GPU allocation was not available for validation.
+RODE uses [`squeue`](https://slurm.schedmd.com/squeue.html) for jobs and
+[`sinfo`](https://slurm.schedmd.com/sinfo.html) for capacity on the selected cluster.
+Your allocation list and cancellation requests are scoped to your user ID; the
+overview counts all jobs the scheduler permits you to see. Inherited `SCANCEL_*`,
+`SQUEUE_*`, `SINFO_*` and `SLURM_CLUSTERS` overrides are removed so the displayed
+scope matches the executed commands.

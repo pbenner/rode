@@ -42,6 +42,7 @@ pub(super) struct Preferences {
     /// Default for explicitly opened terminals; existing shells retain their policy.
     terminal_sandbox: bool,
     slurm_queue: String,
+    slurm_info: String,
     slurm_cancel: String,
     slurm_allocation: crate::slurm::Allocation,
     model_profiles: Vec<rode_runtime_core::inference::Profile>,
@@ -112,6 +113,7 @@ impl Default for Preferences {
             git_sandbox: false,
             terminal_sandbox: true,
             slurm_queue: "squeue".into(),
+            slurm_info: "sinfo".into(),
             slurm_cancel: "scancel".into(),
             slurm_allocation: Default::default(),
             model_profiles: vec![],
