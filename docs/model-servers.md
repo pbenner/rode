@@ -72,6 +72,21 @@ or stopped managed server is never replaced automatically with a cloud provider.
 5. In chat, select **Claude Code · Anthropic**, then choose the ready server in
    **Agent settings → Model server** and start a new conversation.
 
+For Colibri, **Thinking** is saved with the profile:
+
+- **Server default** leaves the chat client's requests and Colibri defaults unchanged.
+- **On** asks a compatible model to reason before answering.
+- **Off** requests a direct answer. Thinking-only models can retain reasoning;
+  non-thinking models cannot gain reasoning through this switch.
+
+Explicit On/Off choices apply to Messages requests on both the project host and
+Slurm. Stop and start the server to change its choice; saving a profile alone
+does not change a running server. **Output tokens** covers thinking and the final
+answer together. Give longer reasoning enough output room within the context.
+RODE does not offer model-specific effort levels which Colibri's
+[Messages API](https://github.com/JustVugg/colibri/blob/main/docs/api.md)
+cannot reliably apply.
+
 Claude's **Auto** permission mode is disabled for managed model servers because
 they do not provide its action classifier. These chats default to **Manual**
 approval, including when Auto was previously saved; other explicitly selected

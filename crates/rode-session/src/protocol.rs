@@ -8,8 +8,9 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Required service protocol, including managed inference and private endpoint resolution.
-pub const PROTOCOL: u32 = 35;
+/// Required service protocol, including captured Colibri thinking request policies.
+/// Older services must not silently discard an explicit On/Off choice.
+pub const PROTOCOL: u32 = 36;
 
 /// Host-service metadata for one terminal; no live PTY handle is transferred to clients.
 #[derive(Clone, Debug, Serialize, Deserialize)]

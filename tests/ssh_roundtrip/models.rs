@@ -1,7 +1,7 @@
 //! Managed inference crosses the SSH and scheduler boundaries without exposing an endpoint.
 use super::*;
 use rode_runtime_core::{
-    inference::{Backend as Engine, Profile as Model},
+    inference::{Backend as Engine, Profile as Model, Thinking},
     service::{Spec, Start},
 };
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, sync::Arc};
@@ -120,6 +120,13 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
             };
             let program = tools.join("model-peer").to_string_lossy().into_owned();
             let model_id = format!("ssh-{}", engine.label().to_lowercase());
+            let thinking = if engine != Engine::Colibri {
+                Thinking::Default
+            } else if jump.is_empty() {
+                Thinking::On
+            } else {
+                Thinking::Off
+            };
             let mut client = rode::runtime::Client::start(
                 plan.clone(),
                 Some(remote.clone()),
@@ -141,6 +148,7 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
                     start: Start::Inference {
                         profile: Model {
                             backend: engine,
+                            colibri_thinking: thinking,
                             executable: program.clone(),
                             model: if engine == Engine::Ollama {
                                 "fixture:latest".into()
@@ -235,6 +243,19 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
             }
             let used: serde_json::Value = serde_json::from_slice(&fs::read(used).unwrap()).unwrap();
             assert_eq!(used["model"], model_id, "{used}");
+            if engine == Engine::Colibri {
+                let request: serde_json::Value =
+                    serde_json::from_slice(&fs::read(model.join("request.json")).unwrap()).unwrap();
+                assert_eq!(
+                    request["body"]["thinking"]["type"],
+                    if thinking == Thinking::On {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
+                );
+                assert_eq!(used["gateway_owner"], "colibri");
+            }
             // Explicit stop is synchronous through the native host and reaps compute.
             rode::runtime::end(&plan, Some(&remote), client.info.as_ref().unwrap()).unwrap();
             owned.runtime = None;

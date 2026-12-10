@@ -1,5 +1,6 @@
 //! Compute-side model supervision and forwarding to its fixed loopback endpoint.
 mod colibri;
+mod gateway;
 mod launch;
 mod ollama;
 use anyhow::{Context, Result, ensure};
@@ -255,6 +256,13 @@ fn serve(output: Output) -> Result<()> {
                             .is_some_and(|rows| rows.iter().any(|r| r["id"] == profile.model_id))
                     })
                 {
+                    if profile.backend == inference::Backend::Colibri
+                        && profile.colibri_thinking != inference::Thinking::Default
+                    {
+                        let prepared = gateway::start(port, profile.clone(), key.clone())?;
+                        relay_port = prepared.port;
+                        gateway = Some(prepared);
+                    }
                     emit(&output, Event::Ready)?;
                     ready = true;
                 }

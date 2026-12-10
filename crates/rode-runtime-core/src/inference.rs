@@ -33,6 +33,29 @@ impl Backend {
     }
 }
 
+/// A saved request policy, independent of model-specific reasoning effort levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Thinking {
+    /// Leave client requests and the engine's defaults unchanged.
+    #[default]
+    Default,
+    /// Ask a model with reasoning support to think before answering.
+    On,
+    /// Request a direct answer, where the model supports disabling reasoning.
+    Off,
+}
+impl Thinking {
+    /// Visible profile choice; these are requests, not claims about model capabilities.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Server default",
+            Self::On => "On",
+            Self::Off => "Off",
+        }
+    }
+}
+
 /// Typed vLLM options. Endpoint, authentication and process ownership stay managed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -80,6 +103,8 @@ pub struct Profile {
     pub output: u32,
     /// Request GPU inference; CPU vLLM requires a CPU build of that engine.
     pub gpu: bool,
+    /// Colibri Messages requests override the client's thinking switch when explicit.
+    pub colibri_thinking: Thinking,
     /// vLLM-only launch settings, retained when switching backends in a draft.
     pub vllm: Vllm,
     /// Optional Ollama model-store directory on the execution host.
@@ -97,6 +122,7 @@ impl Default for Profile {
             context: 32768,
             output: 4096,
             gpu: true,
+            colibri_thinking: Thinking::Default,
             vllm: Default::default(),
             ollama_models: String::new(),
         }
@@ -278,8 +304,10 @@ mod tests {
         let old: Profile =
             serde_json::from_str(r#"{"executable":"coli","model":"/models/old"}"#).unwrap();
         assert_eq!(old.backend, Backend::Colibri);
+        assert_eq!(old.colibri_thinking, Thinking::Default);
         assert!(old.validate().is_ok());
         let mut profile = old;
+        profile.colibri_thinking = Thinking::On;
         profile.select_backend(Backend::Vllm);
         assert_eq!(profile.executable, "vllm");
         assert_eq!(profile.name, "vLLM");
@@ -302,6 +330,7 @@ mod tests {
         assert_eq!(profile.executable, "/env/bin/model-wrapper");
         assert_eq!(profile.model_id, "my-id");
         assert_eq!(profile.vllm.tool_parser, "hermes");
+        assert_eq!(profile.colibri_thinking, Thinking::On);
     }
     #[test]
     fn vllm_profiles_bound_settings_and_reject_malformed_parser_options() {

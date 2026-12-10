@@ -168,10 +168,10 @@ def server():
                     body["max_tokens"]
                     <= json.loads((args.model / "load.json").read_text())["options"]["num_predict"]
                 )
-                if body.get("fixture_disconnect"):
-                    self.close_connection = True
-                    self.connection.shutdown(socket.SHUT_RDWR)
-                    return
+            if body.get("fixture_disconnect"):
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return
             publish(args.model / "request.json", {"body": body, "key_present": not ollama})
             if body.get("stream"):
                 self.send_response(200)
@@ -262,8 +262,9 @@ def agent():
                 Request(endpoint + "/v1/models", headers={"Authorization": "Bearer " + api_key}),
                 timeout=10,
             ) as response:
-                ollama_gateway = json.load(response)["data"][0].get("owned_by") == "ollama"
-            if ollama_gateway:
+                owner = json.load(response)["data"][0].get("owned_by")
+                gateway = owner in ("ollama", "colibri")
+            if gateway:
                 with urlopen(
                     Request(endpoint + "/v1/models", headers={"x-api-key": api_key}), timeout=10
                 ) as response:
@@ -323,9 +324,10 @@ def agent():
                     {
                         "model": os.environ["ANTHROPIC_MODEL"],
                         "max_tokens": 8192,
+                        "thinking": {"type": "adaptive", "display": "omitted"},
                         "stream": True,
                         "fixture_blocks": 512,
-                        "fixture_short_stream": ollama_gateway,
+                        "fixture_short_stream": gateway,
                     }
                 ).encode(),
                 headers={
@@ -334,7 +336,7 @@ def agent():
                 },
             )
             with urlopen(req, timeout=10) as response:
-                if ollama_gateway:
+                if gateway:
                     assert response.read(len(b"data: FIRST\n\n")) == b"data: FIRST\n\n"
                     Path("model/continue-stream").touch()
                 chunks = response.read().decode()
@@ -347,7 +349,7 @@ def agent():
                     "model": os.environ["ANTHROPIC_MODEL"],
                     "context": os.environ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
                     "auth_token_present": bool(token),
-                    "ollama_gateway_checked": ollama_gateway,
+                    "gateway_owner": owner,
                     "permission_mode": mode,
                 },
             )

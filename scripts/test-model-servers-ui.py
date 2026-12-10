@@ -90,6 +90,21 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
                 screenshot(ui.window, "model-profile-and-engine.png")
             ui.click("model-backend")
             ui.click("model-backend-" + backend)
+            if backend == "colibri":
+                if processor == "cpu":
+                    ui.value("model-thinking-value", "Server default")
+                else:
+                    ui.value("model-thinking-value", "Off")
+                ui.click("model-thinking-" + ("off" if processor == "cpu" else "on"))
+                ui.value("model-thinking-value", "Off" if processor == "cpu" else "On")
+                screenshot(ui.window, "colibri-thinking-" + processor + ".png")
+                if processor == "cpu":
+                    ui.resize(850, 560)
+                    ui.scroll_to_control("model-thinking-off", over="model-backend")
+                    screenshot(ui.window, "colibri-thinking-compact.png")
+                    ui.resize(1380, 900)
+            else:
+                ui.absent("model-thinking-on")
             ui.edit("model-profile-name", "Direct " + backend + " " + processor)
             ui.edit("model-program", str(program))
             ui.edit("model-folder", "fixture:latest" if backend == "ollama" else str(model))
@@ -189,6 +204,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
                 ui.value("model-program-value", str(program))
                 ui.value("model-folder-value", str(model))
                 ui.value("model-target-value", "host")
+                ui.value("model-thinking-value", "Off")
                 ui.wait(lambda: saved_profiles() == [], "Deleted profile remained in preferences")
                 running = next(item for item in rpc("runtimes") if item["id"] == direct["id"])
                 assert running["alive"] and Path(f"/proc/{worker['pid']}").exists(), running
@@ -208,6 +224,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
                 ui.value("model-program-value", str(program))
                 ui.value("model-folder-value", str(model))
                 ui.value("model-target-value", "host")
+                ui.value("model-thinking-value", "Off")
                 ui.absent("model-profile")
                 ui.click("model-profile-save")
                 ui.wait(
@@ -229,6 +246,8 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.edit("model-program", str(missing_program))
         ui.edit("model-folder", str(model))
         ui.edit("model-id", "fixture-colibri")
+        ui.click("model-thinking-on")
+        ui.value("model-thinking-value", "On")
         ui.value("model-target-value", "4242")
         ui.value("model-server-start-destination", "Slurm 4242")
         ui.click("model-server-start")
@@ -254,6 +273,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         server = next(item for item in runtimes if item["kind"] == "inference")
         assert server["target"]["id"] == "4242", server
         ui.value("model-server-target:" + server["id"], "Slurm allocation 4242")
+        ui.value("model-server-thinking:" + server["id"], "On")
         assert not server["persistent"], server
         worker = json.loads((model / "worker.json").read_text())
         assert worker["job"] == "4242" and worker["visible"] == "0,1", worker
@@ -280,6 +300,9 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.press("agent-composer", "Return")
         ui.value("agent-response", "MANAGED_MODEL_OK")
         ui.control("agent-idle")
+        assert json.loads((model / "request.json").read_text())["body"]["thinking"] == {
+            "type": "enabled"
+        }
         assert (
             json.loads((root / "model-agent-used.json").read_text())["permission_mode"] == "default"
         )

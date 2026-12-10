@@ -339,14 +339,18 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
     ) {
         return;
     }
-    use rode_runtime_core::inference::{Backend, Vllm};
-    for (backend, slurm) in [
-        (Backend::Colibri, false),
-        (Backend::Colibri, true),
-        (Backend::Vllm, false),
-        (Backend::Vllm, true),
-        (Backend::Ollama, false),
-        (Backend::Ollama, true),
+    use rode_runtime_core::inference::{Backend, Thinking, Vllm};
+    for (backend, slurm, thinking) in [
+        (Backend::Colibri, false, Thinking::Default),
+        (Backend::Colibri, true, Thinking::Default),
+        (Backend::Colibri, false, Thinking::On),
+        (Backend::Colibri, true, Thinking::On),
+        (Backend::Colibri, false, Thinking::Off),
+        (Backend::Colibri, true, Thinking::Off),
+        (Backend::Vllm, false, Thinking::Default),
+        (Backend::Vllm, true, Thinking::Default),
+        (Backend::Ollama, false, Thinking::Default),
+        (Backend::Ollama, true, Thinking::Default),
     ] {
         let mut fixture = Fixture::new();
         let root = fixture.root.path().to_str().unwrap().to_string();
@@ -412,6 +416,7 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             ollama_models: model.to_string_lossy().into(),
             model_id: model_id.clone(),
             gpu: slurm,
+            colibri_thinking: thinking,
             ..Default::default()
         };
         let info = fixture.create_target(
@@ -546,7 +551,24 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
         assert_eq!(used["model"], model_id, "{used}");
         assert_eq!(used["context"], "32768");
         assert_eq!(used["auth_token_present"], backend != Backend::Colibri);
-        assert_eq!(used["ollama_gateway_checked"], backend == Backend::Ollama);
+        assert_eq!(
+            used["gateway_owner"],
+            if backend == Backend::Ollama || thinking != Thinking::Default {
+                serde_json::json!(backend.label().to_lowercase())
+            } else {
+                serde_json::Value::Null
+            }
+        );
+        let received: serde_json::Value =
+            serde_json::from_slice(&fs::read(model.join("request.json")).unwrap()).unwrap();
+        assert_eq!(
+            received["body"]["thinking"],
+            match thinking {
+                Thinking::Default => serde_json::json!({"type":"adaptive", "display":"omitted"}),
+                Thinking::On => serde_json::json!({"type":"enabled"}),
+                Thinking::Off => serde_json::json!({"type":"disabled"}),
+            }
+        );
         assert_eq!(used["permission_mode"], "default");
         drop(view);
         until(|| {

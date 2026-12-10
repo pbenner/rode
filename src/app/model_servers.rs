@@ -407,6 +407,16 @@ impl EditorApp {
                     }
                     ui.label(palette.tag(&info.mode));
                 });
+                if let Some(profile) = self.models.owners.iter()
+                    .find(|owner| owner.id == info.id)
+                    .and_then(|owner| owner.client.state.as_ref())
+                    .and_then(|state| state.inference.as_ref())
+                    .and_then(|view| view.profile.as_ref())
+                    .filter(|profile| profile.backend == rode_runtime_core::inference::Backend::Colibri)
+                {
+                    let label = ui.label(format!("Thinking request: {}", profile.colibri_thinking.label()));
+                    ui_probe::value(ui, &format!("model-server-thinking:{}", info.id), &label, profile.colibri_thinking.label());
+                }
                 ui.add(egui::Label::new(RichText::new(&info.root).color(palette.muted)).truncate())
                     .on_hover_text(&info.root);
                 ui.horizontal_wrapped(|ui| {

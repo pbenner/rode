@@ -1,7 +1,7 @@
 //! Model profiles and host/processor selection, with the shared Slurm allocation form.
 use super::*;
 use crate::app::slurm_view::target_choices;
-use rode_runtime_core::inference::Backend;
+use rode_runtime_core::inference::{Backend, Thinking};
 
 fn field(
     ui: &mut egui::Ui,
@@ -496,6 +496,29 @@ impl EditorApp {
                 ui.small("Use a model already pulled into this store. RODE starts its own local-only instance and leaves existing Ollama services and model tags unchanged.");
             }
             self.model_target_ui(ui, ctx);
+            if self.models.draft.backend == Backend::Colibri {
+                let row = ui.horizontal_wrapped(|ui| {
+                    ui.label("Thinking");
+                    let thinking = &mut self.models.draft.colibri_thinking;
+                    for (value, probe) in [
+                        (Thinking::Default, "model-thinking-default"),
+                        (Thinking::On, "model-thinking-on"),
+                        (Thinking::Off, "model-thinking-off"),
+                    ] {
+                        let choice =
+                            crate::keyboard::selectable_value(ui, thinking, value, value.label());
+                        ui_probe::button(ui, probe, &choice);
+                    }
+                });
+                ui_probe::value(
+                    ui,
+                    "model-thinking-value",
+                    &row.response,
+                    self.models.draft.colibri_thinking.label(),
+                );
+                ui.small("On asks the model to reason before answering. Model support varies; thinking-only models may keep reasoning when Off is requested.");
+                ui.small("Server default follows the chat client and Colibri defaults. Thinking and the final answer share Output tokens.");
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label("Context tokens");
                 ui.add(egui::DragValue::new(&mut self.models.draft.context).range(256..=262144));
