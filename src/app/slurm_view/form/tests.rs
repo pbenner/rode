@@ -86,6 +86,26 @@ fn allocation_creation_controls_require_host_readiness_without_a_sandbox_choice(
                         "Missing primary resource control {name}: {snapshot}"
                     );
                 }
+                let rect = |name| {
+                    let [left, top, right, bottom]: [f32; 4] = serde_json::from_value(
+                        controls
+                            .iter()
+                            .find(|button| button["name"] == name)
+                            .unwrap()["rect"]
+                            .clone(),
+                    )
+                    .unwrap();
+                    egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))
+                };
+                let cpus = rect("slurm-cpus");
+                let gpus = rect("slurm-gpus");
+                assert!(!cpus.intersects(gpus));
+                if width > 460. {
+                    assert!((cpus.center().y - gpus.center().y).abs() <= 1.);
+                    assert!(cpus.right() < gpus.left());
+                } else {
+                    assert!(cpus.bottom() < gpus.top());
+                }
                 assert!(!controls.iter().any(|button| {
                     let name = button["name"].as_str().unwrap();
                     name.starts_with("slurm-mode-") || name.starts_with("slurm-execution-mode:")

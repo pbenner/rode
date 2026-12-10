@@ -148,6 +148,22 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             screenshot(window, "compact-form.png")
             ui.resize(1380, 900)
             screenshot(window, "form.png")
+
+            def resource_counts_are_adjacent(layout):
+                rectangles = {control["name"]: control["rect"] for control in layout["buttons"]}
+                cpus = rectangles.get("slurm-cpus")
+                gpus = rectangles.get("slurm-gpus")
+                return (
+                    cpus is not None
+                    and gpus is not None
+                    and cpus[2] < gpus[0]
+                    and max(cpus[1], gpus[1]) < min(cpus[3], gpus[3])
+                )
+
+            ui.layout(
+                resource_counts_are_adjacent,
+                "CPU and GPU counts did not become adjacent after resizing",
+            )
             # A saved GRES override must be visible and explicitly removable.
             ui.click("slurm-advanced")
             ui.hint("GRES per node")

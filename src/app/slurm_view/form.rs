@@ -130,27 +130,41 @@ impl EditorApp {
         layout::section(ui, "Resources", palette, |ui| {
             let draft = &mut self.slurm.draft;
             let compact = ui.available_width() < 460.;
+            egui::Grid::new("slurm-resource-counts")
+                .num_columns(if compact { 2 } else { 4 })
+                .spacing([12., 6.])
+                .show(ui, |ui| {
+                    for (label, probe, value, minimum, enabled) in [
+                        ("CPUs per node", "slurm-cpus", &mut draft.cpus, 1, true),
+                        (
+                            "GPUs (total)",
+                            "slurm-gpus",
+                            &mut draft.gpus,
+                            0,
+                            draft.gres.trim().is_empty(),
+                        ),
+                    ] {
+                        layout::field_label(ui, label, false);
+                        let response = ui.add_enabled(
+                            enabled,
+                            crate::keyboard::named(
+                                label,
+                                egui::DragValue::new(value).range(minimum..=65536),
+                            ),
+                        );
+                        super::super::ui_probe::button(ui, probe, &response);
+                        if compact {
+                            ui.end_row();
+                        }
+                    }
+                    if !compact {
+                        ui.end_row();
+                    }
+                });
             egui::Grid::new("slurm-resources")
                 .num_columns(if compact { 1 } else { 2 })
                 .spacing([12., 6.])
                 .show(ui, |ui| {
-                    layout::field_label(ui, "CPUs per node", compact);
-                    let cpus = ui.add(crate::keyboard::named(
-                        "CPUs per node",
-                        egui::DragValue::new(&mut draft.cpus).range(1..=65536),
-                    ));
-                    super::super::ui_probe::button(ui, "slurm-cpus", &cpus);
-                    ui.end_row();
-                    layout::field_label(ui, "GPUs (total)", compact);
-                    let gpus = ui.add_enabled(
-                        draft.gres.trim().is_empty(),
-                        crate::keyboard::named(
-                            "GPUs (total)",
-                            egui::DragValue::new(&mut draft.gpus).range(0..=65536),
-                        ),
-                    );
-                    super::super::ui_probe::button(ui, "slurm-gpus", &gpus);
-                    ui.end_row();
                     for (label, value, hint) in [
                         (
                             "Time (H or H:MM)",
