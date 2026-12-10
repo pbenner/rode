@@ -53,16 +53,43 @@ impl EditorApp {
             ui.colored_label(palette.muted, snapshot.warning);
         }
         for job in snapshot.jobs {
+            let running = job.state == "RUNNING";
             let owner = self
                 .sessions
                 .available
                 .iter()
                 .find(|info| is_owner(info) && info.allocation.as_ref() == Some(&job.name))
                 .cloned();
-            layout::card(ui, palette, |ui| {
+            let card = layout::card(ui, palette, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong(format!("Job {} · {}", job.id, job.state));
-                    if job.state == "RUNNING" && job.id.bytes().all(|b| b.is_ascii_digit()) {
+                    ui.strong(format!("Job {}", job.id));
+                    let color = if running {
+                        palette.success
+                    } else {
+                        palette.muted
+                    };
+                    let badge = egui::Frame::new()
+                        .stroke(Stroke::new(1.0_f32, color))
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(match job.state.as_str() {
+                                    "RUNNING" => "✓ Running",
+                                    "PENDING" => "Queued",
+                                    "CONFIGURING" => "Starting…",
+                                    state => state,
+                                })
+                                .strong()
+                                .color(color),
+                            )
+                        });
+                    ui_probe::button(
+                        ui,
+                        &format!("slurm-job-status:{}:{}", job.id, job.state),
+                        &badge.inner,
+                    );
+                    if running && job.id.bytes().all(|b| b.is_ascii_digit()) {
                         let button = crate::keyboard::button(ui, "Start model server…");
                         ui_probe::button(ui, &format!("model-server-for-job:{}", job.id), &button);
                         if button.clicked() {
@@ -125,6 +152,14 @@ impl EditorApp {
                 );
                 self.allocation_owner_ui(ui, ctx, &job.name);
             });
+            if running {
+                ui.painter().rect_stroke(
+                    card.response.rect.shrink(1.),
+                    layout::card_frame(palette).corner_radius,
+                    Stroke::new(1.5_f32, palette.success),
+                    egui::StrokeKind::Inside,
+                );
+            }
             ui.add_space(8.);
         }
         let pending: Vec<_> = self

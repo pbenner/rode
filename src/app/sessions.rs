@@ -382,10 +382,11 @@ impl EditorApp {
             .documents
             .iter()
             .any(|doc| doc.notebook().is_some_and(|v| v.uses_slurm()));
-        let scheduler_visible = self.panel_visible(Panel::Slurm)
+        let scheduler_needed = self.panel_visible(Panel::Slurm)
             || self.panel_visible(Panel::Debug)
-            || self.model_scheduler_needed();
-        if (scheduler_visible
+            || self.model_scheduler_needed()
+            || self.slurm.waiting_for_allocations();
+        if (scheduler_needed
             || allocation_visible
             || notebook_allocation
             || matches!(self.dialog, Dialog::Slurm | Dialog::SlurmModel))
@@ -397,7 +398,7 @@ impl EditorApp {
             self.refresh_slurm(None, ctx);
         }
         if manager
-            || scheduler_visible
+            || scheduler_needed
             || allocation_visible
             || notebook_allocation
             || matches!(self.dialog, Dialog::Slurm | Dialog::SlurmModel)
@@ -567,7 +568,10 @@ impl EditorApp {
             if slurm_view::is_owner(&info) {
                 self.sessions.update_info(&mut self.terminal, info.clone());
                 if let Some(backend) = self.sessions.backend.clone() {
-                    self.attach_allocation_owner(info, &backend, ctx);
+                    self.attach_allocation_owner(info.clone(), &backend, ctx);
+                    if effects.created_persistence.is_some() {
+                        self.slurm.watch_allocation(&info);
+                    }
                 }
                 self.slurm.last = None;
                 self.drain_terminal_commands(ctx, None);

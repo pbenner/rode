@@ -122,6 +122,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             args = json.loads((state / "job.json").read_text())["args"]
             assert "--gpus=2" in args and "--time=2:00:00" in args and "--mem=80G" in args, args
             ui.control("slurm-job:4242:PENDING")
+            ui.control("slurm-job-status:4242:PENDING")
             screenshot(window, "pending.png")
             (state / "grant").touch()
             ui.wait(
@@ -130,6 +131,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
                 timeout=18,
             )
             ui.control("slurm-job:4242:RUNNING")
+            ui.control("slurm-job-status:4242:RUNNING")
             screenshot(window, "active.png")
             theme("phosphor", ui=ui)
             ui.control("slurm-job:4242:RUNNING")

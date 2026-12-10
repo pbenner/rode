@@ -10,6 +10,140 @@ fn info(id: &str, root: &str) -> rode_session::Info {
     .unwrap()
 }
 
+fn queue_job(name: &str, state: &str) -> slurm::Snapshot {
+    slurm::Snapshot {
+        jobs: vec![slurm::Job {
+            id: "4242".into(),
+            name: name.into(),
+            state: state.into(),
+            nodes: "gpu-test".into(),
+            elapsed: "0:00".into(),
+            remaining: "1:00:00".into(),
+            tres: "cpu=1,gres/gpu=1".into(),
+            gpus: Some(1),
+        }],
+        warning: String::new(),
+    }
+}
+
+#[test]
+fn ready_notifications_use_the_first_wait_and_fire_once_only_after_ten_seconds() {
+    for seconds in [1, 10, 11, 3600] {
+        let now = Instant::now();
+        let mut readiness = readiness::Readiness::default();
+        readiness.watch("reservation".into(), now);
+        readiness.observe(&slurm::Snapshot::default(), now);
+        readiness.observe(&queue_job("another-job", "RUNNING"), now);
+        assert!(readiness.waiting());
+        for state in ["PENDING", "CONFIGURING"] {
+            readiness.observe(&queue_job("reservation", state), now);
+            assert!(readiness.take_ready().is_empty());
+        }
+        let granted = now + Duration::from_secs(seconds);
+        readiness.watch("reservation".into(), granted);
+        readiness.observe(&queue_job("reservation", "RUNNING"), granted);
+        assert!(!readiness.waiting());
+        assert_eq!(
+            readiness.take_ready(),
+            if seconds > 10 {
+                vec!["Slurm allocation 4242 is ready on gpu-test."]
+            } else {
+                vec![]
+            }
+        );
+        readiness.observe(&queue_job("reservation", "RUNNING"), granted);
+        assert!(readiness.take_ready().is_empty());
+    }
+}
+
+#[test]
+fn cancelled_failed_and_unwatched_allocations_do_not_notify() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(30);
+    for state in ["CANCELLED", "FAILED", "TIMEOUT", "COMPLETING"] {
+        let mut readiness = readiness::Readiness::default();
+        readiness.watch("reservation".into(), now);
+        readiness.observe(&queue_job("reservation", state), later);
+        assert!(!readiness.waiting());
+        readiness.observe(&queue_job("reservation", "RUNNING"), later);
+        assert!(readiness.take_ready().is_empty());
+    }
+    let mut readiness = readiness::Readiness::default();
+    readiness.observe(&queue_job("reservation", "RUNNING"), later);
+    assert!(readiness.take_ready().is_empty());
+    readiness.watch("reservation".into(), now);
+    readiness.observe(&queue_job("reservation", "RUNNING"), later);
+    readiness.forget("reservation");
+    assert!(readiness.take_ready().is_empty());
+}
+
+#[test]
+fn ready_notifications_preserve_errors_and_project_changes_but_never_cross_hosts() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    let mut workspace = crate::app::tests::remote_workspace();
+    workspace.remote = None;
+    app.workspace.set_fixture(Some(workspace));
+    app.slurm.select_host("LOCAL".into());
+    let now = Instant::now();
+    app.slurm.readiness.watch("reservation".into(), now);
+    app.session_context_reset();
+    assert!(app.slurm.waiting_for_allocations());
+    app.slurm.readiness.observe(
+        &queue_job("reservation", "RUNNING"),
+        now + Duration::from_secs(11),
+    );
+    app.notify("An existing error", true);
+    app.slurm_tick(&ctx);
+    assert_eq!(app.notice.as_ref().unwrap().0, "An existing error");
+    app.notice = None;
+    app.slurm_tick(&ctx);
+    let notice = app.notice.clone().unwrap();
+    assert_eq!(notice.0, "Slurm allocation 4242 is ready on gpu-test.");
+    assert!(!notice.1);
+    app.slurm_tick(&ctx);
+    assert_eq!(app.notice, Some(notice));
+    app.slurm.readiness.watch("other-reservation".into(), now);
+    app.slurm.select_host("SSH host".into());
+    assert!(!app.slurm.waiting_for_allocations());
+    assert!(app.slurm.readiness.take_ready().is_empty());
+}
+
+#[test]
+fn running_allocations_have_themed_status_and_card_emphasis() {
+    for theme in crate::theme::Theme::builtins() {
+        for (state, label) in [("PENDING", "Queued"), ("RUNNING", "✓ Running")] {
+            let ctx = egui::Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = EditorApp::new(&cc, Startup::default());
+            app.themes.select(&theme.id, &ctx).unwrap();
+            app.slurm.snapshot = Some(queue_job("reservation", state));
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(850., 560.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.slurm_allocations_ui(ui, ctx));
+                },
+            );
+            assert!(output.shapes.iter().any(|shape| matches!(
+                &shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == label
+                    && (state != "RUNNING" || text.galley.job.sections[0].format.color == theme.palette.success)
+            )), "Missing themed status for {}: {state}", theme.id);
+            assert_eq!(output.shapes.iter().any(|shape| matches!(
+                &shape.shape,
+                egui::Shape::Rect(rect) if rect.stroke.width == 1.5 && rect.stroke.color == theme.palette.success
+            )), state == "RUNNING", "Missing card emphasis for {}: {state}", theme.id);
+        }
+    }
+}
+
 #[test]
 fn unmatched_owners_distinguish_initial_loading_failed_queries_and_absent_jobs() {
     let ctx = egui::Context::default();

@@ -3,6 +3,7 @@
 use super::sessions::{Confirm, Job};
 mod allocations;
 mod form;
+mod readiness;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -22,6 +23,7 @@ pub(super) struct State {
     cleanups: Vec<Arc<AtomicBool>>,
     host: String,
     owners: Vec<Owner>,
+    readiness: readiness::Readiness,
 }
 struct Owner {
     info: rode_session::Info,
@@ -42,6 +44,7 @@ impl State {
         }
         self.release_views(None);
         self.reset_cache();
+        self.readiness = Default::default();
         self.host = host;
         true
     }
@@ -59,6 +62,9 @@ impl State {
             }
             if owner.view.is_alive() {
                 self.cleanups.push(owner.view.alive.clone());
+            }
+            if let Some(name) = &owner.info.allocation {
+                self.readiness.forget(name);
             }
             false
         });
@@ -93,6 +99,7 @@ impl State {
         self.cancelling = false;
         match result {
             Ok(project::Response::Slurm(snapshot)) => {
+                self.readiness.observe(&snapshot, Instant::now());
                 self.snapshot = Some(snapshot);
                 self.error.clear();
             }
@@ -113,6 +120,20 @@ impl State {
         self.busy = false;
         self.cancelling = false;
         self.last = None;
+    }
+    /// Keep polling this window's submitted reservations until their first ready state.
+    pub(super) fn waiting_for_allocations(&self) -> bool {
+        self.readiness.waiting()
+    }
+    pub(super) fn watch_allocation(&mut self, info: &rode_session::Info) {
+        if self
+            .owners
+            .iter()
+            .any(|owner| owner.info.id == info.id && owner.view.is_alive())
+            && let Some(name) = &info.allocation
+        {
+            self.readiness.watch(name.clone(), Instant::now());
+        }
     }
     /// Submit a scheduler read or confirmed cancellation with captured executable choices.
     pub(super) fn refresh_slurm(
@@ -353,6 +374,18 @@ impl EditorApp {
             if owner.info.alive && !owner.view.is_alive() {
                 owner.info.alive = false;
                 self.slurm.last = None;
+            }
+            if !owner.view.is_alive()
+                && let Some(name) = &owner.info.allocation
+            {
+                self.slurm.readiness.forget(name);
+            }
+        }
+        // A ready allocation must not erase an error the user has not dismissed.
+        if !self.notice.as_ref().is_some_and(|(_, error, _)| *error) {
+            let ready = self.slurm.readiness.take_ready();
+            if !ready.is_empty() {
+                self.notify(ready.join("\n"), false);
             }
         }
         // Keep recent failed/ended progress visible instead of erasing scheduler
