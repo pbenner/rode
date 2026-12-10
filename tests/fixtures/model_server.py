@@ -60,11 +60,9 @@ def server():
         assert os.environ["OLLAMA_NOPRUNE"] == "1"
         assert os.environ["OLLAMA_KEEP_ALIVE"] == "-1"
         assert os.environ["OLLAMA_NUM_PARALLEL"] == "1"
-    child = None
-    if vllm or ollama:
-        child = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"])
-        if vllm:
-            args.gpu = "none" if os.environ.get("CUDA_VISIBLE_DEVICES") == "" else "auto"
+    child = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"])
+    if vllm:
+        args.gpu = "none" if os.environ.get("CUDA_VISIBLE_DEVICES") == "" else "auto"
     key = None if ollama else os.environ["VLLM_API_KEY" if vllm else "COLI_API_KEY"]
     publish(
         args.model / "worker.json",
@@ -74,10 +72,12 @@ def server():
             "job": os.environ.get("SLURM_JOB_ID"),
             "gpu": args.gpu,
             "backend": "ollama" if ollama else "vllm" if vllm else "colibri",
-            "child_pid": child.pid if child else None,
+            "child_pid": child.pid,
             "args": vars(args) | {"model": str(args.model)},
         },
     )
+    if not ollama and not vllm and (args.model / "no-gpu").exists():
+        print("[qtier] no visible CUDA devices -> CPU path", file=sys.stderr, flush=True)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"

@@ -220,8 +220,12 @@ impl Agents {
             });
             ui.add(egui::Label::new(palette.tag(&root)).truncate()).on_hover_text(&root);
             if agents.settings && !answering {
+                let frame = layout::settings_frame(palette);
+                let height = ((ui.available_height()-90.).clamp(60.,240.) - frame.total_margin().sum().y).max(1.);
+                let settings = frame.show(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("agent-settings-scroll")
-                    .max_height((ui.available_height()-90.).clamp(60.,240.)).show(ui,|ui| {
+                    .auto_shrink([false, true])
+                    .max_height(height).show(ui,|ui| {
                     // Presentation stays editable while the execution controls
                     // below are disabled for an active or queued turn.
                     let activity = crate::keyboard::checkbox(ui, &mut agents.show_completed_tools, "Keep completed tool activity visible")
@@ -276,6 +280,8 @@ impl Agents {
                     });
                     ui.label(RichText::new("Agent settings are saved for this project; display preferences apply to all projects. Model and Access controls are below. Executable/provider changes start a new conversation. Use the agent's login or environment for credentials.").small().color(palette.muted));
                 });
+                });
+                ui_probe::button(ui, "agent-settings-panel", &settings.response);
             }
             if let Some(status) = agents.chat.response_style_status(agents.config.personality) {
                 let mismatch = matches!(status, agent::response_style::Status::Mismatch { .. });

@@ -14,6 +14,24 @@ pub(super) mod resize;
 #[cfg(test)]
 pub(super) mod tests;
 
+/// Expanded settings need a complete boundary against the surrounding tool or
+/// notebook, including on translucent backgrounds. Only the inset fill fades;
+/// its neutral outline stays visible independently of focus and popup opacity.
+pub(super) fn settings_frame(palette: Palette) -> egui::Frame {
+    let metrics = palette.ui.unwrap_or_default();
+    let border = palette
+        .control_border
+        .unwrap_or(palette.border)
+        .lerp_to_gamma(palette.text, 0.35)
+        .to_opaque();
+    egui::Frame::new()
+        .fill(palette.inset_fill(palette.raised))
+        .stroke(egui::Stroke::new(metrics.border_width.max(1.5), border))
+        .corner_radius(metrics.surface_radius)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .outer_margin(egui::Margin::symmetric(0, 4))
+}
+
 /// Width of a standard text button using the active font and control padding.
 /// Path rows reserve this before sizing their editor so adjacent controls cannot overlap.
 pub(super) fn button_width(ui: &egui::Ui, text: &str) -> f32 {

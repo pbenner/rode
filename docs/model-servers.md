@@ -54,13 +54,16 @@ or stopped managed server is never replaced automatically with a cloud provider.
    Under **vLLM settings**, adjust tensor parallel ranks, device memory budget,
    precision and an optional reasoning parser. Parallel ranks run on one node;
    reserve at least that many GPUs for GPU execution through Slurm.
+   **Saved profile** loads a previous configuration and appears only after a
+   profile has been saved. **Engine** selects the server software; unsaved edits
+   appear as **Custom settings** in the profile selector.
 3. To reserve resources first, choose **Create new allocation…** in **Run on**.
    The existing allocation form preserves the model draft. After submitting, the
    model form waits for that exact allocation to reach RUNNING and selects it.
    Closing the allocation form leaves the draft unchanged.
-4. Click **Start server**. Profiles are saved per host/project. RODE checks that
-   the engine and selected model are ready; startup errors and recent diagnostics
-   appear in the server card's log.
+4. Check the destination on **Start on…**, then click it. Profiles are saved per
+   host/project. RODE checks that the engine and selected model are ready;
+   startup errors and recent diagnostics appear in the server card's log.
 5. In chat, select **Claude Code · Anthropic**, then choose the ready server in
    **Agent settings → Model server** and start a new conversation.
 
@@ -70,6 +73,16 @@ approval, including when Auto was previously saved; other explicitly selected
 permission modes remain available. Your normal Claude connection keeps its saved
 settings. Start a new chat to apply this behavior to a session that was already
 running before an update.
+
+An existing Slurm allocation is used only when selected under **Run on** or when
+starting from that allocation's **Start model server…** button. The launch button
+names its destination, and the server card shows **Project host** or **Slurm
+allocation JOBID**. Reserving a GPU alone does not move a project-host server
+into the allocation; stop that server and start one with the intended target.
+If GPU-selected Colibri reports that no CUDA device is usable and falls back to
+CPU, RODE marks the server **Failed**, retains its diagnostics and stops its model
+worker. The allocation remains available. Check the target, GPU drivers, device
+permissions and sandbox grants before restarting.
 
 Ollama runs as a separate loopback instance, leaving an existing Ollama service
 alone. RODE disables cloud inference and model pruning in its instance, checks

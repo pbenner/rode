@@ -129,22 +129,36 @@ def run():
         )
         child = subprocess.Popen(command, start_new_session=True)
 
+        def exited():
+            # Keep the leader waitable until the entire simulated Slurm step
+            # has been signalled. Popen.poll() reaps it and can leave an engine
+            # child alive when the compute worker exits on a startup failure.
+            return os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
         def end_step(_signal=None, _frame=None):
-            if child.poll() is None:
+            try:
                 os.killpg(child.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
 
         signal.signal(signal.SIGTERM, end_step)
         signal.signal(signal.SIGHUP, end_step)
         try:
-            while child.poll() is None and record.exists():
+            while not exited() and record.exists():
                 time.sleep(0.05)
         finally:
+            # No handler may address this group after wait() releases its ID.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
             end_step()
+            deadline = time.monotonic() + 3
+            while not exited() and time.monotonic() < deadline:
+                time.sleep(0.01)
             try:
-                child.wait(timeout=3)
-            except subprocess.TimeoutExpired:
                 os.killpg(child.pid, signal.SIGKILL)
-                child.wait()
+            except ProcessLookupError:
+                pass
+            child.wait()
         return child.returncode
     if program == "squeue":
         if (state / "queue-error").exists():

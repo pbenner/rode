@@ -394,20 +394,21 @@ impl EditorApp {
                     ui_probe::button(ui, &format!("model-server-status:{}", info.status), &label);
                     ui.label(&info.configuration);
                 });
-                ui.add(
-                    egui::Label::new(palette.tag(format!(
-                            "{} · {} · {}",
-                            info.target
-                                .as_ref()
-                                .and_then(|t| t["id"].as_str())
-                                .map(|id| format!("Slurm {id}"))
-                                .unwrap_or_else(|| "Project host".into()),
-                            info.mode,
-                            info.root
-                        )))
-                    .truncate(),
-                )
-                .on_hover_text(&info.root);
+                ui.horizontal_wrapped(|ui| {
+                    let destination = info.target
+                        .as_ref()
+                        .and_then(|t| t["id"].as_str())
+                        .map(|id| format!("Slurm allocation {id}"))
+                        .unwrap_or_else(|| "Project host".into());
+                    let label = ui.strong(&destination);
+                    ui_probe::value(ui, &format!("model-server-target:{}", info.id), &label, &destination);
+                    if info.target.is_none() {
+                        label.on_hover_text("Runs directly on the project host. To use an allocation, select it under Run on before starting the server.");
+                    }
+                    ui.label(palette.tag(&info.mode));
+                });
+                ui.add(egui::Label::new(RichText::new(&info.root).color(palette.muted)).truncate())
+                    .on_hover_text(&info.root);
                 ui.horizontal_wrapped(|ui| {
                     if let Some(owner) = self.models.owners.iter_mut().find(|o| o.id == info.id) {
                         let stop = ui.add_enabled(

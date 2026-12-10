@@ -1,4 +1,5 @@
 //! Compute-side model supervision and forwarding to its fixed loopback endpoint.
+mod colibri;
 mod launch;
 mod ollama;
 use anyhow::{Context, Result, ensure};
@@ -142,6 +143,7 @@ fn serve(output: Output) -> Result<()> {
     )?;
     let mut child = launch::spawn(&profile, &key, port)?;
     let (logged, logs_done) = mpsc::channel();
+    let mut pending_logs = 0;
     for mut pipe in [
         child
             .stdout
@@ -158,9 +160,22 @@ fn serve(output: Output) -> Result<()> {
         let output = output.clone();
         let key = key.clone();
         let logged = logged.clone();
+        let require_gpu = profile.backend == inference::Backend::Colibri && profile.gpu;
+        pending_logs += 1;
         std::thread::spawn(move || {
-            let _ = diagnostics(&mut pipe, &key, |text| emit(&output, Event::Log { text }));
-            let _ = logged.send(());
+            // Inspect each pipe independently so concurrent stdout cannot split
+            // a GPU failure emitted on stderr. Publish diagnostics before error.
+            let mut gpu = colibri::GpuCheck::default();
+            let result = diagnostics(&mut pipe, &key, |text| {
+                let result = if require_gpu {
+                    gpu.observe(text.as_bytes())
+                } else {
+                    Ok(())
+                };
+                emit(&output, Event::Log { text })?;
+                result
+            });
+            let _ = logged.send(result);
         });
     }
     drop(logged);
@@ -182,16 +197,18 @@ fn serve(output: Output) -> Result<()> {
     let mut sockets: HashMap<u64, TcpStream> = HashMap::new();
     let result = (|| -> Result<()> {
         loop {
+            while let Ok(result) = logs_done.try_recv() {
+                pending_logs -= 1;
+                result?;
+            }
             if let Some(status) = server.0.try_wait()? {
                 // Preserve startup errors before reporting terminal failure. A
                 // descendant holding a pipe cannot prevent bounded cleanup.
                 let until = Instant::now() + Duration::from_millis(500);
-                for _ in 0..2 {
-                    if logs_done
-                        .recv_timeout(until.saturating_duration_since(Instant::now()))
-                        .is_err()
-                    {
-                        break;
+                for _ in 0..pending_logs {
+                    match logs_done.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                        Ok(result) => result?,
+                        Err(_) => break,
                     }
                 }
                 if !ready {

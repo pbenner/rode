@@ -563,9 +563,8 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             !std::path::Path::new(&format!("/proc/{}", worker["pid"])).exists(),
             "Model subprocess survived its final owner"
         );
-        if let Some(pid) = worker["child_pid"].as_u64() {
-            until(|| !std::path::Path::new(&format!("/proc/{pid}")).exists());
-        }
+        let pid = worker["child_pid"].as_u64().unwrap();
+        until(|| !std::path::Path::new(&format!("/proc/{pid}")).exists());
     }
     // Startup errors and cancellation while loading must reap the owned process,
     // without waiting for health readiness or touching the allocation itself.
@@ -642,12 +641,21 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
             "permissions",
             "interpreter",
             "installation",
+            "gpu-fallback",
         ] {
+            if failure == "gpu-fallback" && backend != Backend::Colibri {
+                continue;
+            }
             let mut fixture = Fixture::new();
             let root = fixture.root.path().to_str().unwrap().to_string();
             let model = fixture.root.path().join("model");
             fs::create_dir(&model).unwrap();
             let executable = fixture.root.path().join("model-not-installed");
+            if failure == "gpu-fallback" {
+                fs::write(model.join("no-gpu"), "GPU initialization failed").unwrap();
+                fs::write(&executable, include_str!("fixtures/model_server.py")).unwrap();
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+            }
             if ["permissions", "interpreter", "installation"].contains(&failure) {
                 let code = if failure == "interpreter" {
                     "#!/rode-nonexistent-python\n"
@@ -739,6 +747,7 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
             let expected = match failure {
                 "permissions" => "Check executable permissions".into(),
                 "installation" => format!("{} failed before becoming ready", backend.label()),
+                "gpu-fallback" => "could not use a GPU and fell back to CPU".into(),
                 _ => format!(
                     "Install {} there or select its full executable path",
                     backend.label()
@@ -759,6 +768,29 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
                         .contains("ModuleNotFoundError: model_fixture_dependency"),
                     "Startup diagnostics were lost"
                 );
+            }
+            if failure == "gpu-fallback" {
+                assert!(
+                    state
+                        .inference
+                        .as_ref()
+                        .unwrap()
+                        .logs
+                        .contains("[qtier] no visible CUDA devices -> CPU path")
+                );
+                let worker: serde_json::Value =
+                    serde_json::from_slice(&fs::read(model.join("worker.json")).unwrap()).unwrap();
+                assert_eq!(
+                    worker["job"],
+                    if slurm {
+                        serde_json::json!("4242")
+                    } else {
+                        serde_json::Value::Null
+                    }
+                );
+                for pid in [&worker["pid"], &worker["child_pid"]] {
+                    until(|| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+                }
             }
             // Selecting a failed managed server must fail before an ACP process
             // is launched, rather than silently using the default cloud provider.

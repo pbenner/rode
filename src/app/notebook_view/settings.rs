@@ -98,8 +98,10 @@ impl EditorApp {
         let palette = self.themes.active().palette;
         let mut action = None;
         ui.add_space(6.);
-        let height = (ui.available_height() - 120.).clamp(1., 240.);
-        let settings = egui::ScrollArea::vertical()
+        let frame = layout::settings_frame(palette);
+        let height =
+            ((ui.available_height() - 120.).clamp(1., 240.) - frame.total_margin().sum().y).max(1.);
+        let settings = frame.show(ui, |ui| egui::ScrollArea::vertical()
             .id_salt(("notebook-settings", id))
             .max_height(height)
             .auto_shrink([false, true])
@@ -332,9 +334,10 @@ impl EditorApp {
                         fields.value(ui, |ui, width| self.notebook_output_memory(ui, id, width));
                     });
                 });
-            });
+            }));
+        ui_probe::button(ui, "notebook-settings-panel", &settings.response);
         ui_probe::region(ui, "notebook-settings-content", &ui.response(), || {
-            Some(settings.inner_rect)
+            Some(settings.inner.inner_rect)
         });
         action
     }

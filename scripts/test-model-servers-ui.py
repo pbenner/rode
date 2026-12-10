@@ -68,6 +68,21 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
             ("ollama", "gpu", "auto"),
         ]:
             ui.click("model-server-new")
+            if backend == "colibri" and processor == "cpu":
+                ui.absent("model-profile")
+                screenshot(ui.window, "model-engine-without-profiles.png")
+            else:
+                ui.control("model-profile")
+            if backend == "colibri" and processor == "gpu":
+                ui.click("model-backend")
+                ui.click("model-backend-ollama")
+                ui.edit("model-profile-name", "Unsaved changes")
+                ui.click("model-profile")
+                ui.click("model-profile-choice:Direct colibri cpu")
+                ui.value("model-backend-value", "Colibri")
+                ui.value("model-profile-name-value", "Direct colibri cpu")
+                ui.value("model-folder-value", str(model))
+                screenshot(ui.window, "model-profile-and-engine.png")
             ui.click("model-backend")
             ui.click("model-backend-" + backend)
             ui.edit("model-profile-name", "Direct " + backend + " " + processor)
@@ -86,7 +101,10 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
                 screenshot(ui.window, "ollama-" + processor + "-form.png")
                 if processor == "gpu":
                     ui.resize(850, 560)
-                    ui.control("model-ollama-store")
+                    ui.control("model-profile")
+                    ui.control("model-backend")
+                    screenshot(ui.window, "model-selectors-compact.png")
+                    ui.scroll_to_control("model-ollama-store", over="model-backend")
                     screenshot(ui.window, "ollama-compact-form.png")
                     ui.resize(1380, 900)
             if backend == "vllm":
@@ -100,10 +118,45 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
                 )
                 ui.click("model-vllm-settings")
             ui.value("model-target-value", "host")
+            ui.value("model-server-start-destination", "project host")
+            failed_gpu = None
+            if backend == "colibri" and processor == "gpu":
+                (model / "no-gpu").touch()
+                ui.click("model-server-start")
+                ui.control("model-server-status:Failed")
+                failed = next(item for item in rpc("runtimes") if item["kind"] == "inference")
+                failed_gpu = failed["id"]
+                ui.wait(
+                    lambda: any(
+                        item["id"] == failed["id"] and not item["alive"] for item in rpc("runtimes")
+                    ),
+                    "GPU fallback did not stop the model worker",
+                )
+                worker = json.loads((model / "worker.json").read_text())
+                for pid in (worker["pid"], worker["child_pid"]):
+                    ui.wait(
+                        lambda pid=pid: not Path(f"/proc/{pid}").exists(),
+                        "CPU fallback process survived",
+                    )
+                ui.value("model-server-target:" + failed["id"], "Project host")
+                screenshot(ui.window, "colibri-gpu-unavailable.png")
+                (model / "no-gpu").unlink()
+                ui.click("model-server-edit:" + failed["id"])
+                ui.value("model-server-start-destination", "project host")
+            if backend == "colibri" and processor == "cpu":
+                (model / "no-gpu").touch()
             ui.click("model-server-start")
             ui.control("model-server-status:Ready")
+            if failed_gpu:
+                ui.click("model-server-dismiss:" + failed_gpu)
+                ui.wait(
+                    lambda: all(item["id"] != failed_gpu for item in rpc("runtimes")),
+                    "Failed GPU server did not dismiss",
+                )
+            (model / "no-gpu").unlink(missing_ok=True)
             direct = next(item for item in rpc("runtimes") if item["kind"] == "inference")
             assert direct.get("target") is None, direct
+            ui.value("model-server-target:" + direct["id"], "Project host")
             worker = json.loads((model / "worker.json").read_text())
             assert worker["job"] is None and worker["gpu"] == flag, worker
             assert worker["backend"] == backend, worker
@@ -119,10 +172,10 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
             ui.click("model-server-stop-confirm")
             ui.wait(lambda: not rpc("runtimes"), "Direct server did not stop")
             ui.wait(lambda: not Path(f"/proc/{worker['pid']}").exists(), "Direct worker survived")
-            if worker["child_pid"]:
-                ui.wait(
-                    lambda: not Path(f"/proc/{worker['child_pid']}").exists(), "GPU rank survived"
-                )
+            ui.wait(
+                lambda: not Path(f"/proc/{worker['child_pid']}").exists(),
+                "Model engine child survived",
+            )
             ui.click("model-server-dismiss:" + direct["id"])
             ui.absent("model-server-dismiss:" + direct["id"])
         (model / "worker.json").unlink()
@@ -138,6 +191,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.edit("model-folder", str(model))
         ui.edit("model-id", "fixture-colibri")
         ui.value("model-target-value", "4242")
+        ui.value("model-server-start-destination", "Slurm 4242")
         ui.click("model-server-start")
         ui.control("model-server-status:Failed")
         failed = next(item for item in rpc("runtimes") if item["kind"] == "inference")
@@ -160,6 +214,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         runtimes = rpc("runtimes")
         server = next(item for item in runtimes if item["kind"] == "inference")
         assert server["target"]["id"] == "4242", server
+        ui.value("model-server-target:" + server["id"], "Slurm allocation 4242")
         assert not server["persistent"], server
         worker = json.loads((model / "worker.json").read_text())
         assert worker["job"] == "4242" and worker["visible"] == "0,1", worker

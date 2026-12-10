@@ -321,61 +321,79 @@ impl EditorApp {
             ui.strong("Start model server");
             ui.add(egui::Label::new("Install the selected engine on the execution host, then choose a model and where to run it.").wrap());
             let profiles = self.workbench.model_profiles().to_vec();
-            ui.horizontal_wrapped(|ui| {
-                crate::keyboard::ComboBox::new("model-profile", "Saved model profile")
-                    .selected_text(&self.models.draft.name)
-                    .show_ui(ui, |ui| {
-                        for profile in profiles {
-                            if crate::keyboard::selectable_label(
-                                ui,
-                                profile == self.models.draft,
-                                &profile.name,
-                            )
-                            .clicked()
-                            {
-                                self.models.draft = profile;
-                                self.models.folder = None;
-                            }
-                        }
-                    });
-                let mut backend = self.models.draft.backend;
-                let engine = crate::keyboard::ComboBox::new("model-backend", "Model engine")
-                    .selected_text(backend.label())
-                    .show_ui(ui, |ui| {
-                        for (value, probe) in [
-                            (Backend::Colibri, "model-backend-colibri"),
-                            (Backend::Vllm, "model-backend-vllm"),
-                            (Backend::Ollama, "model-backend-ollama"),
-                        ] {
-                            let option = crate::keyboard::selectable_value(
-                                ui,
-                                &mut backend,
-                                value,
-                                value.label(),
-                            );
-                            ui_probe::button(ui, probe, &option);
-                        }
-                    });
-                ui_probe::button(ui, "model-backend", &engine.response);
-                if backend != self.models.draft.backend {
-                    self.models.draft.select_backend(backend);
-                    self.models.folder = None;
-                }
-            });
-            let backend = self.models.draft.backend;
-            let vllm = backend == Backend::Vllm;
-            let ollama = backend == Backend::Ollama;
-            let executable_label = format!("{} executable", backend.label());
-            let model_label = match backend {
-                Backend::Colibri => "Model folder",
-                Backend::Vllm => "Model location",
-                Backend::Ollama => "Installed model",
-            };
             let compact = ui.available_width() < 480.;
             egui::Grid::new("model-profile-fields")
                 .num_columns(if compact { 1 } else { 2 })
                 .spacing([12., 6.])
                 .show(ui, |ui| {
+                    if !profiles.is_empty() {
+                        layout::field_label(ui, "Saved profile", compact);
+                        let selected = profiles
+                            .iter()
+                            .find(|profile| **profile == self.models.draft)
+                            .map(|profile| profile.name.as_str())
+                            .unwrap_or("Custom settings");
+                        let selector =
+                            crate::keyboard::ComboBox::new("model-profile", "Saved profile")
+                                .width(ui.available_width().clamp(1., 360.))
+                                .truncate()
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    for profile in profiles {
+                                        let choice = crate::keyboard::selectable_label(
+                                            ui,
+                                            profile == self.models.draft,
+                                            &profile.name,
+                                        );
+                                        ui_probe::button(
+                                            ui,
+                                            &format!("model-profile-choice:{}", profile.name),
+                                            &choice,
+                                        );
+                                        if choice.clicked() {
+                                            self.models.draft = profile;
+                                            self.models.folder = None;
+                                        }
+                                    }
+                                });
+                        ui_probe::button(ui, "model-profile", &selector.response);
+                        ui.end_row();
+                    }
+                    layout::field_label(ui, "Engine", compact);
+                    let mut backend = self.models.draft.backend;
+                    let engine = crate::keyboard::ComboBox::new("model-backend", "Engine")
+                        .width(ui.available_width().clamp(1., 360.))
+                        .selected_text(backend.label())
+                        .show_ui(ui, |ui| {
+                            for (value, probe) in [
+                                (Backend::Colibri, "model-backend-colibri"),
+                                (Backend::Vllm, "model-backend-vllm"),
+                                (Backend::Ollama, "model-backend-ollama"),
+                            ] {
+                                let option = crate::keyboard::selectable_value(
+                                    ui,
+                                    &mut backend,
+                                    value,
+                                    value.label(),
+                                );
+                                ui_probe::button(ui, probe, &option);
+                            }
+                        });
+                    ui_probe::button(ui, "model-backend", &engine.response);
+                    ui_probe::value(ui, "model-backend-value", &engine.response, backend.label());
+                    if backend != self.models.draft.backend {
+                        self.models.draft.select_backend(backend);
+                        self.models.folder = None;
+                    }
+                    ui.end_row();
+                    let vllm = backend == Backend::Vllm;
+                    let ollama = backend == Backend::Ollama;
+                    let executable_label = format!("{} executable", backend.label());
+                    let model_label = match backend {
+                        Backend::Colibri => "Model folder",
+                        Backend::Vllm => "Model location",
+                        Backend::Ollama => "Installed model",
+                    };
                     for (label, name, value) in [
                         (
                             "Profile name",
@@ -418,6 +436,8 @@ impl EditorApp {
                         );
                     }
                 });
+            let vllm = self.models.draft.backend == Backend::Vllm;
+            let ollama = self.models.draft.backend == Backend::Ollama;
             ui.horizontal_wrapped(|ui| {
                 if vllm {
                     let link = ui.hyperlink_to(
@@ -466,17 +486,24 @@ impl EditorApp {
             }
             crate::keyboard::checkbox(ui, &mut self.models.keep, "Keep server after disconnect");
             ui.small("Uses the project sandbox policy. The engine, model files/cache and GPU drivers must be accessible on the execution host. For Slurm, keep the allocation alive too.");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                let destination = self
+                    .models
+                    .target
+                    .as_ref()
+                    .map(|target| format!("Slurm {}", target.id))
+                    .unwrap_or_else(|| "project host".into());
                 let start = ui.add_enabled(
                     self.terminal_creation_ready() && self.models.allocation.is_none(),
                     crate::keyboard::Button::new(
-                        RichText::new("Start server")
+                        RichText::new(format!("Start on {destination}"))
                             .color(palette.background)
                             .strong(),
                     )
                     .fill(palette.accent),
                 );
                 ui_probe::button(ui, "model-server-start", &start);
+                ui_probe::value(ui, "model-server-start-destination", &start, &destination);
                 if start.clicked() {
                     self.models.error = self
                         .start_model_server(ctx)

@@ -145,6 +145,7 @@ def execution(ui, source, original, label):
     ui.control("markdown-math-display")
     screenshot(ui.window, label + "-opened.png")
     ui.click("notebook-settings")
+    ui.control("notebook-settings-panel")
     ui.resize(850, 560)
     ui.scroll_to_control("notebook-output-budget", over="notebook-target")
     ui.value("notebook-output-budget-value", "256")

@@ -23,6 +23,7 @@ from ui_harness import (
     decode_ron_string,
     display,
     fixture_directory,
+    fixture_environment,
     focus_window,
     key,
     mouse_button,
@@ -283,6 +284,8 @@ def select_provider(preferences, provider):
         "claude": "agent-claude-executable",
     }[provider]
     control(field)
+    control("agent-settings-panel")
+    screenshot(window, provider + "-settings.png")
 
 
 def select_personality(preferences, value, capture=False):
@@ -468,12 +471,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
     (root / "prompt.txt").write_text(prompt)
     shutil.copy2(ROOT / "tests/fixtures/agent.py", root / "agent.py")
     (root / "agent.py").chmod(0o755)
-    environment = dict(
-        os.environ,
-        XDG_CONFIG_HOME=str(base / "config"),
-        XDG_DATA_HOME=str(base / "data"),
-        RODE_UI_TEST_STATE=str(base / "ui-state.json"),
-    )
+    environment = fixture_environment(base)
     preferences = base / "data/rode/app.ron"
     with (ARTIFACTS / "chat.log").open("w") as log:
         process = subprocess.Popen(
