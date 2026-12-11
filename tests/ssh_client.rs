@@ -26,6 +26,12 @@ fn generated_openssh_private_keys_roundtrip_without_stored_fixtures() {
         Algorithm::Ecdsa {
             curve: EcdsaCurve::NistP256,
         },
+        Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP384,
+        },
+        Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP521,
+        },
         Algorithm::Rsa { hash: None },
     ] {
         let original = PrivateKey::random(&mut rand::rng(), algorithm).unwrap();
