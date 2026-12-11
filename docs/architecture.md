@@ -52,12 +52,13 @@ Start with the owner of the behavior being changed:
 | Worker dispatch and reply admission | `src/app/workers.rs`, `src/app/execution.rs` |
 | Chat and terminal controllers | `src/app/agents/controller.rs`, `src/app/sessions/controller.rs` |
 | Project-service polling, discovery and cleanup | `src/app/project_services.rs`, `src/app/project_services/runtimes.rs` |
+| Host runtime registration, attachment/replay and execution | `crates/rode-session/src/runtimes/` |
 | Project tools and Git | `src/app/workbench/`, `src/app/git_gutter/` |
 | Documents and notebook views | `src/app/pdf_view.rs`, `src/app/notebook_view.rs`, `src/notebook.rs` |
 | File manager and shared folders | `src/app/transfers/`, `src/transfers/`, `src/shared_folders.rs` |
 | Allocations and compute targets | `src/app/slurm_view.rs`, `crates/rode-host-core/src/slurm/` |
 | Model profiles and inference views | `src/app/model_servers.rs`, `src/runtime.rs`, `crates/rode-runtime-core/src/inference.rs` |
-| Encrypted projects and bookmarks | `src/app/vaults.rs`, `src/app/project_bookmarks/`, `crates/rode-host-core/src/vault.rs` |
+| Encrypted projects and bookmarks | `src/app/vaults/`, `src/app/project_bookmarks/`, `crates/rode-host-core/src/vault.rs` |
 | SSH and helper deployment | `src/ssh/`, `src/host/native/` |
 | Extensions | `src/app/extension_panels/`, `src/extensions.rs`, `crates/rode-extension-api/` |
 | Appearance and shared layout | `src/theme/`, `src/app/layout.rs` |
@@ -127,6 +128,9 @@ its runtime-discovery owner retains approved shutdown acknowledgements across
 project changes. Terminal views and scheduler/model controllers keep their own
 domain state. Shared Slurm target metadata lives in `rode-runtime-core`; launch
 operations and scheduler ownership checks stay in `rode-host-core`.
+The host runtime registry owns job lifetime; attachment/replay and controller
+execution use that same owner. Encrypted-project form drafts are separate from
+lease ownership, and lock phases retain their continuation until unmount is acknowledged.
 A GUI attachment can disappear without stranding a retained job's controller.
 This removes a tmux/screen prerequisite but requires helper deployment and an
 explicit protocol and lifetime contract.

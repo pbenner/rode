@@ -5,7 +5,8 @@ use super::*;
 /// Narrow form access: the project picker can edit nonsecret mount and tool settings,
 /// but cannot mutate mount leases or their lifecycle.
 pub(in crate::app) struct Opening<'a> {
-    state: &'a mut State,
+    form: &'a mut Form,
+    busy: bool,
 }
 
 pub(in crate::app) enum OpeningIntent {
@@ -15,37 +16,38 @@ pub(in crate::app) enum OpeningIntent {
 
 impl State {
     pub(in crate::app) fn opening(&mut self) -> Opening<'_> {
-        Opening { state: self }
+        Opening {
+            busy: self.pending.is_some() || self.staged.is_some() || !self.closing.is_empty(),
+            form: &mut self.form,
+        }
     }
 }
 
 impl Opening<'_> {
     pub(in crate::app) fn busy(&self) -> bool {
-        self.state.pending.is_some()
-            || self.state.staged.is_some()
-            || !self.state.closing.is_empty()
+        self.busy
     }
 
     pub(in crate::app) fn message(&self) -> &str {
-        &self.state.message
+        &self.form.message
     }
 
     pub(in crate::app) fn clear_credentials(&mut self) {
-        self.state.clear_credentials();
+        self.form.clear_credentials();
     }
 
     pub(in crate::app) fn mountpoint(&self) -> &str {
-        &self.state.settings.mountpoint
+        &self.form.settings.mountpoint
     }
 
     pub(in crate::app) fn set_mountpoint(&mut self, path: String) {
-        self.state.settings.mountpoint = path;
+        self.form.settings.mountpoint = path;
     }
 
     /// Render only encryption-specific inputs. Folder, host, sandbox selection
     /// and submission belong to the standard project picker.
     pub(in crate::app) fn ui(&mut self, ui: &mut egui::Ui) -> Option<OpeningIntent> {
-        let state = &mut self.state;
+        let state = &mut self.form;
         ui.small("Select gocryptfs storage. It is unlocked on the selected host before the project sandbox is prepared. Passwords are never saved.");
         let mut intent = None;
         ui.label("Mount folder (optional)");
@@ -137,13 +139,14 @@ impl EditorApp {
             || !self.vaults.closing.is_empty();
         let mut submit_by_key = false;
         let palette = self.themes.active().palette;
-        ui.heading(if self.vaults.create {
+        ui.heading(if self.vaults.form.create {
             "Create encrypted project"
         } else {
             "Unlock encrypted project"
         });
         let host = self
             .vaults
+            .form
             .unlock
             .as_ref()
             .and_then(|request| request.remote.as_ref())
@@ -152,8 +155,8 @@ impl EditorApp {
                 |remote| format!("SSH · {}", remote.profile.endpoint()),
             );
         ui.weak(host);
-        ui.add(egui::Label::new(&self.vaults.settings.cipherdir).truncate())
-            .on_hover_text(&self.vaults.settings.cipherdir);
+        ui.add(egui::Label::new(&self.vaults.form.settings.cipherdir).truncate())
+            .on_hover_text(&self.vaults.form.settings.cipherdir);
         ui.add_space(12.);
         let body_height = (ctx.content_rect().height()
             - 64.
@@ -171,24 +174,24 @@ impl EditorApp {
                     ui.label("Password");
                     let (password, enter) = password_field(
                         ui,
-                        &mut self.vaults.password,
+                        &mut self.vaults.form.password,
                         "vault-password",
                         "Password",
-                        &mut self.vaults.password_composing,
+                        &mut self.vaults.form.password_composing,
                     );
                     submit_by_key |= enter;
                     if self.dialog_focus && !ui.is_sizing_pass() {
                         self.dialog_focus = false;
                         password.request_focus();
                     }
-                    if self.vaults.create {
+                    if self.vaults.form.create {
                         ui.label("Confirm new password");
                         let (_, enter) = password_field(
                             ui,
-                            &mut self.vaults.confirmation,
+                            &mut self.vaults.form.confirmation,
                             "vault-confirmation",
                             "Confirm new password",
-                            &mut self.vaults.confirmation_composing,
+                            &mut self.vaults.form.confirmation_composing,
                         );
                         submit_by_key |= enter;
                     } else {
@@ -196,8 +199,8 @@ impl EditorApp {
                     }
                 });
                 ui.small("The password is used only to unlock this project and is never saved.");
-                if !self.vaults.message.is_empty() {
-                    ui.label(&self.vaults.message);
+                if !self.vaults.form.message.is_empty() {
+                    ui.label(&self.vaults.form.message);
                     if !busy {
                         ui_probe::button(ui, "vault-operation-complete", &ui.response());
                     }
@@ -215,6 +218,7 @@ impl EditorApp {
         ui.horizontal(|ui| {
             if self
                 .vaults
+                .form
                 .unlock
                 .as_ref()
                 .is_some_and(|request| request.from_picker)
@@ -232,7 +236,7 @@ impl EditorApp {
                     .add_enabled_ui(!busy, |ui| {
                         palette.primary(
                             ui,
-                            if self.vaults.create {
+                            if self.vaults.form.create {
                                 "Create & unlock"
                             } else {
                                 "Unlock & open"
@@ -255,18 +259,17 @@ impl EditorApp {
     }
     /// Manage an active or interrupted mount. Opening always uses Dialog::Folder.
     pub(in crate::app) fn encrypted_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        if self.vaults.locking {
+        if self.vaults.phase.active() {
             ui.heading("Locking encrypted project");
             ui.spinner();
             ui.label("Waiting for operations or the project host…");
-            let cancel = if self.vaults.lost {
+            let cancel = if self.vaults.connection.lost() {
                 "Cancel verification"
             } else {
                 "Keep unlocked"
             };
-            if !self.vaults.lock_sent && crate::keyboard::button(ui, cancel).clicked() {
-                self.vaults.locking = false;
-                self.vaults.after_lock = AfterLock::Project;
+            if self.vaults.phase.preparing() && crate::keyboard::button(ui, cancel).clicked() {
+                self.vaults.phase = LockPhase::Idle;
                 self.dialog = Dialog::None;
             }
             return;
@@ -294,7 +297,7 @@ impl EditorApp {
             ui.add(egui::Label::new(format!("Project view: {}", info.mountpoint)).truncate())
                 .on_hover_text(&info.mountpoint);
             ui.small("Locking closes temporary terminals and document readers. End persistent or shared jobs first, and release other RODE views of this project. Unsaved changes are checked before tabs close.");
-            if self.vaults.lost {
+            if self.vaults.connection.lost() {
                 ui.label("The lock state is unknown. Verify and lock the existing mount without reopening the project. For SSH storage, reconnect to its host first.");
                 if crate::keyboard::button(ui, "Verify & lock").clicked() {
                     self.guarded(Action::LockEncrypted, ctx);
@@ -308,7 +311,7 @@ impl EditorApp {
         } else if self.vaults.needs_lock {
             ui.label(format!(
                 "Encrypted storage: {}",
-                self.vaults.settings.cipherdir
+                self.vaults.form.settings.cipherdir
             ));
             let lock = crate::keyboard::button(ui, "Lock existing mount");
             ui_probe::button(ui, "vault-lock-existing", &lock);
@@ -316,12 +319,12 @@ impl EditorApp {
                 self.open_encrypted(true, ctx);
             }
         }
-        if !self.vaults.message.is_empty() {
+        if !self.vaults.form.message.is_empty() {
             egui::ScrollArea::vertical()
                 .id_salt("vault-active-message")
                 .max_height((ctx.content_rect().height() / 3.).max(20.))
                 .show(ui, |ui| {
-                    ui.label(&self.vaults.message);
+                    ui.label(&self.vaults.form.message);
                 });
         }
         if self.vaults.pending.is_some() || !self.vaults.closing.is_empty() {

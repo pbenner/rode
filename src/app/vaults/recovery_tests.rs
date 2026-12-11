@@ -17,13 +17,15 @@ fn interrupted() -> (EditorApp, egui::Context) {
         }
     }
     app.vaults.active.as_ref().unwrap().session.stop();
-    while !app.vaults.lost || !app.vaults.active.as_ref().unwrap().session.is_finished() {
+    while !app.vaults.connection.lost()
+        || !app.vaults.active.as_ref().unwrap().session.is_finished()
+    {
         assert!(Instant::now() < until, "Coordinator did not exit");
         app.poll_vaults(&ctx);
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!app.workspace.as_ref().unwrap().ready);
-    assert!(!app.vaults.released);
+    assert!(!app.vaults.connection.released());
     (app, ctx)
 }
 
@@ -44,7 +46,7 @@ fn reply_client(locked: bool, remote: Option<Remote>) -> Client {
 
 fn finish(app: &mut EditorApp, ctx: &egui::Context) {
     let until = Instant::now() + Duration::from_secs(5);
-    while app.vaults.locking {
+    while app.vaults.phase.active() {
         assert!(Instant::now() < until, "Lock recovery did not finish");
         app.poll_vaults(ctx);
         std::thread::sleep(Duration::from_millis(5));
@@ -59,10 +61,10 @@ fn interrupted_close_and_quit_verify_the_mount_without_opening_the_project_picke
         let work = app.vaults.work();
         app.guarded(action, &ctx);
         assert!(app.dialog == Dialog::Encrypted);
-        assert!(app.vaults.locking && !app.exit.closing());
+        assert!(app.vaults.phase.active() && !app.exit.closing());
         app.poll_vaults(&ctx);
         assert!(
-            !app.vaults.lock_sent,
+            !app.vaults.phase.awaiting_unmount(),
             "Recovery must drain owned work first"
         );
         assert!(!app.documents.is_empty());
@@ -91,19 +93,19 @@ fn refused_recovery_keeps_buffers_and_can_retry_after_the_one_shot_helper_exits(
     app.send_encrypted_lock(|_, remote| Ok(reply_client(false, remote)))
         .unwrap();
     finish(&mut app, &ctx);
-    assert!(app.vaults.has_active() && app.vaults.lost);
+    assert!(app.vaults.has_active() && app.vaults.connection.lost());
     assert!(!app.exit.closing());
     assert_eq!(app.documents[0].text, "retained source");
-    assert!(app.vaults.message.contains("Fixture mount is busy"));
+    assert!(app.vaults.form.message.contains("Fixture mount is busy"));
     let until = Instant::now() + Duration::from_secs(5);
     while !app.vaults.active.as_ref().unwrap().session.is_finished() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(5));
     }
     app.poll_vaults(&ctx);
-    assert!(app.vaults.message.contains("Fixture mount is busy"));
+    assert!(app.vaults.form.message.contains("Fixture mount is busy"));
     app.guarded(Action::Quit, &ctx);
-    assert!(app.dialog == Dialog::Encrypted && app.vaults.locking);
+    assert!(app.dialog == Dialog::Encrypted && app.vaults.phase.active());
     app.send_encrypted_lock(|_, remote| Ok(reply_client(true, remote)))
         .unwrap();
     finish(&mut app, &ctx);
@@ -117,11 +119,15 @@ fn recovery_uses_retained_storage_and_only_the_matching_authenticated_ssh_host()
     let mut workspace = crate::app::tests::remote_workspace();
     let original = workspace.remote.clone().unwrap();
     app.vaults.active.as_mut().unwrap().remote = Some(original.clone());
-    app.vaults.lost = true;
-    app.vaults.settings.cipherdir = "/unrelated-picker-draft".into();
-    app.vaults.settings.mountpoint = "/unrelated-mount-draft".into();
-    app.vaults.create = true;
-    app.vaults.password = "draft-password".into();
+    app.vaults.connection.lose();
+    app.vaults.active.as_mut().unwrap().settings.program = "/retained/gocryptfs".into();
+    app.vaults.active.as_mut().unwrap().settings.unmount_program = "/retained/unmount".into();
+    app.vaults.form.settings.cipherdir = "/unrelated-picker-draft".into();
+    app.vaults.form.settings.mountpoint = "/unrelated-mount-draft".into();
+    app.vaults.form.settings.program = "/unsubmitted/tool-draft".into();
+    app.vaults.form.settings.unmount_program = "/unsubmitted/unmount-draft".into();
+    app.vaults.form.create = true;
+    app.vaults.form.password = "draft-password".into();
     assert!(app.vaults.recovery_lock_request(None).is_err());
     workspace.connected = false;
     assert!(app.vaults.recovery_lock_request(Some(&workspace)).is_err());
@@ -131,8 +137,8 @@ fn recovery_uses_retained_storage_and_only_the_matching_authenticated_ssh_host()
     app.workspace.set_fixture(Some(workspace));
     app.guarded(Action::Quit, &ctx);
     assert!(app.dialog == Dialog::Encrypted);
-    assert!(!app.vaults.locking && !app.exit.closing());
-    assert!(app.vaults.message.contains("Reconnect SSH"));
+    assert!(!app.vaults.phase.active() && !app.exit.closing());
+    assert!(app.vaults.form.message.contains("Reconnect SSH"));
     assert!(!app.documents.is_empty());
     let mut replacement = original;
     replacement.socket = "/new-authenticated-connection".into();
@@ -144,6 +150,8 @@ fn recovery_uses_retained_storage_and_only_the_matching_authenticated_ssh_host()
     assert_eq!(remote.unwrap().socket, replacement.socket);
     assert_eq!(request.settings.cipherdir, "/cipher");
     assert_eq!(request.settings.mountpoint, "/plain");
+    assert_eq!(request.settings.program, "/retained/gocryptfs");
+    assert_eq!(request.settings.unmount_program, "/retained/unmount");
     assert!(request.lock_only && !request.create && request.password.is_empty());
 }
 
@@ -153,7 +161,7 @@ fn dirty_buffers_still_guard_quit_after_the_coordinator_dies() {
     app.documents[0].set_dirty_fixture(true);
     app.guarded(Action::Quit, &ctx);
     assert!(matches!(app.pending.as_ref(), Some(Action::Quit)));
-    assert!(!app.vaults.locking && !app.exit.closing());
+    assert!(!app.vaults.phase.active() && !app.exit.closing());
     assert!(!matches!(app.dialog, Dialog::Folder));
     assert!(app.documents[0].dirty());
 }
@@ -167,9 +175,9 @@ fn interrupted_active_projects_cannot_bypass_another_mounts_cleanup_on_quit() {
         QuitPolicy::RecoveryRequired
     ));
     app.guarded(Action::Quit, &ctx);
-    assert!(!app.exit.closing() && !app.vaults.locking);
+    assert!(!app.exit.closing() && !app.vaults.phase.active());
     app.lock_encrypted(AfterLock::Quit, &ctx);
     assert!(app.dialog == Dialog::Encrypted);
-    assert!(!app.exit.closing() && !app.vaults.locking);
+    assert!(!app.exit.closing() && !app.vaults.phase.active());
     assert!(app.vaults.has_active() && app.vaults.needs_lock);
 }

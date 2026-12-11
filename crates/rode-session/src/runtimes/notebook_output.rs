@@ -1,6 +1,7 @@
 //! Atomic RAM admission and copy-on-write notebook payloads. Cached charges avoid
 //! serializing every retained cell for each print, count or completion event.
 use super::*;
+use serde_json::Value;
 
 pub(super) fn event(shared: &mut Shared, event: notebook::Event) -> Result<()> {
     use notebook::Event;

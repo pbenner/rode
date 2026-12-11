@@ -16,11 +16,11 @@ fn explorer_and_encrypted_command_use_the_standard_picker_without_opening_storag
         .active_mut()
         .unwrap()
         .set_source("keep this draft".into());
-    app.vaults.create = true;
+    app.vaults.form.create = true;
     app.encrypted_dialog_at("/selected encrypted folder".into());
     assert!(app.dialog == Dialog::Folder && app.project_picker.encrypted);
     assert_eq!(app.project_picker.path, "/selected encrypted folder");
-    assert!(!app.vaults.create);
+    assert!(!app.vaults.form.create);
     assert!(app.vaults.pending.is_none() && app.vaults.active.is_none());
     assert_eq!(app.documents.active().unwrap().text, "keep this draft");
     assert!(app.documents.active().unwrap().dirty());
@@ -41,17 +41,17 @@ fn encrypted_submission_captures_the_full_shared_sandbox_draft() {
     };
     // A password mismatch stops before process launch, independently of whether
     // the development host has gocryptfs, FUSE or a native helper installed.
-    app.vaults.create = true;
+    app.vaults.form.create = true;
     app.open_encrypted_from_picker("/cipher".into(), false, options.clone(), false, &ctx);
-    assert_eq!(app.vaults.options, options);
-    assert_eq!(app.vaults.settings.cipherdir, "/cipher");
-    assert!(!app.vaults.remote);
+    assert_eq!(app.vaults.form.options, options);
+    assert_eq!(app.vaults.form.settings.cipherdir, "/cipher");
+    assert!(!app.vaults.form.remote);
     assert!(app.dialog == Dialog::UnlockEncrypted);
     assert!(app.vaults.pending.is_none());
-    app.vaults.password = "first".into();
-    app.vaults.confirmation = "different".into();
+    app.vaults.form.password = "first".into();
+    app.vaults.form.confirmation = "different".into();
     app.submit_encrypted_password(&ctx);
-    assert!(app.vaults.message.contains("passwords do not match"));
+    assert!(app.vaults.form.message.contains("passwords do not match"));
     assert!(app.vaults.pending.is_none() && !app.workspace.preparing());
     assert!(
         app.notice
@@ -67,15 +67,15 @@ fn cancelling_or_replacing_the_shared_dialog_clears_credentials() {
     for replacement in [Dialog::Open, Dialog::Connect, Dialog::Folder] {
         let (mut app, _) = app();
         app.encrypted_dialog_at("/cipher".into());
-        app.vaults.password = "secret".into();
-        app.vaults.confirmation = "secret".into();
+        app.vaults.form.password = "secret".into();
+        app.vaults.form.confirmation = "secret".into();
         app.set_dialog(replacement);
-        assert!(app.vaults.password.is_empty() && app.vaults.confirmation.is_empty());
+        assert!(app.vaults.form.password.is_empty() && app.vaults.form.confirmation.is_empty());
     }
     let (mut app, ctx) = app();
     app.encrypted_dialog_at("/cipher".into());
     app.project_picker.needs_load = false;
-    app.vaults.password = "secret".into();
+    app.vaults.form.password = "secret".into();
     for _ in 0..3 {
         let _ = ctx.run(Default::default(), |ctx| app.dialogs(ctx));
     }
@@ -93,7 +93,7 @@ fn cancelling_or_replacing_the_shared_dialog_clears_credentials() {
         |ctx| app.dialogs(ctx),
     );
     assert!(app.dialog == Dialog::None);
-    assert!(app.vaults.password.is_empty() && app.vaults.confirmation.is_empty());
+    assert!(app.vaults.form.password.is_empty() && app.vaults.form.confirmation.is_empty());
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn shared_picker_keeps_actions_visible_and_never_publishes_passwords() {
         ui_probe::install_at(&ctx, probe.clone());
         app.encrypted_dialog_at("/encrypted".into());
         app.project_picker.needs_load = false;
-        app.vaults.password = "never-publish-this-password".into();
+        app.vaults.form.password = "never-publish-this-password".into();
         for _ in 0..5 {
             let _ = ctx.run(
                 egui::RawInput {
@@ -166,14 +166,14 @@ fn host_changes_clear_secrets_and_reject_late_folder_replies() {
     app.workspace
         .set_fixture(Some(crate::app::tests::remote_workspace()));
     app.encrypted_dialog_at("/cipher".into());
-    app.vaults.password = "remote-secret".into();
-    app.vaults.confirmation = "remote-secret".into();
-    app.vaults.settings.mountpoint = "/remote-mount".into();
+    app.vaults.form.password = "remote-secret".into();
+    app.vaults.form.confirmation = "remote-secret".into();
+    app.vaults.form.settings.mountpoint = "/remote-mount".into();
     let old = app.project_picker.begin("/cipher".into());
     app.select_project_dialog_host(false);
     assert!(!app.project_picker.remote && app.project_picker.encrypted);
-    assert!(app.vaults.password.is_empty() && app.vaults.confirmation.is_empty());
-    assert!(app.vaults.settings.mountpoint.is_empty());
+    assert!(app.vaults.form.password.is_empty() && app.vaults.form.confirmation.is_empty());
+    assert!(app.vaults.form.settings.mountpoint.is_empty());
     let selected = app.project_picker.path.clone();
     app.workers
         .workspace(&ctx)
@@ -229,8 +229,8 @@ fn encrypted_bookmarks_use_verified_recipes_and_never_serialize_credentials_or_d
             program: "/usr/bin/custom-gocryptfs".into(),
             ..Default::default()
         };
-        app.vaults.settings.mountpoint = "/unsubmitted/form/draft".into();
-        app.vaults.password = "never-save-this-password".into();
+        app.vaults.form.settings.mountpoint = "/unsubmitted/form/draft".into();
+        app.vaults.form.password = "never-save-this-password".into();
         let bookmark = app.bookmark_candidate().unwrap();
         assert_eq!(bookmark.project.root(), "/cipher");
         let settings = bookmark.encryption.as_ref().unwrap();
@@ -258,16 +258,16 @@ fn password_dialog_clears_secrets_on_cancel_and_refuses_a_replaced_host() {
         false,
         &ctx,
     );
-    app.vaults.password = "transient-password".into();
+    app.vaults.form.password = "transient-password".into();
     app.workers.invalidate_workspace();
     app.submit_encrypted_password(&ctx);
     assert!(app.vaults.pending.is_none());
-    assert!(app.vaults.password.is_empty());
-    assert!(app.vaults.message.contains("host changed"));
-    app.vaults.password = "clear-on-cancel".into();
+    assert!(app.vaults.form.password.is_empty());
+    assert!(app.vaults.form.message.contains("host changed"));
+    app.vaults.form.password = "clear-on-cancel".into();
     app.set_dialog(Dialog::None);
-    assert!(app.vaults.password.is_empty() && app.vaults.confirmation.is_empty());
-    assert!(app.vaults.unlock.is_none());
+    assert!(app.vaults.form.password.is_empty() && app.vaults.form.confirmation.is_empty());
+    assert!(app.vaults.form.unlock.is_none());
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn password_dialog_keeps_actions_visible_and_secrets_out_of_layout_snapshots() {
             let fixture = tempfile::tempdir().unwrap();
             let path = fixture.path().join("password-layout.json");
             ui_probe::install_at(&ctx, path.clone());
-            app.vaults.create = create;
+            app.vaults.form.create = create;
             app.open_encrypted_from_picker(
                 "/encrypted/long-folder-name".repeat(10),
                 false,
@@ -287,8 +287,8 @@ fn password_dialog_keeps_actions_visible_and_secrets_out_of_layout_snapshots() {
                 false,
                 &ctx,
             );
-            app.vaults.password = "never-publish-this-password".into();
-            app.vaults.confirmation = "never-publish-this-password".into();
+            app.vaults.form.password = "never-publish-this-password".into();
+            app.vaults.form.confirmation = "never-publish-this-password".into();
             for _ in 0..5 {
                 let _ = ctx.run(
                     egui::RawInput {
@@ -364,7 +364,12 @@ fn a_late_unlock_reply_releases_its_lease_instead_of_preparing_a_replaced_host()
     assert!(!app.workspace.preparing());
     assert!(app.vaults.staged.is_none() && !app.vaults.has_active());
     assert_eq!(app.vaults.closing.len(), 1);
-    assert!(app.vaults.message.contains("host changed while unlocking"));
+    assert!(
+        app.vaults
+            .form
+            .message
+            .contains("host changed while unlocking")
+    );
 }
 
 fn password_keyboard_frame(
@@ -401,7 +406,7 @@ fn password_key(key: Key) -> Vec<egui::Event> {
 #[test]
 fn password_dialog_keyboard_cancel_does_not_submit_the_credentials() {
     let (mut app, ctx) = app();
-    app.vaults.create = true;
+    app.vaults.form.create = true;
     app.open_encrypted_from_picker(
         "/cipher".into(),
         false,
@@ -409,8 +414,8 @@ fn password_dialog_keyboard_cancel_does_not_submit_the_credentials() {
         false,
         &ctx,
     );
-    app.vaults.password = "keep-private".into();
-    app.vaults.confirmation = "different".into();
+    app.vaults.form.password = "keep-private".into();
+    app.vaults.form.confirmation = "different".into();
     for _ in 0..5 {
         password_keyboard_frame(&mut app, &ctx, vec![]);
     }
@@ -434,13 +439,13 @@ fn password_dialog_keyboard_cancel_does_not_submit_the_credentials() {
         "Enter on Cancel submitted the unlock form"
     );
     assert!(app.vaults.pending.is_none());
-    assert!(app.vaults.password.is_empty() && app.vaults.confirmation.is_empty());
+    assert!(app.vaults.form.password.is_empty() && app.vaults.form.confirmation.is_empty());
 }
 
 #[test]
 fn password_dialog_keyboard_enter_does_not_submit_an_ime_confirmation() {
     let (mut app, ctx) = app();
-    app.vaults.create = true;
+    app.vaults.form.create = true;
     app.open_encrypted_from_picker(
         "/cipher".into(),
         false,
@@ -448,8 +453,8 @@ fn password_dialog_keyboard_enter_does_not_submit_an_ime_confirmation() {
         false,
         &ctx,
     );
-    app.vaults.password = "keep-private".into();
-    app.vaults.confirmation = "different".into();
+    app.vaults.form.password = "keep-private".into();
+    app.vaults.form.confirmation = "different".into();
     for _ in 0..5 {
         password_keyboard_frame(&mut app, &ctx, vec![]);
     }
@@ -466,14 +471,14 @@ fn password_dialog_keyboard_enter_does_not_submit_an_ime_confirmation() {
     committed.extend(password_key(Key::Enter));
     password_keyboard_frame(&mut app, &ctx, committed);
     assert!(
-        app.vaults.message.is_empty(),
+        app.vaults.form.message.is_empty(),
         "IME confirmation submitted the unlock form"
     );
     assert!(app.vaults.pending.is_none());
     ctx.memory_mut(|memory| memory.request_focus(password));
     password_keyboard_frame(&mut app, &ctx, password_key(Key::Enter));
     assert!(
-        app.vaults.message.contains("passwords do not match"),
+        app.vaults.form.message.contains("passwords do not match"),
         "A fresh Enter no longer submits the form"
     );
 }
@@ -486,7 +491,7 @@ fn a_rejected_open_preserves_the_original_backing_identity_before_asking_for_pas
         } else {
             app()
         };
-        app.vaults.settings.cipherdir = "/original-storage".into();
+        app.vaults.form.settings.cipherdir = "/original-storage".into();
         match state {
             "needs-lock" => app.vaults.needs_lock = true,
             "pending" => {
@@ -503,9 +508,9 @@ fn a_rejected_open_preserves_the_original_backing_identity_before_asking_for_pas
             false,
             &ctx,
         );
-        assert_eq!(app.vaults.settings.cipherdir, "/original-storage");
+        assert_eq!(app.vaults.form.settings.cipherdir, "/original-storage");
         assert!(app.dialog != Dialog::UnlockEncrypted);
-        assert!(app.vaults.unlock.is_none());
-        assert!(!app.vaults.message.is_empty());
+        assert!(app.vaults.form.unlock.is_none());
+        assert!(!app.vaults.form.message.is_empty());
     }
 }
