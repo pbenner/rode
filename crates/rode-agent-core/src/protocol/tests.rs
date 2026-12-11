@@ -2,6 +2,66 @@
 use super::*;
 
 #[test]
+fn acp_message_ids_keep_markdown_replies_separate_and_chunks_contiguous() {
+    for provider in [Provider::Claude, Provider::Acp] {
+        for (example, start, expected) in [
+            (
+                "```markdown\n**literal example**\n```",
+                "# Heading\n**bo",
+                "# Heading\n**bold** and *italic*.",
+            ),
+            ("**Earlier reply**", "**bo", "**bold** and *italic*."),
+        ] {
+            let mut chat = Chat {
+                config: Config {
+                    provider,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let update = |id: &str, text: &str| {
+                json!({
+                    "sessionUpdate":"agent_message_chunk", "messageId":id,
+                    "content":{"type":"text", "text":text}
+                })
+            };
+            chat.acp_update(&update("example", example));
+            chat.acp_update(&update("reply", start));
+            chat.notice("Background status");
+            chat.acp_update(&update("reply", "ld** and *italic*."));
+            let replies: Vec<_> = chat
+                .messages
+                .iter()
+                .filter(|m| m.role == Role::Assistant)
+                .collect();
+            assert_eq!(replies.len(), 2, "Separate ACP messages must not merge");
+            assert_eq!(replies[0].text, example);
+            assert_eq!(replies[1].text, expected);
+            assert_ne!(replies[0].id, replies[1].id);
+            let mut attached = Chat::default();
+            attached.apply_view(
+                serde_json::from_slice(&serde_json::to_vec(&chat.view()).unwrap()).unwrap(),
+            );
+            assert_eq!(attached.messages, chat.messages);
+        }
+    }
+}
+
+#[test]
+fn acp_replies_without_message_ids_keep_streaming_into_the_current_response() {
+    let mut chat = Chat::default();
+    for text in ["**bo", "ld** and *italic*."] {
+        chat.acp_update(&json!({
+            "sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text", "text":text}
+        }));
+    }
+    assert_eq!(chat.messages.len(), 1);
+    assert_eq!(chat.messages[0].role, Role::Assistant);
+    assert_eq!(chat.messages[0].text, "**bold** and *italic*.");
+}
+
+#[test]
 fn managed_model_requires_acknowledged_manual_mode_before_sending_a_prompt() {
     struct Peer(std::sync::mpsc::Sender<Value>);
     impl crate::Transport for Peer {

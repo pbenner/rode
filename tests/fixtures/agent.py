@@ -125,22 +125,25 @@ def notify(method, params):
     emit({"jsonrpc": "2.0", "method": method, "params": params})
 
 
-def reply(text):
+def reply(text, message_id=None):
     if acp:
+        update = {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": text},
+        }
+        if message_id is not None:
+            update["messageId"] = message_id
         notify(
             "session/update",
             {
                 "sessionId": session_id,
-                "update": {
-                    "sessionUpdate": "agent_message_chunk",
-                    "content": {"type": "text", "text": text},
-                },
+                "update": update,
             },
         )
     else:
         notify(
             "item/agentMessage/delta",
-            {"threadId": thread_id, "itemId": f"reply-{counter}", "delta": text},
+            {"threadId": thread_id, "itemId": message_id or f"reply-{counter}", "delta": text},
         )
 
 
@@ -677,8 +680,11 @@ try:
                 finish("Last reply before exit.")
                 break
             elif message == "markdown-tables":
+                # The sample ends without a newline. A later message's heading
+                # must not be joined to the closing fence and become literal code.
+                reply("```markdown\n**literal example**\n```", message_id=f"example-{counter}")
                 for line in (root / "markdown-response.md").read_text().splitlines(keepends=True):
-                    reply(line)
+                    reply(line, message_id=f"reply-{counter}")
                 finish("")
             else:
                 if message == "rewrite":

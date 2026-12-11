@@ -320,14 +320,9 @@ impl Chat {
         match update["sessionUpdate"].as_str().unwrap_or_default() {
             "agent_message_chunk" => {
                 if let Some(text) = update["content"]["text"].as_str() {
-                    let id = self
-                        .messages
-                        .back()
-                        .filter(|m| m.role == Role::Assistant)
-                        .map(|m| m.id.clone())
-                        .unwrap_or_else(|| {
-                            format!("reply-{}-{}", self.serial, self.messages.len())
-                        });
+                    let id = self.acp_reply_id(update).unwrap_or_else(|| {
+                        format!("reply-{}-{}", self.serial, self.messages.len())
+                    });
                     self.append(&id, Role::Assistant, "Agent", text);
                 }
             }
@@ -346,6 +341,21 @@ impl Chat {
             }
             _ => {}
         }
+    }
+
+    /// Keep identified ACP replies intact across chunks and unrelated updates.
+    /// Older peers without message IDs retain the adjacent-chunk behavior.
+    fn acp_reply_id(&self, update: &Value) -> Option<String> {
+        update["messageId"]
+            .as_str()
+            .filter(|id| controls::identifier(id, false))
+            .map(|id| format!("acp-reply:{id}"))
+            .or_else(|| {
+                self.messages
+                    .back()
+                    .filter(|m| m.role == Role::Assistant)
+                    .map(|m| m.id.clone())
+            })
     }
 
     pub(super) fn request(&mut self, method: &str, id: Value, params: &Value) -> Result<()> {

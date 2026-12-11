@@ -26,7 +26,8 @@ image attachments or OCR text. Export Office documents to text or PDF first.
 Each message accepts up to eight files and 2 MiB of serialized attachment content;
 oversized content is rejected. Images may be reduced. See [attachment limits](agent-reference.md#attachments-and-display-limits).
 
-Replies support selectable Markdown, code, tables and LaTeX equations. Copy a
+Replies from all agent backends support selectable Markdown, code, tables and
+LaTeX equations. Code examples keep their literal contents. Copy a
 selection or use **Copy response**. Completed successful tools collapse into
 **Completed activity**; expand a group to inspect it. Enable **Agent settings →
 Keep completed tool activity visible** to keep every tool row visible.
