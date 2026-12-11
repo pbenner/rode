@@ -41,14 +41,14 @@ similar = "3.2"
 object = { version = "0.37", default-features = false, features = ["read", "std"] }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "intel"] }
 syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
-vt100 = "0.16"
+vt100 = { workspace = true }
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
 time = "0.3"
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 flate2 = "1"
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
-russh = { version = "0.65.1", default-features = false, features = ["ring", "rsa"] }
+russh = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "time", "sync", "macros", "signal"] }
 glob = "0.3"
 shell-words = "1"
@@ -92,7 +92,7 @@ exclude = ["vendor/vt100", "vendor/russh", "vendor/ssh-key"]
 members = ["crates/rode-extension-api", "crates/rode-stocks", "crates/rode-host-protocol", "crates/rode-host-core", "crates/rode-session", "crates/rode-agent-core", "crates/rode-runtime-core", "crates/rode-bwrap", "xtask"]
 default-members = ["crates/rode-extension-api", "crates/rode-stocks", "crates/rode-host-protocol", "crates/rode-host-core", ".", "crates/rode-session", "crates/rode-agent-core", "crates/rode-runtime-core"]
 
-[patch.crates-io]
-vt100 = { path = "vendor/vt100" }
-russh = { path = "vendor/russh" }
-ssh-key = { path = "vendor/ssh-key" }
+# The editor and host service share the same vendored implementations.
+[workspace.dependencies]
+vt100 = { path = "vendor/vt100", version = "0.16" }
+russh = { path = "vendor/russh", version = "0.65.1", default-features = false, features = ["ring", "rsa"] }

@@ -14,6 +14,8 @@ from the exact `0.8.0-rc.4` pin to `0.8.0`. Key-format code uses the stable
 decoder instead of duplicating component conversion. The decompressed-packet
 limit is compiled only for compression-enabled builds or tests, avoiding a dead
 code warning in builds without compression.
+Its `ssh-key` dependency explicitly uses `../ssh-key`, retaining the corresponding
+local fixes without a workspace-wide Cargo patch.
 
 Serialized private-key data is omitted from the key-format fixture module,
 the inline key module's fixture tests and the no-RSA-feature signing fixture.
@@ -28,8 +30,8 @@ lockfile selects the complete dependency graph.
 The old RSA version is affected by
 [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html).
 The registry release and current upstream main still require the prerelease as
-of 2026-11-10, preventing a lockfile-only upgrade. The workspace patch keeps RSA
-SSH identities and host keys supported while selecting the patched dependency.
+of 2026-11-10, preventing a lockfile-only upgrade. The workspace's path dependency
+keeps RSA SSH identities and host keys supported while selecting the patched dependency.
 Replace this local patch with an upstream release once it permits the fixed RSA
 version and includes equivalent transport backpressure handling. Do not suppress
 the advisory or downgrade authentication support.
