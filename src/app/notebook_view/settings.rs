@@ -171,22 +171,22 @@ impl EditorApp {
                             ui_probe::button(ui, "notebook-python", &response);
                             if previous != self.terminal_python_selection() {
                                 view.detach("Notebook environment changed");
-                                view.kernel_name = "python3".into();
+                                view.session.kernel_name = "python3".into();
                                 action = Some(Action::Kernel);
                             }
                         });
                         fields.row(ui, "Kernel", |ui| {
-                            let previous = view.kernel_name.clone();
+                            let previous = view.session.kernel_name.clone();
                             fields.value(ui, |ui, width| {
-                                let title = if view.kernel_name == "python3" {
+                                let title = if view.session.kernel_name == "python3" {
                                     "Python · selected environment".into()
                                 } else {
                                     self.python_environments()
                                         .and_then(|env| {
-                                            env.kernels.iter().find(|k| k.name == view.kernel_name)
+                                            env.kernels.iter().find(|k| k.name == view.session.kernel_name)
                                         })
                                         .map(|k| k.display_name.clone())
-                                        .unwrap_or_else(|| view.kernel_name.clone())
+                                        .unwrap_or_else(|| view.session.kernel_name.clone())
                                 };
                                 let response = ui.add_enabled_ui(!view.lifetime_pending(), |ui| crate::keyboard::ComboBox::new(
                                     ("notebook-kernel", id),
@@ -198,7 +198,7 @@ impl EditorApp {
                                 .show_ui(ui, |ui| {
                                     crate::keyboard::selectable_value(
                                         ui,
-                                        &mut view.kernel_name,
+                                        &mut view.session.kernel_name,
                                         "python3".into(),
                                         "Python · selected environment",
                                     );
@@ -207,7 +207,7 @@ impl EditorApp {
                                             if kernel.name != "python3" {
                                                 crate::keyboard::selectable_value(
                                                     ui,
-                                                    &mut view.kernel_name,
+                                                    &mut view.session.kernel_name,
                                                     kernel.name.clone(),
                                                     format!(
                                                         "{} ({})",
@@ -222,7 +222,7 @@ impl EditorApp {
                                 .on_hover_text(title);
                                 ui_probe::button(ui, "notebook-kernel", &response);
                             });
-                            if previous != view.kernel_name {
+                            if previous != view.session.kernel_name {
                                 action = Some(Action::Kernel);
                             }
                             if ui
@@ -241,13 +241,13 @@ impl EditorApp {
                     },
                 );
                 if selected != before {
-                    if view.kernel.is_some() {
-                        view.pending_execution = Some(selected);
+                    if view.session.kernel().is_some() {
+                        view.session.pending_execution = Some(selected);
                     } else {
                         view.set_execution(selected);
                     }
                 }
-                if let Some(choice) = view.pending_execution.clone() {
+                if let Some(choice) = view.session.pending_execution.clone() {
                     let destination = choice.target
                         .as_ref()
                         .map(|t| format!("Slurm {}", t.id))
@@ -268,7 +268,7 @@ impl EditorApp {
                         let cancel = crate::keyboard::button(ui, "Keep current kernel");
                         ui_probe::button(ui, "notebook-execution-cancel", &cancel);
                         if cancel.clicked() {
-                            view.pending_execution = None;
+                            view.session.pending_execution = None;
                         }
                     });
                 }
@@ -299,7 +299,7 @@ impl EditorApp {
                         if crate::keyboard::button(ui, "Running kernels…").clicked() {
                             self.open_sessions(ctx);
                         }
-                        if view.kernel.is_none() {
+                        if view.session.kernel().is_none() {
                             let reattach = ui
                                 .add_enabled(
                                     !view.lifetime_pending(),
@@ -309,7 +309,7 @@ impl EditorApp {
                             ui_probe::button(ui, "notebook-reattach", &reattach);
                             if reattach.clicked() {
                                 if let Some(path) = &self.documents[index].path {
-                                    match view.execution_plan(&project) {
+                                    match view.session.execution_plan(&project) {
                                         Ok(plan) => self.find_notebook_runtime(path.clone(), crate::sessions::fingerprint(&plan), ctx),
                                         Err(error) => view.error = error.to_string(),
                                     }
@@ -319,7 +319,7 @@ impl EditorApp {
                                 }
                             }
                         }
-                        if view.kernel.as_ref().is_some_and(Kernel::persistent) {
+                        if view.session.kernel().is_some_and(Kernel::persistent) {
                             let detach = ui.add_enabled(
                                     !view.lifetime_pending(),
                                     crate::keyboard::Button::new("Detach kernel"),
@@ -364,24 +364,16 @@ impl EditorApp {
     }
 
     fn notebook_persistence(&mut self, ui: &mut egui::Ui, index: usize, view: &mut View) {
-        let on = view
-            .kernel
-            .as_ref()
-            .map_or(view.persistent, Kernel::persistent);
+        let on = view.session.effective_persistent();
         let response = ui.add_enabled(!view.lifetime_pending(), crate::keyboard::Button::new(if on { "Persist kernel: on" } else { "Persist kernel: off" }).selected(on).min_size(egui::vec2(ui.available_width(), layout::control_height(ui))))
             .on_hover_text("Keep the kernel, queued cells and outputs on the project host after closing this notebook, exiting RODE or losing SSH. Reattach from Sessions with the same project and execution mode.");
         ui_probe::button(ui, "notebook-persistence", &response);
-        if response.clicked() {
-            if !on && self.documents[index].path.is_none() {
-                view.error = "Save this notebook before enabling persistence".into();
-            } else if let Some(kernel) = &mut view.kernel {
-                match kernel.set_persistent(!on) {
-                    Ok(()) => view.persistent = !on,
-                    Err(error) => view.error = error.to_string(),
-                }
-            } else {
-                view.persistent = !on;
-            }
+        if response.clicked()
+            && let Err(error) = view
+                .session
+                .set_persistent(!on, self.documents[index].path.is_some())
+        {
+            view.error = error.to_string();
         }
     }
 

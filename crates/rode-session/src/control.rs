@@ -4,7 +4,7 @@
 //! create a daemon, and an authentication denial never proves the service is absent.
 //! Existing jobs are left intact when a control connection cannot be established.
 #[cfg(target_os = "linux")]
-use crate::{control_address, control_auth};
+use crate::{control_auth, runtime_directory::control_address};
 use crate::{
     framing::{recv_json, send_json},
     protocol::{PROTOCOL, Request, Response},

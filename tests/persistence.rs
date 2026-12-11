@@ -42,6 +42,110 @@ fn tunnel_entry(name: &str) -> Value {
 }
 
 #[test]
+fn host_model_profiles_merge_independent_edits_and_deletions_across_windows() {
+    use rode_runtime_core::inference::Profile as ModelProfile;
+    use sha2::{Digest, Sha256};
+    const KEY: &str = "model_host_profiles";
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.ron");
+    let host = ssh::Host::for_profile(Some(&Profile {
+        host: "compute".into(),
+        ..Default::default()
+    }));
+    let record = |name: &str| {
+        let profile = ModelProfile {
+            name: name.into(),
+            model: "/models/shared".into(),
+            ..Default::default()
+        };
+        let id = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(&host, name)).unwrap())
+        );
+        (
+            id,
+            json!({"host":host, "profile":profile, "future": {"keep": true}}),
+        )
+    };
+    let (id, mut entry) = record("Shared model");
+    entry["profile"].as_object_mut().unwrap().remove("gpu");
+    let (other, second_entry) = record("Another model");
+    let initial = json!({id.clone(): entry});
+    let mut store = open(&path);
+    store.set_string(KEY, initial.to_string());
+    drop(store);
+    let mut first = open(&path);
+    let mut second = open(&path);
+    let mut next = initial.clone();
+    next[&id]["profile"]["context"] = json!(65536);
+    // Saving a typed profile materializes omitted defaults. That must not
+    // override another window's explicit processor selection.
+    next[&id]["profile"]["gpu"] = json!(true);
+    next[&id].as_object_mut().unwrap().remove("future");
+    first.set_string(KEY, next.to_string());
+    let mut next = initial;
+    next[&id]["profile"]["gpu"] = json!(false);
+    next[&other] = second_entry;
+    second.set_string(KEY, next.to_string());
+    drop(second);
+    drop(first);
+    let saved: Value = serde_json::from_str(&values(&path)[KEY]).unwrap();
+    assert_eq!(saved[&id]["profile"]["context"], 65536);
+    assert_eq!(saved[&id]["profile"]["gpu"], false);
+    assert_eq!(saved[&id]["future"]["keep"], true);
+    assert!(saved.get(&other).is_some());
+    let mut deleting = open(&path);
+    deleting.set_string(KEY, json!({other.clone(): saved[&other]}).to_string());
+    drop(deleting);
+    let saved: Value = serde_json::from_str(&values(&path)[KEY]).unwrap();
+    assert!(saved.get(&id).is_none());
+    assert!(saved.get(&other).is_some());
+}
+
+#[test]
+fn concurrent_host_model_token_edits_cannot_publish_an_invalid_profile() {
+    use rode_runtime_core::inference::Profile as ModelProfile;
+    use sha2::{Digest, Sha256};
+    const KEY: &str = "model_host_profiles";
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.ron");
+    let host = ssh::Host::for_profile(None);
+    let profile = ModelProfile {
+        name: "Shared model".into(),
+        model: "/models/shared".into(),
+        ..Default::default()
+    };
+    let id = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(&host, &profile.name)).unwrap())
+    );
+    let initial = json!({id.clone(): {"host":host, "profile":profile}});
+    let mut store = open(&path);
+    store.set_string(KEY, initial.to_string());
+    drop(store);
+    let mut first = open(&path);
+    let mut second = open(&path);
+    let mut next = initial.clone();
+    next[&id]["profile"]["context"] = json!(8192);
+    first.set_string(KEY, next.to_string());
+    let mut next = initial;
+    next[&id]["profile"]["output"] = json!(16384);
+    second.set_string(KEY, next.to_string());
+    drop(first);
+    let preserved = fs::read(&path).unwrap();
+    second.flush();
+    let mut error = None;
+    wait(|| {
+        error = second.take_error();
+        error.is_some()
+    });
+    assert!(error.unwrap().contains("output must fit within context"));
+    drop(second);
+    assert_eq!(fs::read(&path).unwrap(), preserved);
+    assert!(open(&path).take_error().is_none());
+}
+
+#[test]
 fn saved_tunnels_merge_across_windows_without_losing_renames_fields_or_newer_records() {
     const KEY: &str = ssh::tunnels::STORAGE_KEY;
     let root = tempfile::tempdir().unwrap();

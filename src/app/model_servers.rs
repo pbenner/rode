@@ -2,6 +2,10 @@
 use super::*;
 use crate::slurm::TargetExt as _;
 mod form;
+mod picker;
+mod profiles;
+use profiles::Scope;
+pub(crate) use profiles::decode as decode_host_profiles;
 #[cfg(test)]
 mod tests;
 use crate::slurm;
@@ -13,13 +17,15 @@ use rode_runtime_core::{
 #[derive(Default)]
 pub(super) struct State {
     open: bool,
+    library: profiles::Library,
+    scope: Scope,
     draft: Profile,
     target: Option<slurm::Target>,
     keep: bool,
     owners: Vec<Owner>,
     error: String,
     confirm: Option<String>,
-    folder: Option<Folder>,
+    picker: Option<picker::Picker>,
     dismissing: HashSet<String>,
     cleanups: Vec<Arc<AtomicBool>>,
     allocation: Option<Allocation>,
@@ -37,14 +43,6 @@ struct Owner {
     id: String,
     client: crate::runtime::Client,
 }
-#[derive(Default)]
-struct Folder {
-    browser: file_browser::State,
-    list: navigation::List,
-    pending: Option<mpsc::Receiver<Result<crate::files::Response, String>>>,
-    requested: Option<(u64, String)>,
-    selected: Option<String>,
-}
 impl State {
     fn release(&mut self, root: Option<&str>) {
         self.owners.retain(|owner| {
@@ -56,7 +54,7 @@ impl State {
         });
         self.dismissing
             .retain(|id| self.owners.iter().any(|o| &o.id == id));
-        self.folder = None;
+        self.picker = None;
         self.open = false;
         self.target = None;
         self.allocation = None;
@@ -70,7 +68,7 @@ impl State {
     }
     pub(super) fn reset_draft(&mut self) {
         self.open = false;
-        self.folder = None;
+        self.picker = None;
         self.target = None;
         self.allocation = None;
         self.error.clear();
@@ -112,16 +110,14 @@ impl State {
 }
 impl EditorApp {
     pub(in crate::app) fn open_model_server(&mut self, target: Option<slurm::Target>) {
-        self.models.draft = self
-            .workbench
-            .model_profiles()
-            .first()
-            .cloned()
-            .unwrap_or_default();
+        let saved = self.saved_model_profiles().into_iter().next();
+        let (scope, draft) = saved.unwrap_or_default();
+        self.models.scope = scope;
+        self.models.draft = draft;
         self.models.target = target;
         self.models.open = true;
         self.models.keep = false;
-        self.models.folder = None;
+        self.models.picker = None;
         self.models.error.clear();
         self.models.allocation = None;
     }
@@ -278,7 +274,7 @@ impl EditorApp {
                 "A server with this model ID and execution target already exists. Select it in Agent settings or stop it first."
             );
         }
-        self.workbench.save_model_profile(profile.clone())?;
+        self.save_model_profile()?;
         let python = self.agent_python();
         let argv = if let Some(target) = &target {
             target.inference_argv(&plan, &python)?

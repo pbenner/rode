@@ -8,6 +8,7 @@ use super::{
     runtime_directory::private_directory_at,
     *,
 };
+use crate::{runtime_directory::control_address, server::verify_control_namespace};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
 

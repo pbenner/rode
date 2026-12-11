@@ -105,3 +105,38 @@ fn editing_an_unknown_server_does_not_substitute_an_unrelated_profile() {
     assert_eq!(app.models.draft, draft);
     assert!(!app.models.open);
 }
+
+#[test]
+fn editing_a_discovered_server_requires_unambiguous_launch_settings_across_scopes() {
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    let project = Profile {
+        name: "Shared model".into(),
+        model: "/project/model".into(),
+        ..Default::default()
+    };
+    app.workbench.save_model_profile(project.clone()).unwrap();
+    app.models.scope = Scope::Host;
+    app.models.draft = Profile {
+        model: "/host/model".into(),
+        ..project.clone()
+    };
+    app.save_model_profile().unwrap();
+    let info: Info = serde_json::from_value(serde_json::json!({
+        "id": "model", "name": project.name, "kind": "inference",
+        "root": app.root(), "policy": crate::sessions::fingerprint(&app.session_plan()),
+        "mode": "NORMAL MODE", "document": "", "python": "off",
+        "configuration": project.model_id, "alive": false, "busy": false,
+        "status": "Failed", "attached": false, "persistent": true, "created": 0,
+    }))
+    .unwrap();
+    let draft = app.models.draft.clone();
+    assert!(app.edit_model_server(&info).is_err());
+    assert!(!app.models.open);
+    assert_eq!(app.models.draft, draft);
+    // Identical presets in both scopes recover the same launch settings safely.
+    app.models.draft = project.clone();
+    app.save_model_profile().unwrap();
+    app.edit_model_server(&info).unwrap();
+    assert_eq!(app.models.draft, project);
+}

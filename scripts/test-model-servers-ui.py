@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Managed model profiles, native Slurm relay, agent selection and scoped stop."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -46,6 +47,15 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
     def saved_profiles():
         projects = json.loads(read_preferences(preferences).get("project_preferences", "{}"))
         return [profile for project in projects.values() for profile in project["model_profiles"]]
+
+    def host_profiles():
+        return json.loads(read_preferences(preferences).get("model_host_profiles", "{}"))
+
+    def choose_path(ui, control, path):
+        ui.click(control + "-browse")
+        ui.click("file-picker-row:" + hashlib.sha256(str(path).encode()).hexdigest())
+        ui.click("model-path-use")
+        ui.value(control + "-value", str(path))
 
     def rpc(action):
         result = subprocess.run(
@@ -111,11 +121,26 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
             ui.edit("model-profile-name", "Direct " + backend + " " + processor)
             ui.edit("model-program", str(program))
             ui.edit("model-folder", "fixture:latest" if backend == "ollama" else str(model))
+            if backend == "colibri" and processor == "cpu":
+                choose_path(ui, "model-program", program)
+                ui.click("model-folder-browse")
+                ui.resize(850, 560)
+                ui.control("model-path-use")
+                screenshot(ui.window, "model-folder-picker-compact.png")
+                ui.click("model-path-use")
+                ui.value("model-folder-value", str(model))
+                ui.resize(1380, 900)
+            if backend == "vllm" and processor == "cpu":
+                # vLLM supports either a local file/folder or a typed Hub ID.
+                weights = model / "model.safetensors"
+                weights.touch()
+                ui.edit("model-folder", str(weights))
+                choose_path(ui, "model-folder", weights)
+                ui.edit("model-folder", str(model))
             if backend == "ollama":
                 ui.edit("model-ollama-store", str(model))
-                ui.hint("Browse model store…")
-                key("Return")
-                ui.click("model-folder-use")
+                ui.click("model-ollama-store-browse")
+                ui.click("model-path-use")
                 ui.value("model-ollama-store-value", str(model))
                 ui.value("model-folder-value", "fixture:latest")
             ui.edit("model-id", "direct-" + backend + "-" + processor)
@@ -416,6 +441,7 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         (root / "slurm-state/job.json").unlink()
         ui.click("slurm-create")
         ui.control("model-allocation-waiting")
+        ui.scroll_to_control("model-server-form-close", over="model-allocation-waiting")
         ui.control("model-server-start", enabled=False)
         ui.wait(
             lambda: (root / "slurm-state/job.json").exists(),
@@ -447,6 +473,32 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.click("slurm-owner-cancel:" + owner["id"])
         ui.click("session-confirm")
         ui.wait(lambda: not (root / "slurm-state/job.json").exists(), "Allocation did not cancel")
+        ui.command("Models: Manage model servers")
+        ui.click("model-server-new")
+        ui.click("model-profile-host")
+        ui.edit("model-profile-name", "Host-wide model")
+        ui.scroll_to_control("model-profile-save", over="model-profile-name")
+        ui.click("model-profile-save")
+        ui.wait(lambda: len(host_profiles()) == 1, "Host profile did not persist")
+        assert all(p["name"] != "Host-wide model" for p in saved_profiles())
+        screenshot(ui.window, "host-profile.png")
+        ui.click("model-server-form-close")
+    # A host preset is available from another project, without copying project presets.
+    another = base / "another-project"
+    another.mkdir()
+    with native_session([str(BINARY), str(another)], environment, another, "host-profile") as ui:
+        ui.dismiss_notice()
+        ui.command("Models: Manage model servers")
+        assert not rpc("runtimes"), "Loading a host preset started a model server"
+        ui.click("model-server-new")
+        ui.value("model-profile-name-value", "Host-wide model")
+        ui.value("model-program-value", str(program))
+        ui.click("model-profile-delete")
+        ui.wait(lambda: not host_profiles(), "Deleted host profile remained saved")
+        ui.absent("model-profile")
+        ui.value("model-profile-name-value", "Host-wide model")
+        ui.scroll_to_control("model-server-form-close", over="model-profile-name")
+        ui.click("model-server-form-close")
     print(
         "Model servers: Colibri/vLLM/Ollama, direct CPU/GPU, new and existing allocations, profile repair, streamed chat, log reattachment and independent shutdown passed."
     )

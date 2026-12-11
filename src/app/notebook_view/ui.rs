@@ -77,7 +77,7 @@ impl EditorApp {
             let themes = &self.themes;
             let focus_cell = view.focus;
             let selection = view.selection;
-            let running_uid = view.kernel.as_ref().and_then(Kernel::running_uid);
+            let running_uid = view.session.kernel().and_then(Kernel::running_uid);
             scroll.show_viewport(ui, |ui, viewport| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 let mut y = 0.;
@@ -121,7 +121,7 @@ impl EditorApp {
                                     });
                                 if kind != cell.kind() { action = Some(Action::Kind(at, kind)); }
                                 if cell.kind() == "code" {
-                                    if ui.add_enabled(!view.kernel.as_ref().is_some_and(Kernel::busy),
+                                    if ui.add_enabled(!view.session.kernel().is_some_and(Kernel::busy),
                                         IconButton::new(Icon::Play, "Run").min_size(egui::vec2(68., 28.)))
                                         .on_hover_text("Run cell").clicked()
                                     {
@@ -364,7 +364,7 @@ impl EditorApp {
                                 .map(str::to_owned)
                                 .unwrap_or_else(|| format!("uid:{}", cell.uid))
                         });
-                        if let Some(kernel) = &mut view.kernel
+                        if let Some(kernel) = view.session.kernel_mut()
                             && let Err(error) = kernel.clear_outputs(cell)
                         {
                             view.error = error.to_string();
@@ -378,7 +378,7 @@ impl EditorApp {
                         view.display_ids.clear();
                         changed = true;
                     }
-                    Action::Kernel => match view.book.set_kernel(&view.kernel_name) {
+                    Action::Kernel => match view.book.set_kernel(&view.session.kernel_name) {
                         Ok(()) => {
                             view.stop("Kernel changed · Run to start");
                             changed = true;
@@ -386,7 +386,7 @@ impl EditorApp {
                         Err(e) => view.error = e.to_string(),
                     },
                     Action::Interrupt => {
-                        if let Some(kernel) = &mut view.kernel
+                        if let Some(kernel) = view.session.kernel_mut()
                             && let Err(e) = kernel.interrupt()
                         {
                             view.error = e.to_string();
@@ -414,7 +414,7 @@ impl EditorApp {
         ui_probe::notebook(
             ctx,
             &view.book,
-            view.kernel_change.is_some() || view.kernel.as_ref().is_some_and(Kernel::busy),
+            view.session.changing() || view.session.kernel().is_some_and(Kernel::busy),
             source,
             !self.documents[index].dirty() && !self.documents[index].saving,
         );

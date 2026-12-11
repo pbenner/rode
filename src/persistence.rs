@@ -171,6 +171,7 @@ fn structured(key: &str) -> bool {
             | "sandbox_defaults"
             | "sandbox_presets"
             | "tunnel_profiles"
+            | "model_host_profiles"
             | "extension_preferences"
     )
 }
@@ -189,7 +190,7 @@ fn removable_preference(key: &str, path: &[String]) -> bool {
                     | "sandbox_presets",
                 [_]
             )
-            | ("tunnel_profiles", [_])
+            | ("tunnel_profiles" | "model_host_profiles", [_])
             | (
                 "agent_preferences",
                 [_, "acp_options" | "claude_options", _, ..]
@@ -220,7 +221,7 @@ fn comparison_base(key: &str, raw: &Value, next: &Value) -> Result<Value> {
     // Do not synthesize missing records before diffing the reusable library.
     if !matches!(
         key,
-        "sandbox_defaults" | "sandbox_presets" | "tunnel_profiles"
+        "sandbox_defaults" | "sandbox_presets" | "tunnel_profiles" | "model_host_profiles"
     ) {
         for project in next.as_object().context("Invalid preference map")?.keys() {
             seed.as_object_mut()
@@ -244,6 +245,9 @@ fn comparison_base(key: &str, raw: &Value, next: &Value) -> Result<Value> {
             crate::sandbox::presets::Presets,
         >(seed)?)?,
         "tunnel_profiles" => serde_json::to_value(crate::ssh::tunnels::decode(&seed.to_string())?)?,
+        "model_host_profiles" => {
+            serde_json::to_value(crate::app::decode_host_profiles(&seed.to_string())?)?
+        }
         _ => raw.clone(),
     };
     fn overlay(base: &mut Value, raw: &Value) {
@@ -283,6 +287,7 @@ fn decode(values: &Values) -> Result<Value> {
                     }
                     "sandbox_presets" => { crate::sandbox::presets::decode(text)?; }
                     "tunnel_profiles" => { crate::ssh::tunnels::decode(text)?; }
+                    "model_host_profiles" => { crate::app::decode_host_profiles(text)?; }
                     _ => {}
                 }
                 let value: Value = serde_json::from_str(text).with_context(|| {
@@ -341,6 +346,10 @@ fn write_edits(path: &Path, edits: &[Edit]) -> Result<()> {
             if key == crate::ssh::tunnels::STORAGE_KEY {
                 crate::ssh::tunnels::decode(&text)
                     .context("Tunnel configurations were not saved")?;
+            }
+            if key == "model_host_profiles" {
+                crate::app::decode_host_profiles(&text)
+                    .context("Host model profiles were not saved")?;
             }
             values.insert(key.clone(), text);
         }

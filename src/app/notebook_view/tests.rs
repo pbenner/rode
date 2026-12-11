@@ -18,12 +18,12 @@ fn kernel_mode_defaults_to_actual_project_policy_and_explicit_sandbox_never_fall
         prefix: vec!["sandbox-launcher".into(), "--".into()],
         ..Default::default()
     };
-    assert!(view.execution_plan(&project).unwrap().active);
+    assert!(view.session.execution_plan(&project).unwrap().active);
     view.set_execution(Execution {
         target: None,
         sandboxed: false,
     });
-    let outside = view.execution_plan(&project).unwrap();
+    let outside = view.session.execution_plan(&project).unwrap();
     assert!(!outside.active && !outside.project_read_only);
     assert!(outside.prefix.is_empty() && outside.host_context.is_none());
     assert_eq!(outside.root, project.root);
@@ -33,18 +33,19 @@ fn kernel_mode_defaults_to_actual_project_policy_and_explicit_sandbox_never_fall
         sandboxed: true,
     });
     assert_eq!(
-        view.execution_plan(&project).unwrap().prefix,
+        view.session.execution_plan(&project).unwrap().prefix,
         project.prefix
     );
     project.active = false;
     assert!(
-        view.execution_plan(&project)
+        view.session
+            .execution_plan(&project)
             .unwrap_err()
             .to_string()
             .contains("Enable the project sandbox")
     );
-    view.sandboxed = None;
-    assert!(!view.execution_plan(&project).unwrap().active);
+    view.session.sandboxed = None;
+    assert!(!view.session.execution_plan(&project).unwrap().active);
 }
 
 #[test]
@@ -147,7 +148,7 @@ fn rejected_source_edit_with_shift_enter_keeps_source_and_focus_in_place() {
     assert_eq!(view.active, first);
     assert_eq!(view.book.serialize().unwrap(), before);
     assert_eq!(view.error, "Cell source exceeds 256 KiB.");
-    assert!(view.kernel.is_none());
+    assert!(view.session.kernel().is_none());
 }
 
 #[test]
@@ -215,7 +216,7 @@ fn shift_enter_renders_and_focuses_the_next_cell_even_beyond_the_viewport() {
     assert_eq!(view.active, final_uid);
     assert!(view.cells[&first].previewing && view.cells[&final_uid].previewing);
     assert!(
-        view.kernel.is_none(),
+        view.session.kernel().is_none(),
         "Markdown/raw traversal must not start a kernel"
     );
     assert_eq!(view.book.serialize().unwrap(), before);
@@ -539,9 +540,9 @@ fn python_notebooks_default_to_the_environment_without_rewriting_saved_metadata(
             Arc::new(markdown::Images::default()),
             Shutdowns::default(),
         );
-        assert_eq!(view.kernel_name, expected);
+        assert_eq!(view.session.kernel_name, expected);
         assert_eq!(view.book.serialize().unwrap(), original);
-        assert!(view.kernel.is_none());
+        assert!(view.session.kernel().is_none());
     }
 }
 #[test]
@@ -562,7 +563,14 @@ fn a_disconnected_notebook_cannot_start_a_local_kernel_or_read_external_images()
         .set_fixture(Some(crate::app::tests::remote_workspace()));
     app.detach_ssh(documents::Retention::Keep, &ctx);
     app.execute_command(Command::NotebookRun, &ctx);
-    assert!(app.documents[0].notebook().unwrap().kernel.is_none());
+    assert!(
+        app.documents[0]
+            .notebook()
+            .unwrap()
+            .session
+            .kernel()
+            .is_none()
+    );
     assert_eq!(
         app.documents[0].notebook().unwrap().active,
         first,
@@ -738,8 +746,8 @@ fn missing_slurm_target_preserves_outputs_and_never_starts_a_host_kernel() {
         app.poll_notebooks(&ctx);
     }
     let view = app.documents[0].notebook_mut().unwrap();
-    assert!(view.kernel.is_none());
-    assert_eq!(view.execution_target, Some(target));
+    assert!(view.session.kernel().is_none());
+    assert_eq!(view.session.execution_target, Some(target));
     assert!(
         view.error.contains("no longer your running job"),
         "{}",
@@ -842,7 +850,7 @@ fn toolbar_is_compact_and_expanded_settings_leave_a_separated_cell_viewport() {
                 ctx.set_pixels_per_point(scale);
                 app.new_notebook();
                 let mut view = app.documents[0].take_notebook().unwrap();
-                view.kernel_name =
+                view.session.kernel_name =
                     "Research kernel with a deliberately long display name ".repeat(10);
                 let mut closed_height = 0.;
                 for expanded in [false, true] {
@@ -929,7 +937,7 @@ fn toolbar_is_compact_and_expanded_settings_leave_a_separated_cell_viewport() {
                         );
                     }
                 }
-                assert!(view.kernel.is_none());
+                assert!(view.session.kernel().is_none());
             }
         }
     }

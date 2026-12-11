@@ -45,7 +45,8 @@ or stopped managed server is never replaced automatically with a cloud provider.
 2. Select **Colibri**, **vLLM** or **Ollama**, then enter a profile name, executable path,
    model location and API model ID (a simple name such as `my-model`, without `/`,
    for vLLM and Ollama). For Ollama this is an API alias; its installed tag remains
-   unchanged. The folder browser uses the project host. For vLLM, choose the
+   unchanged. **Browse…** beside each path opens the native file or folder picker
+   on the project host, including over SSH. For vLLM, choose the
    model's tool-call parser. Set context and output tokens to limits supported
    by the model. Under **Run on**, choose
    **Project host** for direct execution or an existing Slurm allocation. Choose
@@ -57,11 +58,18 @@ or stopped managed server is never replaced automatically with a cloud provider.
    **Saved profile** loads a previous configuration and appears only after a
    profile has been saved. **Engine** selects the server software; unsaved edits
    appear as **Custom settings** in the profile selector.
+   Choose **Save for → This project** for a project preset, or **This host** to
+   reuse the profile across projects on that computer or SSH account. Host presets
+   are saved in RODE's preferences on your desktop and labeled in the selector.
+   Saving or starting a profile updates the selected scope only. A host preset
+   grants no filesystem access: launching still uses the current project's sandbox.
+   If its executable, model or cache is inaccessible, the server reports a failure;
+   adjust the project's access rules or choose another path.
    To remove a preset, select it and click **Delete profile**. The current form
    values and running servers are kept; **Save profile** stores those values again.
    A stopped server's **Edit profile…** restores its original launch settings,
    even after deleting the preset. Open its server log first if it was discovered
-   from another window and its preset is no longer saved.
+   from another window and its preset is missing or matches different project/host settings.
 3. To reserve resources first, choose **Create new allocation…** in **Run on**.
    The existing allocation form preserves the model draft. After submitting, the
    model form waits for that exact allocation to reach RUNNING and selects it.

@@ -12,6 +12,11 @@ fn field(
     hint: &str,
 ) {
     layout::field_label(ui, label, compact);
+    text_field(ui, label, name, value, hint);
+    ui.end_row();
+}
+
+fn text_field(ui: &mut egui::Ui, label: &str, name: &str, value: &mut String, hint: &str) {
     let response = ui.add(crate::keyboard::named(
         label,
         crate::text_edit::TextEdit::singleline(value)
@@ -21,7 +26,37 @@ fn field(
     ));
     ui_probe::button(ui, name, &response);
     ui_probe::value(ui, &format!("{name}-value"), &response, value);
+}
+
+fn path_field(
+    ui: &mut egui::Ui,
+    compact: bool,
+    label: &str,
+    name: &str,
+    value: &mut String,
+    hint: &str,
+) -> bool {
+    layout::field_label(ui, label, compact);
+    let browse = ui
+        .horizontal(|ui| {
+            let width = (ui.available_width()
+                - layout::button_width(ui, "Browse…")
+                - ui.spacing().item_spacing.x)
+                .max(1.);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, layout::control_height(ui)),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    text_field(ui, label, name, value, hint);
+                },
+            );
+            let browse = ui.add(crate::keyboard::Button::outlined("Browse…"));
+            ui_probe::button(ui, &format!("{name}-browse"), &browse);
+            browse.clicked()
+        })
+        .inner;
     ui.end_row();
+    browse
 }
 
 impl EditorApp {
@@ -40,151 +75,29 @@ impl EditorApp {
             .and_then(|state| state.inference.as_ref())
             .and_then(|view| view.profile.clone())
             .or_else(|| {
-                self.workbench
-                    .model_profiles()
-                    .iter()
-                    .find(|p| p.name == info.name && p.model_id == info.configuration)
-                    .cloned()
+                let profiles = self.saved_model_profiles();
+                let mut matching = profiles.iter().map(|(_, profile)| profile)
+                    .filter(|p| p.name == info.name && p.model_id == info.configuration);
+                let first = matching.next()?;
+                // Discovery identifies a server by name/model ID, not preset scope.
+                // Different project/host presets require its authoritative log snapshot.
+                matching.all(|profile| profile == first).then(|| first.clone())
             })
             .ok_or_else(|| anyhow::anyhow!(
                 "Open this server's log to recover its launch settings before editing, or start a new server."
             ))?;
         let target = info.target.clone();
+        let scope = self
+            .saved_model_profiles()
+            .into_iter()
+            .find(|(_, saved)| *saved == profile)
+            .map(|(scope, _)| scope)
+            .unwrap_or_default();
         self.open_model_server(target);
+        self.models.scope = scope;
         self.models.draft = profile;
         self.models.keep = info.persistent;
         Ok(())
-    }
-    fn load_model_folder(&mut self, path: String, ctx: &egui::Context) {
-        let Some(folder) = &mut self.models.folder else {
-            return;
-        };
-        if folder.pending.is_some() {
-            return;
-        }
-        let token = folder.browser.begin(&path);
-        folder.requested = Some((token, path.clone()));
-        folder.selected = None;
-        let (send, receive) = mpsc::channel();
-        folder.pending = Some(receive);
-        let work = self.capture_work(execution::Scope::Host, ctx);
-        let wake = ctx.clone();
-        std::thread::spawn(move || {
-            let result = work
-                .target
-                .request(&Request::List { path })
-                .map_err(|e| format!("{e:#}"));
-            let _ = send.send(result);
-            wake.request_repaint();
-        });
-    }
-    fn model_folder_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let Some(folder) = &mut self.models.folder else {
-            return;
-        };
-        let reply = folder.pending.as_ref().and_then(|r| match r.try_recv() {
-            Ok(value) => Some(value),
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Some(Err("Folder listing worker ended".into()))
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-        });
-        if let Some(result) = reply {
-            folder.pending = None;
-            folder.browser.loading = false;
-            if folder
-                .requested
-                .take()
-                .is_some_and(|(token, path)| folder.browser.matches(token, &path))
-            {
-                match result {
-                    Ok(response) => folder.browser.loaded(response),
-                    Err(error) => folder.browser.error = Some(error),
-                }
-            }
-        }
-        let mut path = None;
-        let mut choose = false;
-        let mut cancel = false;
-        ui.group(|ui| {
-            ui.strong(if self.models.draft.backend == Backend::Ollama {
-                "Choose Ollama model store"
-            } else {
-                "Choose prepared model folder"
-            });
-            ui.horizontal(|ui| {
-                if crate::keyboard::button(ui, "Up").clicked() {
-                    path = Some(file_browser::parent(&folder.browser.directory));
-                }
-                let location = ui.add(
-                    crate::text_edit::TextEdit::singleline(&mut folder.browser.location)
-                        .desired_width((ui.available_width() - 50.).max(40.)),
-                );
-                if crate::keyboard::button(ui, "Go").clicked()
-                    || (location.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                {
-                    path = Some(folder.browser.location.clone());
-                }
-            });
-            if let Some(error) = &folder.browser.error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-            let entries: Vec<_> = folder
-                .browser
-                .entries
-                .iter()
-                .filter(|e| e.dir)
-                .cloned()
-                .collect();
-            if let Some(choice) = file_browser::rows_with_options(
-                ui,
-                "model-folder-rows",
-                &entries,
-                true,
-                &mut folder.list,
-                "",
-                (0, false),
-                folder.selected.as_deref(),
-                !folder.browser.loading,
-                file_browser::RowOptions {
-                    height: Some(180.),
-                    ..Default::default()
-                },
-            ) {
-                match choice {
-                    file_browser::Choice::Open(e) => path = Some(e.path),
-                    file_browser::Choice::Select(e) => folder.selected = Some(e.path),
-                    file_browser::Choice::Parent => {
-                        path = Some(file_browser::parent(&folder.browser.directory))
-                    }
-                }
-            }
-            ui.horizontal(|ui| {
-                let button = ui.add_enabled(
-                    !folder.browser.loading && !folder.browser.directory.is_empty(),
-                    crate::keyboard::Button::new("Use this folder"),
-                );
-                ui_probe::button(ui, "model-folder-use", &button);
-                choose = button.clicked();
-                cancel = crate::keyboard::button(ui, "Cancel folder selection").clicked();
-            });
-        });
-        if choose {
-            let path = folder
-                .selected
-                .clone()
-                .unwrap_or_else(|| folder.browser.directory.clone());
-            if self.models.draft.backend == Backend::Ollama {
-                self.models.draft.ollama_models = path;
-            } else {
-                self.models.draft.model = path;
-            }
-            self.models.folder = None;
-        } else if cancel {
-            self.models.folder = None;
-        } else if let Some(path) = path {
-            self.load_model_folder(path, ctx);
-        }
     }
     fn model_target_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.label("Run on");
@@ -317,7 +230,8 @@ impl EditorApp {
         layout::card(ui, palette, |ui| {
             ui.strong("Start model server");
             ui.add(egui::Label::new("Install the selected engine on the execution host, then choose a model and where to run it.").wrap());
-            let profiles = self.workbench.model_profiles().to_vec();
+            let profiles = self.saved_model_profiles();
+            let mut browse = None;
             let compact = ui.available_width() < 480.;
             egui::Grid::new("model-profile-fields")
                 .num_columns(if compact { 1 } else { 2 })
@@ -327,8 +241,8 @@ impl EditorApp {
                         layout::field_label(ui, "Saved profile", compact);
                         let selected = profiles
                             .iter()
-                            .find(|profile| **profile == self.models.draft)
-                            .map(|profile| profile.name.as_str())
+                            .find(|(scope, profile)| *scope == self.models.scope && *profile == self.models.draft)
+                            .map(|(_, profile)| profile.name.as_str())
                             .unwrap_or("Custom settings");
                         ui.horizontal_wrapped(|ui| {
                             let width = (ui.available_width()
@@ -342,25 +256,26 @@ impl EditorApp {
                                 .truncate()
                                 .selected_text(selected)
                                 .show_ui(ui, |ui| {
-                                    for profile in &profiles {
+                                    for (scope, profile) in &profiles {
                                         let choice = crate::keyboard::selectable_label(
                                             ui,
-                                            *profile == self.models.draft,
-                                            &profile.name,
+                                            *scope == self.models.scope && *profile == self.models.draft,
+                                            format!("{} · {}", profile.name, scope.label()),
                                         );
                                         ui_probe::button(
                                             ui,
-                                            &format!("model-profile-choice:{}", profile.name),
+                                            &format!("{}:{}", if *scope == Scope::Host { "model-host-profile-choice" } else { "model-profile-choice" }, profile.name),
                                             &choice,
                                         );
                                         if choice.clicked() {
                                             self.models.draft = profile.clone();
-                                            self.models.folder = None;
+                                            self.models.scope = *scope;
+                                            self.models.picker = None;
                                         }
                                     }
                                 });
                             ui_probe::button(ui, "model-profile", &selector.response);
-                            let saved = profiles.iter().find(|profile| **profile == self.models.draft);
+                            let saved = profiles.iter().find(|(scope, profile)| *scope == self.models.scope && *profile == self.models.draft);
                             let delete = ui.add_enabled(
                                 saved.is_some(),
                                 crate::keyboard::Button::outlined("Delete profile"),
@@ -369,13 +284,21 @@ impl EditorApp {
                             .on_disabled_hover_text("Select a saved profile to delete it.");
                             ui_probe::button(ui, "model-profile-delete", &delete);
                             if delete.clicked()
-                                && let Some(profile) = saved
+                                && let Some((scope, profile)) = saved
                             {
-                                self.workbench.delete_model_profile(&profile.name);
+                                self.delete_model_profile(*scope, &profile.name);
                             }
                         });
                         ui.end_row();
                     }
+                    layout::field_label(ui, "Save for", compact);
+                    ui.horizontal_wrapped(|ui| {
+                        for (scope, probe) in [(Scope::Project, "model-profile-project"), (Scope::Host, "model-profile-host")] {
+                            let response = crate::keyboard::selectable_value(ui, &mut self.models.scope, scope, scope.label());
+                            ui_probe::button(ui, probe, &response);
+                        }
+                    });
+                    ui.end_row();
                     layout::field_label(ui, "Engine", compact);
                     let mut backend = self.models.draft.backend;
                     let engine = crate::keyboard::ComboBox::new("model-backend", "Engine")
@@ -400,7 +323,7 @@ impl EditorApp {
                     ui_probe::value(ui, "model-backend-value", &engine.response, backend.label());
                     if backend != self.models.draft.backend {
                         self.models.draft.select_backend(backend);
-                        self.models.folder = None;
+                        self.models.picker = None;
                     }
                     ui.end_row();
                     let vllm = backend == Backend::Vllm;
@@ -430,18 +353,22 @@ impl EditorApp {
                         } else {
                             ""
                         };
-                        field(ui, compact, label, name, value, hint);
+                        let path = match name {
+                            "model-program" => Some(picker::Field::Executable),
+                            "model-folder" if !ollama => Some(picker::Field::Model),
+                            _ => None,
+                        };
+                        if let Some(path) = path {
+                            if path_field(ui, compact, label, name, value, hint) { browse = Some(path); }
+                        } else {
+                            field(ui, compact, label, name, value, hint);
+                        }
                     }
-                    if ollama {
-                        field(
-                            ui,
-                            compact,
-                            "Model store",
-                            "model-ollama-store",
+                    if ollama && path_field(
+                            ui, compact, "Model store", "model-ollama-store",
                             &mut self.models.draft.ollama_models,
                             "Optional; inherited OLLAMA_MODELS or Ollama default",
-                        );
-                    }
+                        ) { browse = Some(picker::Field::OllamaStore); }
                     if vllm {
                         field(
                             ui,
@@ -453,41 +380,24 @@ impl EditorApp {
                         );
                     }
                 });
+            if self.models.scope == Scope::Host {
+                ui.small(format!("Available to every project on {}. Launches still use the current project's sandbox.", self.model_profile_host().label()));
+                if let Some(error) = &self.models.library.error {
+                    ui.colored_label(palette.error, error);
+                }
+            }
+            if let Some(field) = browse {
+                self.open_model_path(field, ctx);
+            }
             let vllm = self.models.draft.backend == Backend::Vllm;
             let ollama = self.models.draft.backend == Backend::Ollama;
-            ui.horizontal_wrapped(|ui| {
-                if vllm {
-                    let link = ui.hyperlink_to(
-                        "Choose the parser for your model",
-                        "https://docs.vllm.ai/en/latest/features/tool_calling/",
-                    );
-                    crate::keyboard::target(ui, "vLLM tool-call parser documentation", &link);
-                }
-                if crate::keyboard::button(
-                    ui,
-                    if ollama {
-                        "Browse model store…"
-                    } else {
-                        "Browse model folders…"
-                    },
-                )
-                .clicked()
-                {
-                    let value = if ollama {
-                        &self.models.draft.ollama_models
-                    } else {
-                        &self.models.draft.model
-                    };
-                    let path = if value.is_empty() {
-                        self.root()
-                    } else {
-                        value.clone()
-                    };
-                    self.models.folder = Some(Folder::default());
-                    self.load_model_folder(path, ctx);
-                }
-            });
-            self.model_folder_ui(ui, ctx);
+            if vllm {
+                let link = ui.hyperlink_to(
+                    "Choose the parser for your model",
+                    "https://docs.vllm.ai/en/latest/features/tool_calling/",
+                );
+                crate::keyboard::target(ui, "vLLM tool-call parser documentation", &link);
+            }
             if ollama {
                 ui.small("Use a model already pulled into this store. RODE starts its own local-only instance and leaves existing Ollama services and model tags unchanged.");
             }
@@ -556,8 +466,7 @@ impl EditorApp {
                 ui_probe::button(ui, "model-profile-save", &save);
                 if save.clicked() {
                     self.models.error = self
-                        .workbench
-                        .save_model_profile(self.models.draft.clone())
+                        .save_model_profile()
                         .err()
                         .map(|e| e.to_string())
                         .unwrap_or_default();
@@ -566,9 +475,10 @@ impl EditorApp {
                 ui_probe::button(ui, "model-server-form-close", &close);
                 if close.clicked() {
                     self.models.open = false;
-                    self.models.folder = None;
+                    self.models.picker = None;
                 }
             });
         });
+        self.model_path_picker_ui(ctx);
     }
 }

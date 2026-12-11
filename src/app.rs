@@ -63,6 +63,7 @@ mod marp_view;
 mod math;
 mod menus;
 mod model_servers;
+pub(crate) use model_servers::decode_host_profiles;
 mod monitoring;
 mod navigation;
 mod notebook_view;
@@ -369,7 +370,7 @@ impl EditorApp {
             sessions: Default::default(),
             project_services: Default::default(),
             slurm: Default::default(),
-            models: Default::default(),
+            models: model_servers::State::load(storage, &mut warnings),
             tunnels: tunnels::Tunnels::load(storage, &mut warnings),
             ssh_master: None,
             file_browser: Default::default(),
@@ -474,6 +475,7 @@ impl EditorApp {
         self.areas.store(&mut storage);
         self.sandbox_presets.store(&mut storage);
         self.tunnels.store(&mut storage);
+        self.models.store(&mut storage);
         self.navigation.bindings.store(&mut storage);
         self.terminal_colors.store(&mut storage);
         if self.font_save_pending {
@@ -920,6 +922,7 @@ impl eframe::App for EditorApp {
                 self.areas.store(storage);
                 self.sandbox_presets.store(storage);
                 self.tunnels.store(storage);
+                self.models.store(storage);
                 self.navigation.bindings.store(storage);
                 self.terminal_colors.store(storage);
             }
@@ -949,6 +952,7 @@ impl eframe::App for EditorApp {
         self.persist_extensions(Some(storage));
         self.sandbox_presets.store(storage);
         self.tunnels.store(storage);
+        self.models.store(storage);
         storage.set_string("font_size", self.font_size.to_string());
         storage.set_string("word_wrap", self.word_wrap.to_string());
         storage.set_string("ui_scale", self.ui_scale.to_string());

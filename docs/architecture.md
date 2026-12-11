@@ -55,10 +55,12 @@ Start with the owner of the behavior being changed:
 | Host runtime registration, attachment/replay and execution | `crates/rode-session/src/runtimes/` |
 | Project tools and Git | `src/app/workbench/`, `src/app/git_gutter/` |
 | Documents and notebook views | `src/app/pdf_view.rs`, `src/app/notebook_view.rs`, `src/notebook.rs` |
+| Notebook kernel coordination | `src/app/notebook_view/session.rs`, `src/app/notebook_view/shutdowns.rs` |
 | File manager and shared folders | `src/app/transfers/`, `src/transfers/`, `src/shared_folders.rs` |
 | Allocations and compute targets | `src/app/slurm_view.rs`, `crates/rode-host-core/src/slurm/` |
-| Model profiles and inference views | `src/app/model_servers.rs`, `src/runtime.rs`, `crates/rode-runtime-core/src/inference.rs` |
+| Model profiles and inference views | `src/app/model_servers/`, `src/runtime.rs`, `crates/rode-runtime-core/src/inference.rs` |
 | Encrypted projects and bookmarks | `src/app/vaults/`, `src/app/project_bookmarks/`, `crates/rode-host-core/src/vault.rs` |
+| Session server admission and PTY ownership | `crates/rode-session/src/server.rs`, `crates/rode-session/src/terminal.rs` |
 | SSH and helper deployment | `src/ssh/`, `src/host/native/` |
 | Extensions | `src/app/extension_panels/`, `src/extensions.rs`, `crates/rode-extension-api/` |
 | Appearance and shared layout | `src/theme/`, `src/app/layout.rs` |
@@ -131,6 +133,9 @@ operations and scheduler ownership checks stay in `rode-host-core`.
 The host runtime registry owns job lifetime; attachment/replay and controller
 execution use that same owner. Encrypted-project form drafts are separate from
 lease ownership, and lock phases retain their continuation until unmount is acknowledged.
+Session dispatch consumes an authenticated connection; PTY creation and idle
+shutdown retain their shared synchronization. Notebook kernel sessions own
+attachment and restart state, while the window shutdown registry outlives closed views.
 A GUI attachment can disappear without stranding a retained job's controller.
 This removes a tmux/screen prerequisite but requires helper deployment and an
 explicit protocol and lifetime contract.

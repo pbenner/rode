@@ -1,4 +1,4 @@
-//! Native notebook cells, bounded outputs and workspace-owned Jupyter kernels.
+//! Native notebook cells, output caches and disposable kernel-session views.
 //!
 //! Cell identities, source revisions and immutable output values own results and
 //! render caches. Structured edits serialize through ordinary protected source saves; kernel
@@ -7,6 +7,8 @@
 use crate::sandbox::PlanExt as _;
 pub(super) mod export;
 mod output_image;
+mod session;
+use session::Execution;
 mod settings;
 mod shutdowns;
 mod source;
@@ -80,40 +82,18 @@ impl Default for CellUi {
     }
 }
 
-/// A pending kernel change retains shutdown ownership through its acknowledgement.
-/// Only Restart starts a replacement automatically, using the captured interpreter.
-struct KernelChange {
-    completed: mpsc::Receiver<Result<(), String>>,
-    restart_python: Option<String>,
-}
-
-#[derive(Clone, PartialEq)]
-struct Execution {
-    target: Option<crate::slurm::Target>,
-    sandboxed: bool,
-}
-
 /// One notebook's structured model, kernel attachment and versioned render caches.
 /// The shared shutdown registry outlives this view when a kernel still needs host cleanup.
 pub(super) struct View {
+    /// Release the attachment before dropping cell/output buffers; the window
+    /// registry continues to own any unacknowledged shutdown.
+    session: session::Session,
     pub book: Notebook,
     source_mode: bool,
     settings_open: bool,
     active: u64,
     focus: Option<u64>,
     selection: Option<(u64, usize, usize)>,
-    kernel: Option<Kernel>,
-    /// A kernel change belongs to this view; dropping it cancels startup, while shutdown
-    /// remains owned by the window until the host acknowledges it.
-    kernel_change: Option<KernelChange>,
-    shutdowns: Shutdowns,
-    execution_target: Option<crate::slurm::Target>,
-    /// Unselected notebooks follow the project's actual mode until their first launch.
-    sandboxed: Option<bool>,
-    pending_execution: Option<Execution>,
-    persistent: bool,
-    environment: String,
-    kernel_name: String,
     status: String,
     error: String,
     cells: HashMap<u64, CellUi>,
@@ -146,15 +126,7 @@ impl View {
             selection: None,
             source_mode: false,
             settings_open: false,
-            kernel: None,
-            kernel_change: None,
-            shutdowns,
-            execution_target: None,
-            sandboxed: None,
-            pending_execution: None,
-            persistent: false,
-            environment: String::new(),
-            kernel_name,
+            session: session::Session::new(kernel_name, shutdowns),
             status: "Kernel stopped · Run a cell to start".into(),
             error: String::new(),
             cells: HashMap::new(),
@@ -186,70 +158,35 @@ impl View {
     }
     /// Report a selected compute allocation; this does not imply a kernel is running.
     pub(in crate::app) fn uses_slurm(&self) -> bool {
-        self.execution_target.is_some()
+        self.session.execution_target.is_some()
     }
     /// Report an unacknowledged kernel lifetime operation that normal exit must drain.
     pub(in crate::app) fn lifetime_pending(&self) -> bool {
-        self.kernel_change.is_some() || self.kernel.as_ref().is_some_and(Kernel::pending)
+        self.session.lifetime_pending()
     }
     /// Expose the host runtime identity once kernel creation or attachment has established it.
     pub(in crate::app) fn native_id(&self) -> Option<&str> {
-        self.kernel.as_ref().and_then(Kernel::native_id)
+        self.session.native_id()
     }
     fn execution(&self, project: &sandbox::Plan) -> Execution {
-        Execution {
-            target: self.execution_target.clone(),
-            sandboxed: self.sandboxed.unwrap_or(project.active),
-        }
+        self.session.execution(project)
     }
-    /// Keep a selected sandbox mandatory; unavailability never launches outside it.
-    fn execution_plan(&self, project: &sandbox::Plan) -> anyhow::Result<sandbox::Plan> {
-        if self.execution(project).sandboxed {
-            anyhow::ensure!(
-                project.active,
-                "Enable the project sandbox in Settings, or choose Outside sandbox for this notebook."
-            );
-            Ok(project.clone())
-        } else {
-            Ok(execution::outside_sandbox(project))
-        }
-    }
-    /// Stop the old kernel before admitting work with a different target or mode.
     fn set_execution(&mut self, choice: Execution) {
-        if let Some(kernel) = &self.kernel {
-            self.persistent = kernel.persistent();
-        }
-        self.kernel_change =
-            self.stop("Execution settings changed")
-                .map(|completed| KernelChange {
-                    completed,
-                    restart_python: None,
-                });
-        self.execution_target = choice.target;
-        self.sandboxed = Some(choice.sandboxed);
-        self.pending_execution = None;
+        self.session.set_execution(choice);
+        self.display_ids.clear();
+        self.pending_clear.clear();
         self.status = "Execution settings changed · Run a cell to start a new kernel".into();
         self.error.clear();
     }
-    /// Transfer kernel shutdown ownership to the window registry and clear display-update bindings.
     fn stop(&mut self, reason: &str) -> Option<mpsc::Receiver<Result<(), String>>> {
-        self.kernel_change = None;
-        self.pending_execution = None;
-        let completed = self.kernel.take().map(|kernel| self.shutdowns.stop(kernel));
+        let completed = self.session.stop();
         self.status = reason.into();
         self.display_ids.clear();
         self.pending_clear.clear();
         completed
     }
-    /// Release this attachment, retaining persistent host computation; nonpersistent kernels
-    /// are handed to the shutdown registry until termination is acknowledged.
     fn detach(&mut self, reason: &str) {
-        self.kernel_change = None;
-        self.pending_execution = None;
-        if let Some(kernel) = self.kernel.take() {
-            if !kernel.persistent() {
-                self.shutdowns.stop(kernel);
-            }
+        if self.session.detach() {
             self.status = reason.into();
         }
         self.display_ids.clear();
@@ -367,11 +304,6 @@ impl View {
         }
     }
 }
-impl Drop for View {
-    fn drop(&mut self) {
-        self.detach("Notebook closed");
-    }
-}
 
 enum Action {
     Add(&'static str, usize),
@@ -416,27 +348,23 @@ impl EditorApp {
                 )
             },
         )?;
-        let sandboxed = plan.active;
-        let target = info.target.clone();
         // The host keeps its captured interpreter. Track the current selector
         // separately so only a subsequent UI selection change detaches this view.
         let environment = self.terminal_python_selection();
-        let persistent = info.persistent;
         let repaint = ctx.clone();
-        let kernel = Kernel::attach(
-            plan,
-            workspace.remote.clone(),
-            info,
-            Arc::new(move || repaint.request_repaint()),
-        )?;
+        let remote = workspace.remote.clone();
         let view = self.documents[index].notebook_mut().unwrap();
-        view.detach("Switching kernel attachment");
-        view.environment = environment;
-        view.persistent = persistent;
-        view.execution_target = target;
-        view.sandboxed = Some(sandboxed);
-        view.kernel_name = kernel.name.clone();
-        view.kernel = Some(kernel);
+        if view.session.attach(
+            plan,
+            remote,
+            info,
+            environment,
+            Arc::new(move || repaint.request_repaint()),
+        )? {
+            view.status = "Switching kernel attachment".into();
+        }
+        view.display_ids.clear();
+        view.pending_clear.clear();
         view.error.clear();
         self.focus_document(self.documents[index].id, ctx);
         Ok(())
@@ -588,11 +516,11 @@ impl EditorApp {
         let Some(view) = doc.notebook_mut() else {
             return false;
         };
-        if !ready || recovery || view.source_mode || view.kernel_change.is_some() {
+        if !ready || recovery || view.source_mode || view.session.changing() {
             view.error = "Reconnect to a ready project and open the notebook cells before starting its kernel.".into();
             return false;
         }
-        if view.kernel.is_some() {
+        if view.session.kernel().is_some() {
             return true;
         }
         let (plan, remote) = self
@@ -621,40 +549,18 @@ impl EditorApp {
                     None,
                 )
             });
-        let plan = match view.execution_plan(&plan) {
-            Ok(plan) => plan,
-            Err(error) => {
-                view.error = error.to_string();
-                return false;
-            }
-        };
-        let sandboxed = plan.active;
         let context = ctx.clone();
-        if view.persistent && path.is_none() {
-            view.error = "Save this notebook before enabling persistent execution".into();
-            return false;
-        }
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || context.request_repaint());
-        let started = Kernel::start_managed(
+        let launch = session::Launch {
             plan,
             remote,
             python,
-            view.kernel_name.clone(),
-            view.execution_target.clone(),
-            path.unwrap_or_default(),
-            view.persistent,
-            wake,
-        );
-        match started {
-            Ok(kernel) => {
-                view.kernel = Some(kernel);
-                view.environment = environment;
-                view.sandboxed = Some(sandboxed);
-            }
-            Err(error) => {
-                view.error = format!("{error:#}");
-                return false;
-            }
+            environment,
+            document: path,
+            wake: Arc::new(move || context.request_repaint()),
+        };
+        if let Err(error) = view.session.start(launch) {
+            view.error = format!("{error:#}");
+            return false;
         }
         view.error.clear();
         true
@@ -675,16 +581,9 @@ impl EditorApp {
         if view.source_mode || view.lifetime_pending() {
             return;
         }
-        if let Some(kernel) = &view.kernel {
-            let python = kernel.python_selection().to_owned();
-            view.kernel_name = kernel.name.clone();
-            view.persistent = kernel.persistent();
-            view.kernel_change = view
-                .stop("Restarting kernel…")
-                .map(|completed| KernelChange {
-                    completed,
-                    restart_python: Some(python),
-                });
+        if view.session.restart() {
+            view.display_ids.clear();
+            view.pending_clear.clear();
             view.error.clear();
             view.status = "Restarting kernel…".into();
             ctx.request_repaint();
@@ -784,11 +683,11 @@ impl EditorApp {
         if runs.is_empty() {
             return false;
         }
-        if view.kernel.as_ref().is_some_and(Kernel::busy) {
+        if view.session.kernel().is_some_and(Kernel::busy) {
             view.error = "A notebook run is already in progress.".into();
             return false;
         }
-        if view.kernel_change.is_some() {
+        if view.session.changing() {
             view.error = "Wait for the kernel's pending changes to finish.".into();
             return false;
         }
@@ -798,8 +697,8 @@ impl EditorApp {
         }
         let view = self.documents[index].notebook_mut().unwrap();
         match view
-            .kernel
-            .as_mut()
+            .session
+            .kernel_mut()
             .unwrap()
             .run_with_output_budget(runs.clone(), output_budget)
         {
@@ -837,46 +736,25 @@ impl EditorApp {
                 continue;
             };
             let previous_error = view.error.clone();
-            if !enabled || offline || (view.kernel.is_some() && view.environment != python) {
+            if !enabled
+                || offline
+                || (view.session.kernel().is_some() && view.session.environment != python)
+            {
                 view.detach(if offline {
                     "SSH disconnected"
                 } else {
                     "Notebook environment changed"
                 });
             }
-            if let Some(kernel_change) = &view.kernel_change {
-                match kernel_change.completed.try_recv() {
-                    Ok(result) => {
-                        let kernel_change = view.kernel_change.take().unwrap();
-                        match result {
-                            Ok(()) => {
-                                if let Some(python) = kernel_change.restart_python {
-                                    restarts.push((doc.id, python));
-                                }
-                            }
-                            Err(error) => {
-                                view.error = format!(
-                                    "Kernel {} failed: {error}",
-                                    if kernel_change.restart_python.is_some() {
-                                        "restart"
-                                    } else {
-                                        "shutdown"
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        view.kernel_change = None;
-                        view.error =
-                            "Kernel change failed: shutdown acknowledgement was lost.".into();
-                    }
-                    Err(mpsc::TryRecvError::Empty) => {
-                        ctx.request_repaint_after(Duration::from_millis(100))
-                    }
+            match view.session.poll_change() {
+                Some(session::Change::Waiting) => {
+                    ctx.request_repaint_after(Duration::from_millis(100))
                 }
+                Some(session::Change::Restart(python)) => restarts.push((doc.id, python)),
+                Some(session::Change::Failed(error)) => view.error = error,
+                Some(session::Change::Stopped) | None => {}
             }
-            if let Some(kernel) = &mut view.kernel {
+            if let Some(kernel) = view.session.kernel_mut() {
                 if let Some(path) = &doc.path {
                     kernel.bind_document(path);
                 }
@@ -910,8 +788,12 @@ impl EditorApp {
                         .any(|c| c.uid == run.uid && c.version == run.version)
                 });
             }
-            let events = view.kernel.as_mut().map(Kernel::poll).unwrap_or_default();
-            if let Some(kernel) = &view.kernel {
+            let events = view
+                .session
+                .kernel_mut()
+                .map(Kernel::poll)
+                .unwrap_or_default();
+            if let Some(kernel) = view.session.kernel() {
                 view.book.set_output_budget(kernel.output_budget);
             }
             let mut changed = false;
@@ -1103,7 +985,7 @@ impl EditorApp {
             if changed {
                 view.sync(doc);
             }
-            if view.kernel.as_ref().is_some_and(Kernel::busy) {
+            if view.session.kernel().is_some_and(Kernel::busy) {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
             if !view.error.is_empty() && view.error != previous_error {

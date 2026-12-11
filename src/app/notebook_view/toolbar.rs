@@ -24,8 +24,8 @@ impl EditorApp {
                     }
                     return;
                 }
-                let kernel_change = view.kernel_change.is_some();
-                let busy = kernel_change || view.kernel.as_ref().is_some_and(Kernel::busy);
+                let kernel_change = view.session.changing();
+                let busy = kernel_change || view.session.kernel().is_some_and(Kernel::busy);
                 if ui
                     .add_enabled(!busy, IconButton::new(Icon::Play, "Run cell"))
                     .clicked()
@@ -40,7 +40,7 @@ impl EditorApp {
                 }
                 if ui
                     .add_enabled(
-                        view.kernel.is_some(),
+                        view.session.kernel().is_some(),
                         crate::keyboard::Button::new("Interrupt"),
                     )
                     .clicked()
@@ -49,7 +49,7 @@ impl EditorApp {
                 }
                 let restart = ui
                     .add_enabled(
-                        view.kernel.is_some() && !view.lifetime_pending(),
+                        view.session.kernel().is_some() && !view.lifetime_pending(),
                         crate::keyboard::named(
                             "Restart kernel",
                             crate::keyboard::Button::new(if ui.max_rect().width() < 500. {
@@ -61,7 +61,7 @@ impl EditorApp {
                     )
                     .on_hover_text("Restart kernel: stop all queued work and start fresh. Variables are lost; cell contents and outputs are kept.");
                 ui_probe::button(ui, "notebook-restart", &restart);
-                if let Some(kernel) = &view.kernel {
+                if let Some(kernel) = view.session.kernel() {
                     if let Some(id) = kernel.native_id() {
                         ui_probe::value(ui, "notebook-kernel-runtime", &restart, id);
                     }
@@ -99,7 +99,7 @@ impl EditorApp {
                     }
                     let shutdown = ui
                         .add_enabled(
-                            view.kernel.is_some(),
+                            view.session.kernel().is_some(),
                             crate::keyboard::Button::new("Shut down kernel"),
                         );
                     ui_probe::button(ui, "notebook-shutdown", &shutdown);
@@ -122,17 +122,13 @@ impl EditorApp {
                 if settings.clicked() {
                     view.settings_open = !view.settings_open;
                 }
-                let status = view
-                    .kernel
-                    .as_ref()
+                let status = view.session.kernel()
                     .map(|k| k.status.as_str())
-                    .unwrap_or_else(|| view.kernel_change.as_ref().map_or("Not started", |change| if change.restart_python.is_some() { "Restarting kernel…" } else { "Stopping kernel…" }));
-                let execution = view
-                    .kernel
-                    .as_ref()
+                    .unwrap_or_else(|| view.session.change_status());
+                let execution = view.session.kernel()
                     .map(|k| k.execution.clone())
                     .unwrap_or_else(|| {
-                        view.execution_target
+                        view.session.execution_target
                             .as_ref()
                             .map(|t| format!("Slurm job {}", t.id))
                             .unwrap_or_else(|| "Project host".into())
@@ -140,8 +136,7 @@ impl EditorApp {
                 if busy {
                     ui.spinner();
                 }
-                let target = view
-                    .execution_target
+                let target = view.session.execution_target
                     .as_ref()
                     .map(|t| format!("Slurm {}", t.id))
                     .unwrap_or_else(|| "Project host".into());
@@ -153,9 +148,9 @@ impl EditorApp {
                 };
                 let details = format!(
                     "{status}\n{} · {execution} · {mode}\n{}",
-                    view.kernel_name, view.status
+                    view.session.kernel_name, view.status
                 );
-                let running = view.kernel.as_ref().and_then(Kernel::running_uid)
+                let running = view.session.kernel().and_then(Kernel::running_uid)
                     .and_then(|uid| view.book.cells.iter().position(|cell| cell.uid == uid)
                         .map(|at| (uid, at)));
                 if let Some((uid, at)) = running {

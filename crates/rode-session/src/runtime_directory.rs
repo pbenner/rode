@@ -96,6 +96,19 @@ pub(super) fn private_listener(path: &Path) -> std::io::Result<UnixListener> {
     UnixListener::bind(path)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn control_address(
+    meta: &fs::Metadata,
+) -> std::io::Result<std::os::unix::net::SocketAddr> {
+    use std::os::linux::net::SocketAddrExt;
+    std::os::unix::net::SocketAddr::from_abstract_name(format!(
+        "rode-session-auth-{}-{}-{}",
+        meta.uid(),
+        meta.dev(),
+        meta.ino()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

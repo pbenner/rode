@@ -27,8 +27,10 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod host;
 #[cfg(unix)]
 mod native;
+pub use host::Host;
 pub mod tunnels;
 
 /// SSH client implementation. Native connections do not execute a system SSH client.
