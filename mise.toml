@@ -13,7 +13,7 @@ uv = "0.13.6"
 ruff = "0.17.3"
 
 [tasks."lint:rust-format"]
-run = "python3 scripts/ci.py time rust-format -- cargo fmt --all --check"
+run = "python3 scripts/ci.py time rust-format -- python3 scripts/rust_format.py --check"
 
 [tasks."lint:python"]
 run = "python3 scripts/ci.py time python-lint -- ruff check ."

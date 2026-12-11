@@ -302,7 +302,10 @@ impl EditorApp {
             python_program: false,
             persistent: self.models.keep,
             target,
-            start: Start::Inference { profile },
+            start: Start::Inference {
+                profile,
+                scope: Some(self.models.scope),
+            },
         };
         let name = spec.name.clone();
         let wake = ctx.clone();

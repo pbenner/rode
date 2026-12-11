@@ -164,6 +164,10 @@ impl View {
     pub(in crate::app) fn lifetime_pending(&self) -> bool {
         self.session.lifetime_pending()
     }
+    /// Window-owned shutdowns may outlive a closed tab; submitted attachment work may not.
+    pub(in crate::app) fn close_pending(&self) -> bool {
+        self.session.close_pending()
+    }
     /// Expose the host runtime identity once kernel creation or attachment has established it.
     pub(in crate::app) fn native_id(&self) -> Option<&str> {
         self.session.native_id()
@@ -178,12 +182,11 @@ impl View {
         self.status = "Execution settings changed · Run a cell to start a new kernel".into();
         self.error.clear();
     }
-    fn stop(&mut self, reason: &str) -> Option<mpsc::Receiver<Result<(), String>>> {
-        let completed = self.session.stop();
+    fn stop(&mut self, reason: &str) {
+        self.session.stop();
         self.status = reason.into();
         self.display_ids.clear();
         self.pending_clear.clear();
-        completed
     }
     fn detach(&mut self, reason: &str) {
         if self.session.detach() {
@@ -464,11 +467,22 @@ impl EditorApp {
         };
         match result {
             Ok(book) => {
-                doc.replace_notebook(View::new(
+                let mut view = View::new(
                     book,
                     self.markdown_images.clone(),
                     self.notebook_shutdowns.clone(),
-                ));
+                );
+                if let Some(previous) = doc.notebook_mut()
+                    && previous.session.changing()
+                {
+                    // JSON reparsing replaces rendering state, but it cannot admit a
+                    // new kernel while this document's old shutdown is unacknowledged.
+                    let name = view.session.kernel_name.clone();
+                    std::mem::swap(&mut view.session, &mut previous.session);
+                    view.session.stop();
+                    view.session.kernel_name = name;
+                }
+                doc.replace_notebook(view);
                 self.focus_editor(ctx);
             }
             Err(error) => self.notify(

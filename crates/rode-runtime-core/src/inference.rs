@@ -83,6 +83,27 @@ impl Default for Vllm {
     }
 }
 
+/// Where the creating desktop saved a model preset. This is editing metadata,
+/// never execution authority: the runtime still uses its captured project policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileScope {
+    /// Settings saved with the original project.
+    #[default]
+    Project,
+    /// Settings shared by projects on the same host/account.
+    Host,
+}
+impl ProfileScope {
+    /// User-facing preset destination.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Project => "This project",
+            Self::Host => "This host",
+        }
+    }
+}
+
 /// A saved launch profile with an installed engine and a captured model location.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

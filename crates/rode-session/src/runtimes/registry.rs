@@ -138,7 +138,7 @@ impl Store {
             "Invalid runtime environment"
         );
         let (kind, configuration) = match &spec.start {
-            Start::Inference { profile } => {
+            Start::Inference { profile, .. } => {
                 profile.validate()?;
                 (Kind::Inference, profile.model_id.clone())
             }
@@ -172,14 +172,14 @@ impl Store {
                     && shared.view.info.target == spec.target
                     && job.model_profile.as_ref()
                         == match &spec.start {
-                            Start::Inference { profile } => Some(profile),
+                            Start::Inference { profile, .. } => Some(profile),
                             _ => None,
                         },
                 "Runtime ID belongs to another configuration or policy"
             );
             return Ok(shared.view.info.clone());
         }
-        if let Start::Inference { profile } = &spec.start {
+        if let Start::Inference { profile, .. } = &spec.start {
             ensure!(
                 !jobs.values().any(|job| {
                     let shared = job.shared.lock().unwrap();
@@ -210,6 +210,10 @@ impl Store {
             target: spec.target.clone(),
             python: spec.python.clone(),
             configuration,
+            profile_scope: match &spec.start {
+                Start::Inference { scope, .. } => *scope,
+                _ => None,
+            },
             alive: true,
             busy: true,
             status: "Starting…".into(),
@@ -218,7 +222,7 @@ impl Store {
             created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         };
         let (input, commands) = mpsc::sync_channel(64);
-        let model_profile = if let Start::Inference { profile } = &spec.start {
+        let model_profile = if let Start::Inference { profile, .. } = &spec.start {
             Some(profile.clone())
         } else {
             None

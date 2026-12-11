@@ -68,6 +68,10 @@ and helper overrides. Automated input must run on an owned headless display.
 
 ## Code and documentation
 
+Run `python3 scripts/rust_format.py` to format workspace Rust code, or add
+`--check` to verify it. This includes every workspace package and preserves
+vendored dependencies in their upstream formatting.
+
 Use the [source map](architecture.md#source-map) to locate a domain owner.
 Preserve captured host/policy, source versions and cleanup acknowledgements when
 changing behavior. Put tests beside the owning module or in the corresponding

@@ -24,6 +24,10 @@ fn notebook_shutdown_ownership_survives_view_replacement_and_reports_failures() 
         "reparse",
         "close_tab",
         "shutdown_failure",
+        "stop",
+        "stop_failure",
+        "stop_closed",
+        "environment_change",
         "restart",
         "restart_failure",
         "restart_closed",
@@ -235,7 +239,7 @@ fn notebook_shutdown_probe() {
     let mut kernel = Kernel::attach(
         host.plan.clone(),
         None,
-        info,
+        info.clone(),
         Arc::new(move || {
             let _ = ready.send(());
         }),
@@ -244,6 +248,8 @@ fn notebook_shutdown_probe() {
     prepared.recv_timeout(Duration::from_secs(5)).unwrap();
     if case.starts_with("restart")
         || case.starts_with("execution_change")
+        || case.starts_with("stop")
+        || case == "environment_change"
         || case == "attach_outside"
     {
         let until = Instant::now() + Duration::from_secs(10);
@@ -251,6 +257,14 @@ fn notebook_shutdown_probe() {
             kernel.poll();
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(5));
+        }
+        if case == "environment_change" {
+            kernel.set_persistent(false).unwrap();
+            while kernel.pending() {
+                kernel.poll();
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         let python = kernel.python_selection().to_owned();
         let name = kernel.name.clone();
@@ -302,6 +316,19 @@ fn notebook_shutdown_probe() {
             assert_eq!(view.native_id(), Some(host.id.as_str()));
             return;
         }
+        if case == "environment_change" {
+            let info = host
+                .infos()
+                .into_iter()
+                .find(|info| info.id == host.id)
+                .unwrap();
+            let error = app.attach_notebook_runtime(0, info, &ctx).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("Shut down the current nonpersistent kernel")
+            );
+        }
         let view = app.documents[0].notebook_mut().unwrap();
         // An attached kernel can differ from this view's initial kernel selector.
         view.session.kernel_name = "stale-view-kernel".into();
@@ -321,16 +348,21 @@ fn notebook_shutdown_probe() {
             .unwrap();
         let source = view.book.serialize().unwrap();
         let restart = case.starts_with("restart");
+        let execution_change = case.starts_with("execution_change");
         let closed = case.ends_with("closed");
         let failure = case.ends_with("failure");
         let blocked = BlockedHelper::new(primary.parent().unwrap(), failure);
         if restart {
             app.restart_notebook(&ctx);
-        } else {
+        } else if execution_change {
             view.set_execution(Execution {
                 target: None,
                 sandboxed: true,
             });
+        } else if case == "environment_change" {
+            view.detach("Notebook environment changed");
+        } else {
+            view.stop("Kernel shut down · Run to restart");
         }
         blocked.wait();
         app.poll_notebooks(&ctx);
@@ -378,12 +410,12 @@ fn notebook_shutdown_probe() {
             );
         }
         assert!(!app.submit_notebook(true, &ctx));
-        let info = host
-            .infos()
-            .into_iter()
-            .find(|info| info.id == host.id)
-            .unwrap();
-        let error = app.attach_notebook_runtime(0, info, &ctx).unwrap_err();
+        // A nonpersistent runtime may already have exited on detach while the
+        // explicit shutdown RPC is still gated. Even captured discovery metadata
+        // must not bypass the view's acknowledgement barrier.
+        let error = app
+            .attach_notebook_runtime(0, info.clone(), &ctx)
+            .unwrap_err();
         assert!(error.to_string().contains("pending lifetime changes"));
         assert!(app.documents[0].notebook().unwrap().session.changing());
         if closed {
@@ -437,7 +469,7 @@ fn notebook_shutdown_probe() {
                     view.session.kernel().is_none(),
                     "Changing execution settings started work automatically"
                 );
-                assert_eq!(view.session.sandboxed, Some(true));
+                assert_eq!(view.session.sandboxed, Some(execution_change));
                 assert_eq!(view.session.effective_persistent(), persistent);
                 assert!(host.infos().is_empty());
             }
@@ -646,6 +678,10 @@ fn notebook_shutdown_probe() {
             &ctx,
         );
         assert!(!app.documents[0].notebook().unwrap().source_mode);
+        assert!(
+            app.documents[0].notebook().unwrap().session.changing(),
+            "Reparsing JSON admitted a new kernel before the old shutdown acknowledged"
+        );
     }
     assert!(
         app.runtime_work_pending(),

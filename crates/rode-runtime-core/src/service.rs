@@ -56,7 +56,7 @@ pub struct Spec {
     pub persistent: bool,
     /// Captured Slurm target, if any, for discovery and reattachment.
     pub target: Option<crate::slurm::Target>,
-    /// Notebook kernelspec, or debugger initialization payload.
+    /// Controller-specific initialization and launch metadata.
     pub start: Start,
 }
 impl Spec {
@@ -92,6 +92,9 @@ pub enum Start {
     Inference {
         /// Explicit executable, model and token capacities.
         profile: crate::inference::Profile,
+        /// Original preset destination, retained for later editing. Older clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<crate::inference::ProfileScope>,
     },
     /// Start an installed Jupyter kernel.
     Notebook {
@@ -132,6 +135,9 @@ pub struct Info {
     pub python: String,
     /// Kernel name or debugger backend label.
     pub configuration: String,
+    /// Original inference preset destination; absent for other runtimes and older clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_scope: Option<crate::inference::ProfileScope>,
     /// Whether the runtime is still executing.
     pub alive: bool,
     /// Whether initialization or execution is underway.
@@ -405,4 +411,30 @@ pub enum Update {
     Terminal(debugger::Event),
     /// Attachment protocol failure.
     Error(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inference::{Profile, ProfileScope};
+
+    #[test]
+    fn inference_scope_survives_serialization_and_older_launches_remain_readable() {
+        let legacy = serde_json::json!({"kind": "inference", "profile": Profile::default()});
+        assert!(matches!(
+            serde_json::from_value::<Start>(legacy).unwrap(),
+            Start::Inference { scope: None, .. }
+        ));
+        for scope in [ProfileScope::Project, ProfileScope::Host] {
+            let start = Start::Inference {
+                profile: Profile::default(),
+                scope: Some(scope),
+            };
+            let decoded: Start =
+                serde_json::from_slice(&serde_json::to_vec(&start).unwrap()).unwrap();
+            assert!(
+                matches!(decoded, Start::Inference { scope: Some(actual), .. } if actual == scope)
+            );
+        }
+    }
 }

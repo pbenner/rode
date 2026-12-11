@@ -140,6 +140,11 @@ A GUI attachment can disappear without stranding a retained job's controller.
 This removes a tmux/screen prerequisite but requires helper deployment and an
 explicit protocol and lifetime contract.
 
+Every kernel stop retains an acknowledgement barrier before another kernel can
+start, including when JSON reparsing replaces its view. Model runtimes retain
+the originating preset scope so profile editing after reconnect cannot overwrite
+an identically named preset in another scope. This metadata grants no access.
+
 PTY views may share a shell; agent and runtime controllers use exclusive
 controlling leases. Agent Auto mode finishes accepted work after detachment,
 while questions or held work remain available for reattachment. Each domain owns

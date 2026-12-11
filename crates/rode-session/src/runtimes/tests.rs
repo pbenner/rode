@@ -43,6 +43,7 @@ fn attached_runtime_backpressure_does_not_inherit_handshake_deadlines() {
                         target: None,
                         python: "python3".into(),
                         configuration: "python3".into(),
+                        profile_scope: None,
                         alive: true,
                         busy: false,
                         status: "Idle".into(),

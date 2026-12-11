@@ -20,7 +20,7 @@ fn launch(spec: &Spec) -> Result<Controller> {
     rode_host_core::private_tmp::command(&mut command)?;
     let session = rode_runtime_core::process::spawn(command)?;
     match &spec.start {
-        Start::Inference { profile } => Ok(Controller::Inference(Box::new(
+        Start::Inference { profile, .. } => Ok(Controller::Inference(Box::new(
             crate::inference::Client::new(session, profile.clone())?,
         ))),
         Start::Notebook { name } => Ok(Controller::Notebook(Box::new(

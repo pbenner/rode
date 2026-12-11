@@ -422,6 +422,7 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
         };
         let info = fixture.create_target(
             Start::Inference {
+                scope: Some(rode_runtime_core::inference::ProfileScope::Host),
                 profile: profile.clone(),
             },
             argv,
@@ -430,6 +431,10 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             target.clone(),
         );
         let view = fixture.attach(&info);
+        assert_eq!(
+            info.profile_scope,
+            Some(rode_runtime_core::inference::ProfileScope::Host)
+        );
         wait(
             &view,
             |update| matches!(update, Update::State(state) if state.inference.as_ref().is_some_and(|v| v.logs.contains("loading"))),
@@ -466,6 +471,7 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
         ) else {
             panic!()
         };
+        assert_eq!(state.info.profile_scope, info.profile_scope);
         assert_eq!(
             state
                 .inference
@@ -615,6 +621,7 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let info = fixture.create(
             Start::Inference {
+                scope: Some(rode_runtime_core::inference::ProfileScope::Host),
                 profile: rode_runtime_core::inference::Profile {
                     executable: executable.to_string_lossy().into(),
                     model: model.to_string_lossy().into(),
@@ -745,6 +752,7 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
             };
             let info = fixture.create_target(
                 Start::Inference {
+                    scope: Some(rode_runtime_core::inference::ProfileScope::Host),
                     profile: rode_runtime_core::inference::Profile {
                         backend,
                         vllm: Vllm {
@@ -1486,6 +1494,7 @@ fn ollama_checks_installed_models_and_cancels_loading_without_leaving_runners() 
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
         let info = fixture.create_target(
             Start::Inference {
+                scope: Some(rode_runtime_core::inference::ProfileScope::Host),
                 profile: rode_runtime_core::inference::Profile {
                     backend: rode_runtime_core::inference::Backend::Ollama,
                     executable: program.to_string_lossy().into(),

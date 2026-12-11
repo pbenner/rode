@@ -194,7 +194,7 @@ def main(arguments=None):
 
     if "lint" in args.phases:
         commands = [
-            ("rust-format", ["cargo", "fmt", "--all", "--check"]),
+            ("rust-format", [sys.executable, "scripts/rust_format.py", "--check"]),
             ("python-lint", [env["RODE_TEST_RUFF"], "check", "."]),
             ("python-format", [env["RODE_TEST_RUFF"], "format", "--check", "."]),
             *[

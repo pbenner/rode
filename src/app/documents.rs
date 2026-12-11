@@ -617,14 +617,14 @@ impl Documents {
             .map(|doc| (doc.id, doc.edit_version))
             .collect()
     }
-    /// Whether the addressed notebook still owns submitted work or an unacknowledged lifetime
-    /// change.
+    /// Whether the notebook still owns submitted attachment work. Window-owned
+    /// shutdowns remain tracked after closing its tab and need not prevent it.
     pub(super) fn notebook_pending(&self, id: u64) -> bool {
         self.items
             .iter()
             .find(|doc| doc.id == id)
             .and_then(|doc| doc.notebook())
-            .is_some_and(|view| view.lifetime_pending())
+            .is_some_and(|view| view.close_pending())
     }
 
     /// Current presentation context used by rendering convenience accessors; it does not transfer

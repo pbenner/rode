@@ -76,23 +76,36 @@ impl EditorApp {
             .and_then(|view| view.profile.clone())
             .or_else(|| {
                 let profiles = self.saved_model_profiles();
-                let mut matching = profiles.iter().map(|(_, profile)| profile)
+                let mut matching = profiles.iter()
+                    .filter(|(scope, _)| info.profile_scope.is_none_or(|original| original == *scope))
+                    .map(|(_, profile)| profile)
                     .filter(|p| p.name == info.name && p.model_id == info.configuration);
                 let first = matching.next()?;
-                // Discovery identifies a server by name/model ID, not preset scope.
-                // Different project/host presets require its authoritative log snapshot.
+                // Older runtimes have no scope metadata. Conflicting presets
+                // require the server's authoritative launch snapshot.
                 matching.all(|profile| profile == first).then(|| first.clone())
             })
             .ok_or_else(|| anyhow::anyhow!(
                 "Open this server's log to recover its launch settings before editing, or start a new server."
             ))?;
         let target = info.target.clone();
-        let scope = self
-            .saved_model_profiles()
-            .into_iter()
-            .find(|(_, saved)| *saved == profile)
-            .map(|(scope, _)| scope)
-            .unwrap_or_default();
+        let scope = if let Some(scope) = info.profile_scope {
+            scope
+        } else {
+            let profiles = self.saved_model_profiles();
+            let mut matching = profiles
+                .iter()
+                .filter(|(_, saved)| *saved == profile)
+                .map(|(scope, _)| *scope);
+            let first = matching.next().ok_or_else(|| anyhow::anyhow!(
+                "This older server has no saved profile scope. Select a saved profile in Start model server to edit it."
+            ))?;
+            anyhow::ensure!(
+                matching.next().is_none(),
+                "This older server matches both project and host profiles. Select the intended saved profile in Start model server to edit it."
+            );
+            first
+        };
         self.open_model_server(target);
         self.models.scope = scope;
         self.models.draft = profile;

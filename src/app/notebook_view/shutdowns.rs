@@ -13,7 +13,7 @@ struct Stopping {
 pub(in crate::app) struct Shutdowns(Arc<Mutex<Vec<Stopping>>>);
 impl Shutdowns {
     /// Retain shutdown ownership even if the caller drops the completion receiver.
-    /// Restart callers wait for a successful reply before creating another kernel.
+    /// Notebook sessions use this reply to gate starts and report shutdown failures.
     pub fn stop(&self, mut kernel: Kernel) -> mpsc::Receiver<Result<(), String>> {
         let (completed, result) = mpsc::channel();
         kernel.stop();

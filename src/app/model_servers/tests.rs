@@ -122,7 +122,7 @@ fn editing_a_discovered_server_requires_unambiguous_launch_settings_across_scope
         ..project.clone()
     };
     app.save_model_profile().unwrap();
-    let info: Info = serde_json::from_value(serde_json::json!({
+    let mut info: Info = serde_json::from_value(serde_json::json!({
         "id": "model", "name": project.name, "kind": "inference",
         "root": app.root(), "policy": crate::sessions::fingerprint(&app.session_plan()),
         "mode": "NORMAL MODE", "document": "", "python": "off",
@@ -134,9 +134,26 @@ fn editing_a_discovered_server_requires_unambiguous_launch_settings_across_scope
     assert!(app.edit_model_server(&info).is_err());
     assert!(!app.models.open);
     assert_eq!(app.models.draft, draft);
-    // Identical presets in both scopes recover the same launch settings safely.
+    // Older runtimes have no provenance: identical settings still cannot choose
+    // which of the two saved presets to overwrite.
     app.models.draft = project.clone();
     app.save_model_profile().unwrap();
+    let error = app.edit_model_server(&info).unwrap_err();
+    assert!(error.to_string().contains("both project and host profiles"));
+    assert!(!app.models.open);
+    // New runtimes retain the original scope even after discovery in another window.
+    info.profile_scope = Some(Scope::Host);
+    app.models.scope = Scope::Project;
     app.edit_model_server(&info).unwrap();
     assert_eq!(app.models.draft, project);
+    assert_eq!(app.models.scope, Scope::Host);
+    app.models.draft.model = "/changed/host/model".into();
+    app.save_model_profile().unwrap();
+    assert_eq!(app.workbench.model_profiles(), &[project]);
+    let saved = app.saved_model_profiles();
+    assert!(saved.iter().any(|(scope, profile)| *scope == Scope::Host && profile.model == "/changed/host/model"));
+    info.profile_scope = Some(Scope::Project);
+    app.edit_model_server(&info).unwrap();
+    assert_eq!(app.models.scope, Scope::Project);
+    assert_eq!(app.models.draft.model, "/project/model");
 }

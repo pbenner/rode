@@ -71,7 +71,12 @@ impl Session {
         self.kernel_change.is_some()
     }
     pub(super) fn lifetime_pending(&self) -> bool {
-        self.changing() || self.kernel.as_ref().is_some_and(Kernel::pending)
+        self.changing() || self.close_pending()
+    }
+    /// Submitted attachment work must acknowledge before closing a tab. Shutdowns
+    /// already belong to the window registry, so a stopped view can close freely.
+    pub(super) fn close_pending(&self) -> bool {
+        self.kernel.as_ref().is_some_and(Kernel::pending)
     }
     pub(super) fn native_id(&self) -> Option<&str> {
         self.kernel.as_ref().and_then(Kernel::native_id)
@@ -124,6 +129,10 @@ impl Session {
             !self.lifetime_pending(),
             "Wait for the kernel's pending lifetime changes before attaching"
         );
+        anyhow::ensure!(
+            self.kernel.as_ref().is_none_or(Kernel::persistent),
+            "Shut down the current nonpersistent kernel before attaching another"
+        );
         let execution = Execution {
             target: info.target.clone(),
             sandboxed: plan.active,
@@ -151,11 +160,8 @@ impl Session {
         };
         let python = kernel.python_selection().to_owned();
         self.kernel_name = kernel.name.clone();
-        self.persistent = kernel.persistent();
-        self.kernel_change = self.stop().map(|completed| KernelChange {
-            completed,
-            restart_python: Some(python),
-        });
+        self.stop();
+        self.kernel_change.as_mut().unwrap().restart_python = Some(python);
         true
     }
     pub(super) fn poll_change(&mut self) -> Option<Change> {
@@ -226,39 +232,34 @@ impl Session {
     }
     /// Stop the old kernel before admitting work with a different target or mode.
     pub(super) fn set_execution(&mut self, choice: Execution) {
-        if let Some(kernel) = &self.kernel {
-            self.persistent = kernel.persistent();
-        }
+        self.stop();
+        self.execution_target = choice.target;
+        self.sandboxed = Some(choice.sandboxed);
+    }
+    /// Transfer shutdown ownership to the window and block new work until it acknowledges.
+    /// Repeated stops cancel automatic restart without losing an existing acknowledgement.
+    pub(super) fn stop(&mut self) {
+        self.pending_execution = None;
         if let Some(change) = &mut self.kernel_change {
-            // A new execution choice cancels automatic restart, but the old
-            // kernel's shutdown still has to acknowledge before Run is admitted.
             change.restart_python = None;
-        } else {
-            self.kernel_change = self.stop().map(|completed| KernelChange {
-                completed,
+        } else if let Some(kernel) = self.kernel.take() {
+            self.persistent = kernel.persistent();
+            self.kernel_change = Some(KernelChange {
+                completed: self.shutdowns.stop(kernel),
                 restart_python: None,
             });
         }
-        self.execution_target = choice.target;
-        self.sandboxed = Some(choice.sandboxed);
-        self.pending_execution = None;
-    }
-    /// Transfer kernel shutdown ownership to the window registry.
-    pub(super) fn stop(&mut self) -> Option<mpsc::Receiver<Result<(), String>>> {
-        self.kernel_change = None;
-        self.pending_execution = None;
-        self.kernel.take().map(|kernel| self.shutdowns.stop(kernel))
     }
     /// Release this attachment, retaining persistent host computation; nonpersistent kernels
     /// are handed to the shutdown registry until termination is acknowledged.
     pub(super) fn detach(&mut self) -> bool {
-        self.kernel_change = None;
-        self.pending_execution = None;
         let attached = self.kernel.is_some();
-        if let Some(kernel) = self.kernel.take()
-            && !kernel.persistent()
-        {
-            self.shutdowns.stop(kernel);
+        if self.kernel.as_ref().is_some_and(Kernel::persistent) {
+            self.persistent = true;
+            self.kernel = None;
+            self.pending_execution = None;
+        } else {
+            self.stop();
         }
         attached
     }
@@ -311,6 +312,25 @@ mod tests {
         assert!(matches!(session.poll_change(), Some(Change::Stopped)));
         assert!(!session.lifetime_pending());
         assert!(session.poll_change().is_none());
+    }
+
+    #[test]
+    fn repeated_stop_and_detach_preserve_shutdown_admission_and_cancel_restart() {
+        let mut session = Session::new("python3".into(), Shutdowns::default());
+        let (done, completed) = mpsc::channel();
+        session.kernel_change = Some(KernelChange {
+            completed,
+            restart_python: Some("/captured/python".into()),
+        });
+        session.stop();
+        session.detach();
+        session.stop();
+        assert!(session.lifetime_pending());
+        assert_eq!(session.change_status(), "Stopping kernel…");
+        assert!(matches!(session.poll_change(), Some(Change::Waiting)));
+        done.send(Ok(())).unwrap();
+        assert!(matches!(session.poll_change(), Some(Change::Stopped)));
+        assert!(!session.lifetime_pending());
     }
 
     #[test]

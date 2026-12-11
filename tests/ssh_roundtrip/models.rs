@@ -147,6 +147,7 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
                     persistent: false,
                     target: Some(target),
                     start: Start::Inference {
+                        scope: Some(rode_runtime_core::inference::ProfileScope::Host),
                         profile: Model {
                             backend: engine,
                             colibri_thinking: thinking,
@@ -190,6 +191,10 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
                 );
                 std::thread::sleep(Duration::from_millis(10));
             }
+            assert_eq!(
+                client.info.as_ref().unwrap().profile_scope,
+                Some(rode_runtime_core::inference::ProfileScope::Host)
+            );
             let worker: serde_json::Value =
                 serde_json::from_slice(&fs::read(model.join("worker.json")).unwrap()).unwrap();
             assert_eq!(worker["job"], "4242");

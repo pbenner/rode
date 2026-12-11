@@ -12,11 +12,55 @@ from pathlib import Path
 from unittest.mock import patch
 
 import ci
+import rust_format
 import test_capabilities
 import validate
 import validation_report
 from fixture_support import temporary_root
 from test_capabilities import skip
+
+
+class WorkspaceFormatTests(unittest.TestCase):
+    def test_workspace_formatting_includes_nondefault_members_and_leaves_vendor_sources_intact(
+        self,
+    ):
+        with tempfile.TemporaryDirectory(prefix="format workspace ") as directory:
+            root = Path(directory)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["app", "tools"]\n'
+                'default-members = ["app"]\nexclude = ["vendor/dependency"]\nresolver = "3"\n'
+            )
+            for name in ("app", "tools", "vendor/dependency"):
+                package = root / name
+                (package / "src").mkdir(parents=True)
+                manifest = (
+                    f'[package]\nname = "{package.name}"\nversion = "0.1.0"\nedition = "2024"\n'
+                )
+                if name == "app":
+                    manifest += '[dependencies]\ndependency = { path = "../vendor/dependency" }\n'
+                (package / "Cargo.toml").write_text(manifest)
+                (package / "src/lib.rs").write_text("pub fn value()->u8{1}\n")
+            subprocess.run(
+                ["cargo", "generate-lockfile", "--offline"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+            vendor = root / "vendor/dependency/src/lib.rs"
+            original = vendor.read_bytes()
+
+            def run(check):
+                return subprocess.run(
+                    rust_format.command(root, check=check), cwd=root, capture_output=True, text=True
+                )
+
+            self.assertNotEqual(run(True).returncode, 0)
+            formatted = run(False)
+            self.assertEqual(formatted.returncode, 0, formatted.stderr)
+            self.assertEqual(run(True).returncode, 0)
+            for name in ("app", "tools"):
+                self.assertIn("pub fn value() -> u8 {", (root / name / "src/lib.rs").read_text())
+            self.assertEqual(vendor.read_bytes(), original)
 
 
 class CapabilityProbeTests(unittest.TestCase):

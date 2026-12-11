@@ -1,25 +1,11 @@
 //! Host-bound profile presets; execution authority always comes from the current project.
 use super::*;
+pub(super) use rode_runtime_core::inference::ProfileScope as Scope;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const KEY: &str = "model_host_profiles";
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Scope {
-    #[default]
-    Project,
-    Host,
-}
-impl Scope {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Project => "This project",
-            Self::Host => "This host",
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Saved {
