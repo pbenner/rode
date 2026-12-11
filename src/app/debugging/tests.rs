@@ -40,7 +40,7 @@ fn closing_waits_for_debug_cleanup_then_completes_without_an_event() {
     assert!(!app.exit.closing());
     assert!(app.exit_pending());
     flag.store(false, Ordering::Release);
-    app.session_tick(&ctx);
+    app.project_services_tick(&ctx);
     assert!(app.exit.closing());
 }
 

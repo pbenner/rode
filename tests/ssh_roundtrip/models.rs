@@ -1,5 +1,6 @@
 //! Managed inference crosses the SSH and scheduler boundaries without exposing an endpoint.
 use super::*;
+use rode::slurm::TargetExt as _;
 use rode_runtime_core::{
     inference::{Backend as Engine, Profile as Model, Thinking},
     service::{Spec, Start},
@@ -144,7 +145,7 @@ fn managed_model_streams_over_both_ssh_backends_and_proxyjump() {
                     python: "off".into(),
                     python_program: false,
                     persistent: false,
-                    target: Some(serde_json::to_value(target).unwrap()),
+                    target: Some(target),
                     start: Start::Inference {
                         profile: Model {
                             backend: engine,

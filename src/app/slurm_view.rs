@@ -253,6 +253,18 @@ pub(super) fn target_choices(
 }
 
 impl EditorApp {
+    /// Scheduler queries and releases are host management, independent of workload policy.
+    pub(super) fn refresh_slurm(&mut self, cancel: Option<String>, ctx: &egui::Context) {
+        if self.slurm.busy {
+            return;
+        }
+        let root = self.session_plan().root;
+        let (queue, cancel_program) = self.slurm_programs();
+        let work = self.capture_work(execution::Scope::Host, ctx);
+        self.slurm
+            .refresh_slurm(cancel, root, queue, cancel_program, work);
+    }
+
     /// Discovery only observes other windows' allocation owners. Opening a log
     /// explicitly attaches a lease; merely listing jobs cannot keep them alive.
     fn allocation_owner_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, name: &str) {

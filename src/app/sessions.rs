@@ -10,7 +10,6 @@ use crate::{sessions as service, slurm};
 use std::collections::VecDeque;
 mod controller;
 pub(super) use controller::Start;
-mod runtimes;
 #[derive(Clone)]
 /// Stable window view identity/order and optional host-owned terminal metadata;
 /// view keys and native service IDs describe different lifetimes.
@@ -69,7 +68,6 @@ pub(super) enum Confirm {
 /// Window terminal views, host discovery caches and serialized lifetime mutations.
 /// Pending creation/persistence/shutdown work participates in normal exit guards.
 pub(super) struct Sessions {
-    runtimes: runtimes::Browser,
     pub active: Option<Meta>,
     other: Vec<Attached>,
     pub available: Vec<rode_session::Info>,
@@ -89,6 +87,10 @@ pub(super) struct Sessions {
     cleanups: Vec<Arc<AtomicBool>>,
 }
 impl Sessions {
+    /// Retire acknowledged terminal-view shutdowns before evaluating exit readiness.
+    pub(super) fn poll_cleanup(&mut self) {
+        self.cleanups.retain(|alive| alive.load(Ordering::Acquire));
+    }
     /// Inject persistence acknowledgement state for lifecycle fixtures without starting a worker.
     #[cfg(test)]
     pub(in crate::app) fn persistence_pending_fixture(&mut self, pending: bool) {
@@ -103,10 +105,6 @@ impl Sessions {
                 .cleanups
                 .iter()
                 .any(|alive| alive.load(Ordering::Acquire))
-    }
-    /// Report whether runtime cleanup still awaits acknowledgement from its background owner.
-    pub(super) fn runtime_shutdown_pending(&self) -> bool {
-        self.runtimes.shutdown_pending()
     }
     /// Check active and hidden views by stable window-local view key.
     pub(super) fn has_view(&self, key: &str) -> bool {
@@ -126,21 +124,6 @@ impl EditorApp {
             self.show_terminal = true;
             Terminal::focus(ctx);
         }
-    }
-    /// Capture the active project sandbox plan, or the default plan rooted at the current
-    /// directory.
-    /// Terminal sandbox selection is applied separately when constructing a terminal request.
-    pub(in crate::app) fn session_plan(&self) -> sandbox::Plan {
-        self.workspace
-            .as_ref()
-            .map(|workspace| workspace.plan.clone())
-            .unwrap_or_else(|| sandbox::Plan {
-                root: std::env::current_dir()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into(),
-                ..Default::default()
-            })
     }
     /// Interactive mode selection never changes the workspace's tool/agent plan.
     pub(in crate::app) fn terminal_plan(&self, sandboxed: bool) -> sandbox::Plan {
@@ -167,20 +150,9 @@ impl EditorApp {
         Sessions::compatible(info, &self.session_plan())
     }
 
-    pub(super) fn session_remote(&self) -> Option<Remote> {
-        self.workspace
-            .as_ref()
-            .and_then(|workspace| workspace.remote.clone())
-    }
     /// Serialized creation/control admission owned by the terminal controller.
     pub(super) fn session_busy(&self) -> bool {
         self.sessions.busy()
-    }
-    /// Retire project discovery while preserving acknowledged runtime-shutdown ownership.
-    pub(super) fn session_context_reset(&mut self) {
-        self.sessions.reset_context();
-        self.slurm.reset_cache();
-        self.models.reset_draft();
     }
     /// Register a new window-local terminal identity and make its view active.
     pub(super) fn add_terminal_view(&mut self, terminal: Terminal, key: String, name: String) {
@@ -329,83 +301,6 @@ impl EditorApp {
     pub(super) fn refresh_sessions(&mut self, ctx: &egui::Context) {
         self.sessions.last = Some(Instant::now());
         self.session_request(service::Operation::List, Job::List, ctx);
-    }
-    /// Scheduler queries and releases are host management, independent of workload policy.
-    pub(super) fn refresh_slurm(&mut self, cancel: Option<String>, ctx: &egui::Context) {
-        if self.slurm.busy {
-            return;
-        }
-        let root = self.session_plan().root;
-        let (queue, cancel_program) = self.slurm_programs();
-        let work = self.capture_work(execution::Scope::Host, ctx);
-        self.slurm
-            .refresh_slurm(cancel, root, queue, cancel_program, work);
-    }
-    /// Drain runtime completions, advance waiting exits and refresh visible session/scheduler caches.
-    pub(super) fn session_tick(&mut self, ctx: &egui::Context) {
-        let host = self
-            .session_remote()
-            .map(|remote| serde_json::to_string(&remote.profile).unwrap_or_default())
-            .unwrap_or_else(|| "LOCAL".into());
-        if self.slurm.select_host(host) {
-            self.models.leave();
-        }
-        self.slurm_tick(ctx);
-        self.model_servers_tick(ctx);
-        self.poll_runtimes(ctx);
-        self.sessions
-            .cleanups
-            .retain(|alive| alive.load(Ordering::Acquire));
-        if self.advance_exit(ctx) {
-            return;
-        }
-        for terminal in self.terminal.iter().chain(self.ssh_master.iter()) {
-            terminal.set_visible(self.terminal_any_visible());
-        }
-        let manager = self.dialog == Dialog::Sessions;
-        let allocation_visible = self.terminal_any_visible()
-            && self
-                .sessions
-                .active
-                .as_ref()
-                .and_then(|m| m.native.as_ref())
-                .is_some_and(|info| info.allocation.is_some())
-            && self.terminal.as_ref().is_some_and(Terminal::is_alive);
-        if manager
-            && self
-                .sessions
-                .last
-                .is_none_or(|time| time.elapsed() >= Duration::from_secs(2))
-        {
-            self.refresh_sessions(ctx);
-        }
-        let notebook_allocation = self
-            .documents
-            .iter()
-            .any(|doc| doc.notebook().is_some_and(|v| v.uses_slurm()));
-        let scheduler_needed = self.panel_visible(Panel::Slurm)
-            || self.panel_visible(Panel::Debug)
-            || self.model_scheduler_needed()
-            || self.slurm.waiting_for_allocations();
-        if (scheduler_needed
-            || allocation_visible
-            || notebook_allocation
-            || matches!(self.dialog, Dialog::Slurm | Dialog::SlurmModel))
-            && self
-                .slurm
-                .last
-                .is_none_or(|time| time.elapsed() >= Duration::from_secs(5))
-        {
-            self.refresh_slurm(None, ctx);
-        }
-        if manager
-            || scheduler_needed
-            || allocation_visible
-            || notebook_allocation
-            || matches!(self.dialog, Dialog::Slurm | Dialog::SlurmModel)
-        {
-            ctx.request_repaint_after(Duration::from_secs(2));
-        }
     }
     /// Attach the owned view independently of presentation. A delayed creation
     /// reply may reveal it only while the user still has the terminal selected.

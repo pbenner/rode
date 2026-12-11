@@ -1,5 +1,6 @@
 //! Model profiles and disposable views of host-owned inference runtimes.
 use super::*;
+use crate::slurm::TargetExt as _;
 mod form;
 #[cfg(test)]
 mod tests;
@@ -174,7 +175,7 @@ impl EditorApp {
         let visible = self.panel_visible(Panel::Models)
             || (self.panel_visible(Panel::Agent) && self.agents.model_server_settings_open());
         if visible {
-            if self.sessions_model_refresh_due() {
+            if self.model_discovery_due() {
                 self.refresh_background_runtimes(ctx);
             }
             ctx.request_repaint_after(Duration::from_secs(2));
@@ -271,7 +272,7 @@ impl EditorApp {
             i.alive
                 && i.policy == policy
                 && i.configuration == profile.model_id
-                && i.target == target.as_ref().map(|t| serde_json::to_value(t).unwrap())
+                && i.target == target
         }) {
             anyhow::bail!(
                 "A server with this model ID and execution target already exists. Select it in Agent settings or stop it first."
@@ -304,7 +305,7 @@ impl EditorApp {
             python,
             python_program: false,
             persistent: self.models.keep,
-            target: target.as_ref().map(serde_json::to_value).transpose()?,
+            target,
             start: Start::Inference { profile },
         };
         let name = spec.name.clone();
@@ -397,8 +398,7 @@ impl EditorApp {
                 ui.horizontal_wrapped(|ui| {
                     let destination = info.target
                         .as_ref()
-                        .and_then(|t| t["id"].as_str())
-                        .map(|id| format!("Slurm allocation {id}"))
+                        .map(|target| format!("Slurm allocation {}", target.id))
                         .unwrap_or_else(|| "Project host".into());
                     let label = ui.strong(&destination);
                     ui_probe::value(ui, &format!("model-server-target:{}", info.id), &label, &destination);

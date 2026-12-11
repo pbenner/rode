@@ -1,5 +1,6 @@
 //! Native host-owned kernels/debuggers retain protocol state across desktop loss.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rode::slurm::TargetExt as _;
 use rode::{debugger, process, sandbox, sessions};
 use rode_runtime_core::service::{
     Command as Action, DebugAction, Envelope, Info, Spec, Start, Update,
@@ -73,7 +74,7 @@ impl Fixture {
         argv: Vec<String>,
         python: &str,
         persistent: bool,
-        target: Option<serde_json::Value>,
+        target: Option<rode::slurm::Target>,
     ) -> Info {
         let plan = sandbox::Plan {
             root: self.root.path().to_string_lossy().into(),
@@ -426,7 +427,7 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             argv,
             "off",
             false,
-            target.as_ref().map(|t| serde_json::to_value(t).unwrap()),
+            target.clone(),
         );
         let view = fixture.attach(&info);
         wait(
@@ -767,7 +768,7 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
                 argv,
                 "off",
                 true,
-                target.as_ref().map(|t| serde_json::to_value(t).unwrap()),
+                target.clone(),
             );
             let view = fixture.attach(&info);
             let Update::State(state) = wait(

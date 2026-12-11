@@ -151,11 +151,7 @@ impl EditorApp {
             .ok_or_else(|| anyhow::anyhow!("Open the debugger's original project"))?;
         let plan = workspace.plan.clone();
         let remote = workspace.remote.clone();
-        let target = info
-            .target
-            .clone()
-            .map(serde_json::from_value)
-            .transpose()?;
+        let target = info.target.clone();
         let persistent = info.persistent;
         let sources = info.sources.clone();
         let wake = ctx.clone();

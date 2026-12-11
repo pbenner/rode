@@ -49,11 +49,7 @@ impl EditorApp {
             .ok_or_else(|| anyhow::anyhow!(
                 "Open this server's log to recover its launch settings before editing, or start a new server."
             ))?;
-        let target = info
-            .target
-            .as_ref()
-            .map(|value| serde_json::from_value(value.clone()))
-            .transpose()?;
+        let target = info.target.clone();
         self.open_model_server(target);
         self.models.draft = profile;
         self.models.keep = info.persistent;

@@ -918,6 +918,28 @@ class ButtonReadinessTests(unittest.TestCase):
             self.assertEqual(self.move.call_args_list, [call(190, 245), call(220, 275)])
             click.assert_called_once_with(220, 275, button=1)
 
+    def test_hover_can_yield_to_a_scroller_if_reflow_removes_the_control(self):
+        self.read.side_effect = [
+            json.dumps(dict(self.state, pid=41, buttons=[])),
+            json.dumps(self.state),
+            json.dumps(dict(self.state, **{"pass": 11}, buttons=[])),
+        ]
+        with patch("ui_harness.click") as click:
+            self.assertIsNone(
+                wait_for_button(
+                    0x123,
+                    self.process,
+                    "log",
+                    "state",
+                    "Install Codex",
+                    hovered=True,
+                    missing_ok=True,
+                )
+            )
+            self.assertEqual(self.read.call_count, 3)
+            self.move.assert_called_once_with(190, 245)
+            click.assert_not_called()
+
     def test_partially_covered_input_uses_an_exposed_point_before_clicking_once(self):
         covered = dict(self.state, buttons=[dict(self.state["buttons"][0], hovered=False)])
         self.read.side_effect = [
@@ -1473,10 +1495,36 @@ class NativeUIReadinessTests(unittest.TestCase):
         state = dict(self.paint_state(0), buttons=[dict(name="release", enabled=True)])
         with (
             patch.object(self.ui, "layout", return_value=state),
+            patch("ui_harness.focus_window"),
+            patch("ui_harness.wait_for_button", return_value=(260, 280)) as hover,
             patch("ui_harness.click") as click,
         ):
             self.ui.scroll_to_control("release", over="list-child")
+            hover.assert_called_once()
+            self.assertTrue(hover.call_args.kwargs["hovered"])
             click.assert_not_called()
+
+    def test_scrolling_recovers_when_resize_reflow_hides_a_previously_visible_control(self):
+        states = [
+            dict(self.paint_state(0), buttons=[dict(name="copy", enabled=True)]),
+            dict(self.paint_state(1), buttons=[]),
+            dict(self.paint_state(2), buttons=[dict(name="copy", enabled=True)]),
+        ]
+        with (
+            patch.object(self.ui, "layout", side_effect=states),
+            patch.object(self.ui, "control", return_value=(245, 367)) as control,
+            patch("ui_harness.wait_for_button", side_effect=[None, (260, 280)]) as hover,
+            patch("ui_harness.focus_window"),
+            patch("ui_harness.click") as click,
+        ):
+            self.ui.scroll_to_control("copy", over="list-child", direction="up")
+            control.assert_called_once()
+            self.assertEqual(control.call_args.args, ("list-child",))
+            click.assert_called_once_with(245, 367, button=4)
+            self.assertEqual(hover.call_count, 2)
+            for attempt in hover.call_args_list:
+                self.assertTrue(attempt.kwargs["hovered"])
+                self.assertTrue(attempt.kwargs["missing_ok"])
 
     def test_scrolling_uses_the_live_anchor_and_observes_each_wheel_event(self):
         states = [
@@ -1487,6 +1535,7 @@ class NativeUIReadinessTests(unittest.TestCase):
         with (
             patch.object(self.ui, "layout", side_effect=states),
             patch.object(self.ui, "control", return_value=(245, 367)) as control,
+            patch("ui_harness.wait_for_button", return_value=(260, 280)),
             patch("ui_harness.focus_window"),
             patch("ui_harness.click") as click,
         ):
@@ -1502,6 +1551,7 @@ class NativeUIReadinessTests(unittest.TestCase):
         with (
             patch.object(self.ui, "layout", side_effect=states) as layout,
             patch.object(self.ui, "control", return_value=(245, 367)),
+            patch("ui_harness.wait_for_button", return_value=(260, 280)),
             patch("ui_harness.focus_window"),
             patch("ui_harness.click") as click,
         ):

@@ -170,17 +170,20 @@ mod tests {
             || {},
         );
         queue.push(request("original-host")).unwrap();
-        let mut browser = super::super::Browser {
+        let mut browser = super::super::State {
             endings: Some(queue),
+            items: vec![request("discovered").info],
+            error: "Previous discovery failed".into(),
             ..Default::default()
         };
-        let mut replacement = browser.take_shutdowns();
-        assert!(!browser.shutdown_pending());
-        assert!(replacement.shutdown_pending());
+        browser.reset_context();
+        assert!(browser.items.is_empty());
+        assert!(browser.error.is_empty());
+        assert!(browser.shutdown_pending());
         release.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while replacement.shutdown_pending() {
-            replacement.endings.as_mut().unwrap().poll().unwrap();
+        while browser.shutdown_pending() {
+            browser.endings.as_mut().unwrap().poll().unwrap();
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -206,14 +209,14 @@ mod tests {
                 || {},
             );
             queue.push(request("closing")).unwrap();
-            app.sessions.runtimes.endings = Some(queue);
+            app.project_services.endings = Some(queue);
             app.request_exit(&ctx);
             assert!(app.exit.waiting());
             assert!(!app.exit.closing());
             release.send(()).unwrap();
             let until = Instant::now() + Duration::from_secs(5);
             while app.exit.waiting() && !app.exit.closing() {
-                app.session_tick(&ctx);
+                app.project_services_tick(&ctx);
                 assert!(Instant::now() < until);
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -225,8 +228,7 @@ mod tests {
                     |(message, error, _)| *error && message.contains("Host connection lost")
                 ));
                 assert!(
-                    !app.sessions
-                        .runtimes
+                    !app.project_services
                         .endings
                         .as_mut()
                         .unwrap()

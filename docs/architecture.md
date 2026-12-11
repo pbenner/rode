@@ -51,6 +51,7 @@ Start with the owner of the behavior being changed:
 | Host tools and telemetry | `src/app/host_tools.rs`, `src/app/monitoring.rs` |
 | Worker dispatch and reply admission | `src/app/workers.rs`, `src/app/execution.rs` |
 | Chat and terminal controllers | `src/app/agents/controller.rs`, `src/app/sessions/controller.rs` |
+| Project-service polling, discovery and cleanup | `src/app/project_services.rs`, `src/app/project_services/runtimes.rs` |
 | Project tools and Git | `src/app/workbench/`, `src/app/git_gutter/` |
 | Documents and notebook views | `src/app/pdf_view.rs`, `src/app/notebook_view.rs`, `src/notebook.rs` |
 | File manager and shared folders | `src/app/transfers/`, `src/transfers/`, `src/shared_folders.rs` |
@@ -121,6 +122,11 @@ Host tools retain their selected host independently of project presentation.
 ### Host-owned jobs
 
 Terminals, agents, notebook/debugger runtimes and managed models live in the host session service.
+The desktop's project-service coordinator orders polling and context resets;
+its runtime-discovery owner retains approved shutdown acknowledgements across
+project changes. Terminal views and scheduler/model controllers keep their own
+domain state. Shared Slurm target metadata lives in `rode-runtime-core`; launch
+operations and scheduler ownership checks stay in `rode-host-core`.
 A GUI attachment can disappear without stranding a retained job's controller.
 This removes a tmux/screen prerequisite but requires helper deployment and an
 explicit protocol and lifetime contract.

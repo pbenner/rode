@@ -8,3 +8,4 @@ pub mod json_stream;
 pub mod notebook;
 pub mod process;
 pub mod service;
+pub mod slurm;

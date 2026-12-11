@@ -8,6 +8,7 @@ mod native_peer;
 mod terminal_ui;
 
 use portable_pty::CommandBuilder;
+use rode::slurm::TargetExt as _;
 use rode::{sandbox, sessions, terminal::Terminal};
 use rode_session::{Request, Response};
 use std::{

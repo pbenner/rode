@@ -5,6 +5,7 @@ use super::{
     Attached, Job, Meta, QueuedCommand, Sessions, Terminal, execution, project, sandbox, service,
     slurm,
 };
+use crate::slurm::TargetExt as _;
 use crate::{app::workers::WorkspaceEvent, environment, files::Request};
 use anyhow::Context;
 
@@ -87,12 +88,10 @@ impl Sessions {
         self.starting || self.busy
     }
 
-    /// Retain approved runtime shutdowns while clearing project discovery and view state.
-    pub(super) fn reset_context(&mut self) {
-        let runtimes = self.runtimes.take_shutdowns();
+    /// Clear terminal discovery and view state while retaining cleanup acknowledgements.
+    pub(in crate::app) fn reset_context(&mut self) {
         let cleanups = std::mem::take(&mut self.cleanups);
         *self = Self {
-            runtimes,
             cleanups,
             ..Self::default()
         };

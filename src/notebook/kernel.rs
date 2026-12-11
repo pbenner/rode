@@ -1,4 +1,5 @@
 //! Desktop kernel launches and disposable views of host-owned execution.
+use crate::slurm::TargetExt as _;
 use crate::{process, runtime, sandbox, ssh};
 use anyhow::{Result, ensure};
 pub use rode_runtime_core::notebook::{Event, Run};
@@ -158,7 +159,7 @@ impl Kernel {
             },
             python_program: target.is_none(),
             persistent,
-            target: target.map(serde_json::to_value).transpose()?,
+            target,
             start: service::Start::Notebook { name: name.clone() },
         };
         let host = runtime::Client::start(plan, remote, spec, wake)?;

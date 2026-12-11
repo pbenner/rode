@@ -664,7 +664,7 @@ fn notebook_shutdown_probe() {
             host.infos().is_empty(),
             "Shutdown was acknowledged before the runtime disappeared"
         );
-        app.session_tick(&ctx);
+        app.project_services_tick(&ctx);
         assert!(app.exit.closing());
     }
 }

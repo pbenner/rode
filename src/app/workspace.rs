@@ -336,7 +336,7 @@ impl EditorApp {
         self.extensions.reset_project();
         self.workbench.reset_project();
         self.sessions.release_views(&mut self.terminal);
-        self.session_context_reset();
+        self.reset_project_services();
         self.vaults.release_project();
         self.explorer_state.reset();
         self.file_browser.reset();

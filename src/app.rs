@@ -71,6 +71,7 @@ mod pdf_view;
 mod presentation;
 mod project_bookmarks;
 mod project_dialog;
+mod project_services;
 mod sandbox_presets;
 mod saved_connections;
 mod sessions;
@@ -224,6 +225,7 @@ pub struct EditorApp {
     explorer_state: explorer::State,
     terminal: Option<Terminal>,
     sessions: sessions::Sessions,
+    project_services: project_services::State,
     slurm: slurm_view::State,
     models: model_servers::State,
     tunnels: tunnels::Tunnels,
@@ -365,6 +367,7 @@ impl EditorApp {
             explorer_state: Default::default(),
             terminal: None,
             sessions: Default::default(),
+            project_services: Default::default(),
             slurm: Default::default(),
             models: Default::default(),
             tunnels: tunnels::Tunnels::load(storage, &mut warnings),
@@ -843,7 +846,7 @@ impl eframe::App for EditorApp {
         self.monitor_tick(ctx);
         self.workbench_tick(ctx);
 
-        self.session_tick(ctx);
+        self.project_services_tick(ctx);
         self.tunnel_tick(ctx);
         if ctx.input(|i| i.focused)
             && self.presentation.area == areas::Area::Projects

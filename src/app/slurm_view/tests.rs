@@ -269,7 +269,7 @@ fn ready_notifications_preserve_errors_and_project_changes_but_never_cross_hosts
     app.slurm.select_host("LOCAL".into());
     let now = Instant::now();
     app.slurm.readiness.watch("reservation".into(), now);
-    app.session_context_reset();
+    app.reset_project_services();
     assert!(app.slurm.waiting_for_allocations());
     app.slurm.readiness.observe(
         &queue_job("reservation", "RUNNING"),

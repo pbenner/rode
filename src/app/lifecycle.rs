@@ -101,7 +101,7 @@ impl EditorApp {
             terminals: self.sessions.lifetime_pending()
                 || self.slurm.lifetime_pending()
                 || self.models.lifetime_pending(),
-            runtimes: self.sessions.runtime_shutdown_pending(),
+            runtimes: self.project_services.shutdown_pending(),
             notebooks: self.notebook_lifetime_pending(),
             debugger: self.debugger.lifetime_pending(),
             installation: self.agent_installation_pending(),

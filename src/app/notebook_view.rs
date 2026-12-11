@@ -417,11 +417,7 @@ impl EditorApp {
             },
         )?;
         let sandboxed = plan.active;
-        let target = info
-            .target
-            .clone()
-            .map(serde_json::from_value)
-            .transpose()?;
+        let target = info.target.clone();
         // The host keeps its captured interpreter. Track the current selector
         // separately so only a subsequent UI selection change detaches this view.
         let environment = self.terminal_python_selection();

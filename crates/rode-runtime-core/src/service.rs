@@ -55,7 +55,7 @@ pub struct Spec {
     /// Keep running without a controlling desktop.
     pub persistent: bool,
     /// Captured Slurm target, if any, for discovery and reattachment.
-    pub target: Option<Value>,
+    pub target: Option<crate::slurm::Target>,
     /// Notebook kernelspec, or debugger initialization payload.
     pub start: Start,
 }
@@ -88,7 +88,7 @@ impl Spec {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Start {
-    /// Start an installed Colibri server through the native compute helper.
+    /// Start a managed inference engine through the native compute helper.
     Inference {
         /// Explicit executable, model and token capacities.
         profile: crate::inference::Profile,
@@ -127,7 +127,7 @@ pub struct Info {
     /// Notebook path or debugged source path.
     pub document: String,
     /// Slurm target captured at creation.
-    pub target: Option<Value>,
+    pub target: Option<crate::slurm::Target>,
     /// Selected Python identity at creation.
     pub python: String,
     /// Kernel name or debugger backend label.

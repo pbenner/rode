@@ -4,6 +4,7 @@
 #[path = "support/native.rs"]
 mod native_peer;
 
+use rode::slurm::TargetExt as _;
 use rode::{
     files,
     project::{Request, Response},

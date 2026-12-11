@@ -1,5 +1,6 @@
 //! Slurm shells, notebooks and debugger sessions on the project host.
 use super::*;
+use rode::slurm::TargetExt as _;
 
 #[test]
 #[ignore = "requires the isolated sshd started by scripts/test-ssh.sh"]

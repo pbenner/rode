@@ -151,13 +151,12 @@ impl Store {
             "Invalid debugger source digests"
         );
         ensure!(
-            spec.python.len() <= 4096
-                && !spec.python.contains('\0')
-                && spec.target.as_ref().is_none_or(
-                    |v| serde_json::to_vec(v).is_ok_and(|bytes| bytes.len() <= 16 * 1024)
-                ),
+            spec.python.len() <= 4096 && !spec.python.contains('\0'),
             "Runtime interpreter/target metadata exceeds its limit"
         );
+        if let Some(target) = &spec.target {
+            target.validate()?;
+        }
         ensure!(
             valid_id(&spec.id) && valid_name(&spec.name),
             "Invalid runtime ID/name"
@@ -292,8 +291,7 @@ impl Store {
                     execution: spec
                         .target
                         .as_ref()
-                        .and_then(|t| t["id"].as_str())
-                        .map(|id| format!("Slurm job {id}"))
+                        .map(|target| format!("Slurm job {}", target.id))
                         .unwrap_or_else(|| "Project host".into()),
                     debugger: None,
                     error: String::new(),
@@ -526,8 +524,7 @@ fn launch(spec: &Spec) -> Result<Controller> {
                 name.clone(),
                 spec.target
                     .as_ref()
-                    .and_then(|target| target["id"].as_str())
-                    .map(|id| format!("Slurm job {id}"))
+                    .map(|target| format!("Slurm job {}", target.id))
                     .unwrap_or_else(|| "Project host".into()),
                 Duration::from_secs(60),
             )?,

@@ -1,4 +1,5 @@
 //! Desktop views of shared foreground or host-owned debugger controllers.
+use crate::slurm::TargetExt as _;
 use crate::{process, runtime, sandbox, ssh};
 use anyhow::{Result, ensure};
 pub use rode_runtime_core::debugger::protocol::{Phase, Verified};
@@ -147,7 +148,7 @@ impl Client {
                 python,
                 python_program: false,
                 persistent,
-                target: target.map(serde_json::to_value).transpose()?,
+                target,
                 start: service::Start::Debugger {
                     launch: Box::new(start),
                     settings: Box::new(settings.clone()),

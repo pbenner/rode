@@ -74,7 +74,7 @@ fn failed_allocations_and_project_changes_cannot_silently_select_host_execution(
     assert!(matches!(app.models.allocation, Some(Allocation::Failed)));
     assert!(app.start_model_server(&ctx).is_err());
     assert!(app.models.owners.is_empty());
-    app.session_context_reset();
+    app.reset_project_services();
     assert!(!app.models.open);
     assert!(app.models.allocation.is_none());
     assert!(app.models.target.is_none());

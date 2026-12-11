@@ -108,21 +108,7 @@ fn parse(arguments: &[String]) -> Result<Spec> {
         "Invalid native Slurm launch metadata"
     );
     let spec: Spec = serde_json::from_str(&arguments[0])?;
-    ensure!(
-        !spec.target.id.is_empty()
-            && spec.target.id.len() <= 20
-            && spec.target.id.bytes().all(|b| b.is_ascii_digit()),
-        "Only ordinary Slurm allocations can run project runtimes"
-    );
-    for program in [&spec.target.queue, &spec.target.runner] {
-        ensure!(
-            !program.trim().is_empty()
-                && !program.starts_with('-')
-                && program.len() <= 1024
-                && !program.chars().any(char::is_control),
-            "Invalid squeue/srun executable"
-        );
-    }
+    spec.target.validate()?;
     ensure!(
         Path::new(&spec.helper).is_absolute() && spec.prefix.len() <= 256,
         "Invalid compute helper or policy"

@@ -60,8 +60,6 @@ def run(provider, executable):
                 ui.control("agent-idle")
                 for width in (1380, 900, 640, 1380):
                     ui.resize(width, 900)
-                    # Resizing can leave the reply header above the viewport.
-                    ui.scroll_to_control(copy_button, over=body, direction="up")
                     # A previous size's successful copy must not satisfy this one.
                     sentinel = f"Markdown clipboard pending at {width}px"
                     subprocess.run(
@@ -74,6 +72,8 @@ def run(provider, executable):
                     ui.wait(
                         lambda: ui.clipboard() == sentinel, "Clipboard sentinel was not installed"
                     )
+                    # Reflow can move the reply header above the viewport.
+                    ui.scroll_to_control(copy_button, over=body, direction="up")
                     ui.click(copy_button)
                     ui.wait(lambda: ui.clipboard() == expected, "Rendered Markdown copy changed")
                     move_pointer(*ui.control("menu-file"))

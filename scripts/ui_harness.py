@@ -377,6 +377,7 @@ def wait_for_button(
     after_pass=None,
     hovered=False,
     enabled=True,
+    missing_ok=False,
 ):
     """Wait for a registered control and resolve a usable point in its current bounds.
 
@@ -390,6 +391,8 @@ def wait_for_button(
     an input's centre without dismissing it or clicking through an overlay. Follow
     moving controls without retrying any activating input.
     enabled=False resolves an explicitly disabled placeholder for negative-input tests.
+    missing_ok returns None if a current layout no longer contains the control,
+    allowing a scroller to reveal it again after resize reflow.
     """
     if hovered and not enabled:
         raise ValueError("Disabled controls cannot acknowledge hover")
@@ -409,6 +412,8 @@ def wait_for_button(
         last = repr(state)
         observe_input_target(process, log_path, state_path, state, window)
         if state.get("pid") == process.pid and (after_pass is None or state["pass"] > after_pass):
+            if missing_ok and not any(button["name"] == name for button in state["buttons"]):
+                return None
             for button in state["buttons"]:
                 if button["name"] != name or (button["enabled"] != enabled and not hovered):
                     continue
@@ -825,8 +830,9 @@ class NativeUI:
 
         The initial anchor supplies a point inside the scroller even after that
         child scrolls away. Recheck the target after every acknowledged wheel
-        event and wait for reported smooth scrolling to settle; never click it
-        or assume a row count, screen position or delay.
+        event and require native hover before returning. If resize reflow hides
+        it during that acknowledgement, resume scrolling. Never activate it or
+        assume a row count, screen position or delay.
         """
         if direction not in ("up", "down"):
             raise ValueError(f"Unknown scroll direction: {direction}")
@@ -840,11 +846,31 @@ class NativeUI:
             "Previous scrolling did not settle",
             timeout=max(0.001, deadline - time.monotonic()),
         )
-        if visible(state):
-            return
-        point = self.control(over, timeout=max(0.001, deadline - time.monotonic()))
-        focus_window(self.window)
+        point = None
         while time.monotonic() < deadline:
+            if visible(state):
+                focus_window(self.window)
+                ready = wait_for_button(
+                    self.window,
+                    self.process,
+                    self.log_path,
+                    self.state_path,
+                    name,
+                    timeout=max(0.001, deadline - time.monotonic()),
+                    hovered=True,
+                    missing_ok=True,
+                )
+                if ready is not None:
+                    return
+                state = self.layout(
+                    lambda state: not state.get("scrolling", False),
+                    "Scrolling did not settle after the control moved",
+                    timeout=max(0.001, deadline - time.monotonic()),
+                )
+                continue
+            if point is None:
+                point = self.control(over, timeout=max(0.001, deadline - time.monotonic()))
+                focus_window(self.window)
             before = state["pass"]
             click(*point, button=4 if direction == "up" else 5)
             state = self.layout(
@@ -852,8 +878,6 @@ class NativeUI:
                 f"List did not acknowledge scrolling toward {name!r}",
                 timeout=max(0.001, deadline - time.monotonic()),
             )
-            if visible(state):
-                return
         raise AssertionError(f"Could not scroll to {name!r}. Log: {self.log_path}")
 
     def button_fill(self, name, reference, artifact, *, filled, right_edge=None, timeout=12):

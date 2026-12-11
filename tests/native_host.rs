@@ -1,4 +1,5 @@
 //! Headless native protocol and policy regressions. CI supplies its release/static helper.
+use rode::slurm::TargetExt as _;
 use rode::{files, project, sandbox};
 use rode_host_protocol::{self as wire, framing};
 use rode_session::host::{FileRequest, Operation, Response};

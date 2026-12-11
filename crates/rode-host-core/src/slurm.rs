@@ -9,7 +9,7 @@ mod target;
 pub use allocation::{Allocation, Launch};
 pub use gpus::count as gpu_count;
 pub use overview::{Capacity, JobCounts, Overview, Partition, Usage, overview};
-pub use target::Target;
+pub use target::{Target, TargetExt};
 /// Stable scheduler name for a resource-owner session. Consumers retain their
 /// independently captured job ID and name in [`Target`].
 pub fn owner_name(session: &str) -> String {
