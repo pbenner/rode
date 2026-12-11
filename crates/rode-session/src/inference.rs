@@ -6,7 +6,7 @@ use rode_runtime_core::{
     process::{self, Session},
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     io::{Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
@@ -28,7 +28,7 @@ impl Endpoint {
     pub fn configure(
         &self,
         config: &mut rode_agent_core::Config,
-        env: &mut std::collections::BTreeMap<String, String>,
+        env: &mut BTreeMap<String, String>,
     ) {
         // Empty values also override any provider credentials inherited by the daemon.
         for name in [
@@ -62,6 +62,27 @@ impl Endpoint {
             "CLAUDE_CODE_MAX_OUTPUT_TOKENS".into(),
             self.profile.output.to_string(),
         );
+        // Claude's 25K-token Read/MCP defaults can refill a 32K model immediately
+        // after compaction. Size one result for the selected window, leaving room
+        // for instructions, conversation and the reply. Tools can page/search
+        // larger sources; neither source files nor saved conversations are clipped.
+        let tokens = (self.profile.context / 8).max(1);
+        for (name, limit) in [
+            ("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", tokens.min(25000)),
+            ("MAX_MCP_OUTPUT_TOKENS", tokens.min(25000)),
+            // Bash measures characters and enforces a 4K-character minimum.
+            ("BASH_MAX_OUTPUT_LENGTH", (tokens * 4).clamp(4000, 30000)),
+        ] {
+            let inherited = std::env::var(name).ok();
+            let limit = env
+                .get(name)
+                .map(String::as_str)
+                .or(inherited.as_deref())
+                .and_then(|value| value.trim().parse::<u32>().ok())
+                .filter(|value| *value > 0)
+                .map_or(limit, |value| value.min(limit));
+            env.insert(name.into(), limit.to_string());
+        }
         config
             .claude_options
             .insert("model".into(), serde_json::Value::String(model.clone()));
@@ -317,4 +338,81 @@ impl Client {
 /// Native helper entry point, used locally and through the verified Slurm launcher.
 pub(crate) fn worker() -> Result<()> {
     worker::run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_agents_size_tool_results_for_the_selected_context() {
+        for backend in [
+            inference::Backend::Colibri,
+            inference::Backend::Vllm,
+            inference::Backend::Ollama,
+        ] {
+            for (context, tokens, characters) in [
+                (32768, 4096, 16384),
+                (65536, 8192, 30000),
+                (262144, 25000, 30000),
+            ] {
+                let endpoint = Endpoint {
+                    url: "http://127.0.0.1:1234".into(),
+                    key: "private-capability".into(),
+                    profile: Profile {
+                        backend,
+                        context,
+                        ..Default::default()
+                    },
+                };
+                let mut config = rode_agent_core::Config {
+                    provider: rode_agent_core::Provider::Claude,
+                    model_server: "s-model".into(),
+                    ..Default::default()
+                };
+                let mut env = BTreeMap::from([
+                    (
+                        "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS".into(),
+                        "25000".into(),
+                    ),
+                    ("MAX_MCP_OUTPUT_TOKENS".into(), "25000".into()),
+                    ("BASH_MAX_OUTPUT_LENGTH".into(), "30000".into()),
+                ]);
+                endpoint.configure(&mut config, &mut env);
+                assert_eq!(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], context.to_string());
+                assert_eq!(env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "4096");
+                assert_eq!(
+                    env["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"],
+                    tokens.to_string()
+                );
+                assert_eq!(env["MAX_MCP_OUTPUT_TOKENS"], tokens.to_string());
+                assert_eq!(env["BASH_MAX_OUTPUT_LENGTH"], characters.to_string());
+                assert!(!env.contains_key("DISABLE_AUTO_COMPACT"));
+            }
+        }
+    }
+
+    #[test]
+    fn managed_agents_preserve_stricter_tool_output_preferences() {
+        let endpoint = Endpoint {
+            url: "http://127.0.0.1:1234".into(),
+            key: "private-capability".into(),
+            profile: Profile::default(),
+        };
+        for values in [("1024", "512", "4000"), (" 1024 ", "512\n", "\t4000 ")] {
+            let limits = BTreeMap::from([
+                (
+                    "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS".into(),
+                    values.0.into(),
+                ),
+                ("MAX_MCP_OUTPUT_TOKENS".into(), values.1.into()),
+                ("BASH_MAX_OUTPUT_LENGTH".into(), values.2.into()),
+            ]);
+            let mut env = limits.clone();
+            endpoint.configure(&mut rode_agent_core::Config::default(), &mut env);
+            for (name, value) in limits {
+                assert_eq!(env[&name], value.trim());
+            }
+        }
+    }
 }

@@ -468,6 +468,10 @@ fn choices(ui: &mut egui::Ui, name: &str, label: String, add: impl FnOnce(&mut e
 }
 
 fn acp(ui: &mut egui::Ui, config: &mut Config, chat: &Chat, permissions: bool) {
+    if !permissions && config.managed_claude() {
+        let guidance = ui.add(egui::Label::new(egui::RichText::new("Reasoning controls depend on the model server. For Colibri, enable Thinking in Model servers; Claude effort levels such as xhigh are ignored.").small()).wrap());
+        crate::app::ui_probe::button(ui, "agent-managed-reasoning-help", &guidance);
+    }
     if permissions && config.managed_claude() {
         ui.small(
             "Auto mode is unavailable with managed model servers. New chats default to Manual.",

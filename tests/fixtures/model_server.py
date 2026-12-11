@@ -325,6 +325,7 @@ def agent():
                         "model": os.environ["ANTHROPIC_MODEL"],
                         "max_tokens": 8192,
                         "thinking": {"type": "adaptive", "display": "omitted"},
+                        "output_config": {"effort": "xhigh"},
                         "stream": True,
                         "fixture_blocks": 512,
                         "fixture_short_stream": gateway,
@@ -348,6 +349,9 @@ def agent():
                 {
                     "model": os.environ["ANTHROPIC_MODEL"],
                     "context": os.environ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
+                    "file_read_tokens": os.environ["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"],
+                    "mcp_output_tokens": os.environ["MAX_MCP_OUTPUT_TOKENS"],
+                    "bash_output_characters": os.environ["BASH_MAX_OUTPUT_LENGTH"],
                     "auth_token_present": bool(token),
                     "gateway_owner": owner,
                     "permission_mode": mode,

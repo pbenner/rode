@@ -83,9 +83,20 @@ Explicit On/Off choices apply to Messages requests on both the project host and
 Slurm. Stop and start the server to change its choice; saving a profile alone
 does not change a running server. **Output tokens** covers thinking and the final
 answer together. Give longer reasoning enough output room within the context.
-RODE does not offer model-specific effort levels which Colibri's
-[Messages API](https://github.com/JustVugg/colibri/blob/main/docs/api.md)
-cannot reliably apply.
+Claude Code may still advertise effort levels such as **xhigh**, but Colibri's
+[Messages API](https://github.com/JustVugg/colibri/blob/main/docs/api.md) does not
+apply them. They do not enable thinking or set its depth. With Qwen3, Claude's
+adaptive thinking request can leave reasoning off under **Server default**;
+choose **On** to request reasoning explicitly. Fast replies alone do not indicate
+whether reasoning was enabled.
+
+Managed-model chats size individual file reads and MCP results to one eighth of
+the configured context, up to Claude Code's usual 25,000-token limit. Shell output
+uses the corresponding character budget, up to its usual 30,000 characters.
+Stricter environment limits are kept. At 32,768 context tokens, these defaults are
+4,096 tokens per read/MCP result and 16,384 characters per shell result. Larger
+sources remain available through paged reads and searches; automatic compaction
+stays enabled. Restart the agent chat after changing the server's context size.
 
 Claude's **Auto** permission mode is disabled for managed model servers because
 they do not provide its action classifier. These chats default to **Manual**

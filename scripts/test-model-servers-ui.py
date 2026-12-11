@@ -37,6 +37,9 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         base,
         PATH=str(tools) + os.pathsep + os.environ["PATH"],
         CUDA_VISIBLE_DEVICES="0,1",
+        CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS="25000",
+        MAX_MCP_OUTPUT_TOKENS="25000",
+        BASH_MAX_OUTPUT_LENGTH="30000",
     )
     preferences = Path(environment["XDG_DATA_HOME"]) / "rode/app.ron"
 
@@ -300,12 +303,19 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
         ui.press("agent-composer", "Return")
         ui.value("agent-response", "MANAGED_MODEL_OK")
         ui.control("agent-idle")
-        assert json.loads((model / "request.json").read_text())["body"]["thinking"] == {
-            "type": "enabled"
-        }
-        assert (
-            json.loads((root / "model-agent-used.json").read_text())["permission_mode"] == "default"
-        )
+        request = json.loads((model / "request.json").read_text())["body"]
+        assert request["thinking"] == {"type": "enabled"}
+        assert request["output_config"] == {"effort": "xhigh"}
+        ui.click("agent-model-menu")
+        ui.control("agent-managed-reasoning-help")
+        key("Escape")
+        ui.absent("agent-managed-reasoning-help")
+        agent_environment = json.loads((root / "model-agent-used.json").read_text())
+        assert agent_environment["permission_mode"] == "default", agent_environment
+        assert agent_environment["context"] == "32768", agent_environment
+        assert agent_environment["file_read_tokens"] == "4096", agent_environment
+        assert agent_environment["mcp_output_tokens"] == "4096", agent_environment
+        assert agent_environment["bash_output_characters"] == "16384", agent_environment
         ui.click("agent-access-menu")
         ui.click("agent-acp-option-mode")
         ui.control("agent-acp-choice-mode-auto", enabled=False)

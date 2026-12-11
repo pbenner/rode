@@ -517,7 +517,8 @@ impl EditorApp {
                     self.models.draft.colibri_thinking.label(),
                 );
                 ui.small("On asks the model to reason before answering. Model support varies; thinking-only models may keep reasoning when Off is requested.");
-                ui.small("Server default follows the chat client and Colibri defaults. Thinking and the final answer share Output tokens.");
+                ui.small("Server default may leave reasoning off, including with Qwen3. Claude effort levels such as xhigh do not enable Colibri thinking; choose On to request it.");
+                ui.small("Thinking and the final answer share Output tokens.");
             }
             ui.horizontal_wrapped(|ui| {
                 ui.label("Context tokens");
