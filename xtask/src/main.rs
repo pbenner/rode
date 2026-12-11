@@ -42,7 +42,11 @@ impl Workspace {
 
     fn cargo(&self) -> Command {
         let mut command = Command::new(&self.cargo);
-        command.current_dir(&self.root);
+        // Reuse the workspace's selected Cargo and inherited toolchain. The
+        // parent's rustup provenance is not a new implicit choice by this child.
+        command
+            .current_dir(&self.root)
+            .env_remove("RUSTUP_TOOLCHAIN_SOURCE");
         command
     }
 
@@ -109,4 +113,68 @@ fn main() -> Result<()> {
         bail!("Unknown task: {}\n{HELP}", task.to_string_lossy());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_cargo_keeps_toolchain_but_drops_parent_provenance() {
+        const MODE: &str = "RODE_XTASK_CARGO_ENV_TEST";
+        const TEST: &str = "tests::nested_cargo_keeps_toolchain_but_drops_parent_provenance";
+        const ACK: &str = "RODE_XTASK_CARGO_ENV_VERIFIED";
+        let executable = env::current_exe().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut command = match env::var(MODE).as_deref() {
+            Ok("cargo") => {
+                assert_eq!(
+                    env::var("RUSTUP_TOOLCHAIN").unwrap(),
+                    "selected-workspace-toolchain"
+                );
+                assert!(env::var_os("RUSTUP_TOOLCHAIN_SOURCE").is_none());
+                println!("{ACK}");
+                return;
+            }
+            Ok("parent") => {
+                assert_eq!(
+                    env::var("RUSTUP_TOOLCHAIN_SOURCE").unwrap(),
+                    "toolchain-file"
+                );
+                Workspace {
+                    root: root.path().into(),
+                    cargo: executable.into(),
+                    rustup: "unused-rustup".into(),
+                }
+                .cargo()
+            }
+            _ => {
+                let mut command = Command::new(executable);
+                command
+                    .env("RUSTUP_TOOLCHAIN", "selected-workspace-toolchain")
+                    .env("RUSTUP_TOOLCHAIN_SOURCE", "toolchain-file");
+                command
+            }
+        };
+        let child = if env::var(MODE).as_deref() == Ok("parent") {
+            "cargo"
+        } else {
+            "parent"
+        };
+        let output = command
+            .args(["--exact", TEST, "--nocapture"])
+            .env(MODE, child)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // A stale test name can exit successfully after running zero tests.
+        // Require the innermost probe to acknowledge its environment checks.
+        assert!(String::from_utf8_lossy(&output.stdout).contains(ACK));
+        println!("{ACK}");
+    }
 }
