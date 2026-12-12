@@ -431,6 +431,7 @@ impl Document {
         images: &Arc<markdown::Images>,
         shutdowns: &notebook_view::Shutdowns,
     ) {
+        let same_codec = self.notebook_codec == response.notebook_codec;
         self.notebook_codec = response.notebook_codec.take();
         // A host read selects exactly one representation. Reloading a paged/image
         // view keeps its navigation state; changing kinds drops the old owner.
@@ -449,16 +450,18 @@ impl Document {
                 self.view = Representation::Image(Box::new(image_view::ImageView::new(loaded)));
             }
         } else if let Some(result) = response.notebook.take() {
-            self.view = result.map_or_else(
-                |_| Representation::default(),
-                |book| {
-                    Representation::Notebook(Some(Box::new(notebook_view::View::new(
-                        book,
-                        images.clone(),
-                        shutdowns.clone(),
-                    ))))
+            match result {
+                Ok(book) => self.install_notebook(
+                    book,
+                    images,
+                    shutdowns,
+                    notebook_view::Replacement::Reloaded,
+                ),
+                Err(error) => match self.notebook_mut().filter(|_| same_codec) {
+                    Some(view) => view.reload_failed(error),
+                    None => self.view = Representation::default(),
                 },
-            );
+            }
         } else if !matches!(self.view, Representation::Source(_)) {
             self.view = Representation::default();
         }

@@ -27,7 +27,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod connection;
 mod host;
+pub(crate) use connection::ConnectionId;
 #[cfg(unix)]
 mod native;
 pub use host::Host;

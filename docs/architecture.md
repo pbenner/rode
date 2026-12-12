@@ -135,13 +135,17 @@ execution use that same owner. Encrypted-project form drafts are separate from
 lease ownership, and lock phases retain their continuation until unmount is acknowledged.
 Session dispatch consumes an authenticated connection; PTY creation and idle
 shutdown retain their shared synchronization. Notebook kernel sessions own
-attachment and restart state, while the window shutdown registry outlives closed views.
+attachment, execution settings and restart state across parsed-content replacement.
+Only presentation caches are rebuilt. The window shutdown registry retains kernels
+through failures and closed tabs; sessions observe its shared progress rather than
+maintaining a separate failure state. Retries keep replacement kernels blocked until
+termination is confirmed and never revive a failed restart.
 A GUI attachment can disappear without stranding a retained job's controller.
 This removes a tmux/screen prerequisite but requires helper deployment and an
 explicit protocol and lifetime contract.
 
-Every kernel stop retains an acknowledgement barrier before another kernel can
-start, including when JSON reparsing replaces its view. Model runtimes retain
+Every kernel stop retains an acknowledgement barrier before that notebook can
+start a replacement, including when its content is reparsed or reloaded. Model runtimes retain
 the originating preset scope so profile editing after reconnect cannot overwrite
 an identically named preset in another scope. This metadata grants no access.
 

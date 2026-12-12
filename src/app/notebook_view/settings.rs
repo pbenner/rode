@@ -311,10 +311,10 @@ impl EditorApp {
                                 if let Some(path) = &self.documents[index].path {
                                     match view.session.execution_plan(&project) {
                                         Ok(plan) => self.find_notebook_runtime(path.clone(), crate::sessions::fingerprint(&plan), ctx),
-                                        Err(error) => view.error = error.to_string(),
+                                        Err(error) => view.render.error = error.to_string(),
                                     }
                                 } else {
-                                    view.error =
+                                    view.render.error =
                                         "Save this notebook before reattaching a kernel".into();
                                 }
                             }
@@ -373,7 +373,7 @@ impl EditorApp {
                 .session
                 .set_persistent(!on, self.documents[index].path.is_some())
         {
-            view.error = error.to_string();
+            view.render.error = error.to_string();
         }
     }
 

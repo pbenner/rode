@@ -483,6 +483,24 @@ impl Client {
         self.persistence_change = Some(persistent);
         Ok(())
     }
+    /// Refresh only a failed shutdown's authenticated transport, retaining its original
+    /// project, policy and runtime identity. Other destinations are never substitutes.
+    pub(crate) fn recover_shutdown(&mut self, remote: &ssh::Remote) -> bool {
+        if !self.offline() {
+            return false;
+        }
+        let Some(previous) = &self.remote else {
+            return false;
+        };
+        if previous.socket == remote.socket
+            || ssh::ConnectionId::for_profile(&previous.profile)
+                != ssh::ConnectionId::for_profile(&remote.profile)
+        {
+            return false;
+        }
+        self.remote = Some(remote.clone());
+        true
+    }
     /// Explicit end always stops the host computation; ordinary Drop only detaches.
     pub fn end(&mut self) {
         if matches!(self.lifecycle, Lifecycle::Ending(_) | Lifecycle::Ended) {
@@ -548,5 +566,73 @@ impl Drop for Client {
         {
             self.end();
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_recovery_reuses_only_the_same_destination_and_keeps_captured_authority() {
+        let previous = ssh::Remote {
+            profile: ssh::Profile {
+                host: "original-host".into(),
+                user: "user".into(),
+                root: "/project".into(),
+                ..Default::default()
+            },
+            socket: "/old/socket".into(),
+            native: Arc::default(),
+        };
+        let plan = sandbox::Plan {
+            root: "/captured/root".into(),
+            prefix: vec!["original-sandbox".into()],
+            ..Default::default()
+        };
+        let mut client = Client::new(
+            plan.clone(),
+            Some(previous.clone()),
+            Identity {
+                id: "original-id".into(),
+                policy: "original-policy".into(),
+            },
+            true,
+            Lifecycle::Offline,
+            None,
+            Arc::new(|| {}),
+        );
+        assert!(!client.recover_shutdown(&previous));
+        for field in ["host", "user", "port", "root", "identity", "config", "jump"] {
+            let mut successor = previous.clone();
+            successor.socket = "/new/socket".into();
+            let profile = &mut successor.profile;
+            match field {
+                "host" => profile.host = "other-host".into(),
+                "user" => profile.user = "other-user".into(),
+                "port" => profile.port = "2222".into(),
+                "root" => profile.root = "/other/project".into(),
+                "identity" => profile.identity = "/other/key".into(),
+                "config" => profile.config = "/other/config".into(),
+                "jump" => profile.jump = "other-jump".into(),
+                _ => unreachable!(),
+            }
+            assert!(
+                !client.recover_shutdown(&successor),
+                "Recovery replaced {field}"
+            );
+            assert_eq!(client.remote.as_ref().unwrap().socket, previous.socket);
+        }
+        let mut successor = previous.clone();
+        successor.socket = "/new/socket".into();
+        successor.profile.backend = ssh::Backend::OpenSsh;
+        assert!(client.recover_shutdown(&successor));
+        assert_eq!(client.remote.as_ref().unwrap().socket, successor.socket);
+        assert_eq!(client.plan.root, plan.root);
+        assert_eq!(client.plan.prefix, plan.prefix);
+        assert_eq!(client.identity.id, "original-id");
+        assert_eq!(client.identity.policy, "original-policy");
+        client.lifecycle = Lifecycle::Ended;
+        assert!(!client.recover_shutdown(&previous));
     }
 }

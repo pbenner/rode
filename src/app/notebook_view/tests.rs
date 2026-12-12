@@ -3,6 +3,177 @@
 use super::*;
 
 #[test]
+fn rollback_retains_execution_choices_and_resets_content_derived_state() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx);
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.new_notebook();
+    let doc = &mut app.documents[0];
+    let source = doc.text.clone();
+    let version = doc.version();
+    let mut view = doc.take_notebook().unwrap();
+    let execution = Execution {
+        target: None,
+        sandboxed: false,
+    };
+    view.set_execution(execution.clone());
+    view.session.kernel_name = "selected-kernel".into();
+    view.session.set_persistent(true, true).unwrap();
+    let cell = Cell::new("code");
+    let uid = cell.uid;
+    view.book.cells.push(cell);
+    view.render.active = uid;
+    view.render.focus = Some(uid);
+    view.render.selection = Some((uid, 0, 0));
+    let old_sender = view.render.tx.clone();
+
+    // Inject at the serialization-failure boundary without exhausting memory or corrupting files.
+    view.rollback(doc, "Synthetic serialization failure".into());
+
+    assert_eq!(doc.text, source);
+    assert_eq!(doc.version(), version);
+    assert_eq!(view.book.serialize().unwrap(), source);
+    assert_eq!(view.render.active, view.book.cells[0].uid);
+    assert_eq!(view.render.focus, Some(view.render.active));
+    assert!(view.render.selection.is_none());
+    assert_eq!(view.render.error, "Synthetic serialization failure");
+    assert_eq!(view.session.kernel_name, "selected-kernel");
+    assert!(view.session.effective_persistent());
+    assert!(view.execution(&sandbox::Plan::default()) == execution);
+    assert!(
+        old_sender
+            .send(PictureResult {
+                target: Target::Output {
+                    uid,
+                    generation: 0,
+                    index: 0
+                },
+                result: Err("obsolete".into()),
+            })
+            .is_err()
+    );
+    doc.restore_notebook(view);
+}
+
+#[test]
+fn malformed_host_reload_keeps_native_notebook_preferences_until_source_is_fixed() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx);
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.new_notebook();
+    let doc = &mut app.documents[0];
+    let view = doc.notebook_mut().unwrap();
+    let execution = Execution {
+        target: Some(crate::slurm::Target {
+            id: "42".into(),
+            name: "selected-allocation".into(),
+            queue: "squeue".into(),
+            runner: "srun".into(),
+        }),
+        sandboxed: false,
+    };
+    view.set_execution(execution.clone());
+    view.session.set_persistent(true, true).unwrap();
+    view.session.kernel_name = "selected-kernel".into();
+    let repaired = view.book.serialize().unwrap();
+    let response = crate::files::Response {
+        path: "/project/demo.ipynb".into(),
+        text: "{broken JSON".into(),
+        revision: "invalid-revision".into(),
+        notebook: Some(Err("Invalid notebook JSON".into())),
+        ..Default::default()
+    };
+    doc.reload(response, &app.markdown_images, &app.notebook_shutdowns);
+    assert_eq!(doc.text, "{broken JSON");
+    assert!(doc.source_visible());
+    assert_eq!(
+        doc.notebook().unwrap().render.error,
+        "Invalid notebook JSON"
+    );
+
+    doc.reload(
+        crate::files::Response {
+            path: "/project/demo.ipynb".into(),
+            text: repaired.clone(),
+            revision: crate::files::digest(repaired.as_bytes()),
+            notebook: Some(Ok(Notebook::parse(&repaired).unwrap())),
+            ..Default::default()
+        },
+        &app.markdown_images,
+        &app.notebook_shutdowns,
+    );
+    let view = doc.notebook().unwrap();
+    assert!(!view.source_mode());
+    assert!(view.render.error.is_empty());
+    assert!(view.execution(&sandbox::Plan::default()) == execution);
+    assert_eq!(view.session.kernel_name, "selected-kernel");
+    assert!(view.session.effective_persistent());
+}
+
+#[test]
+fn json_reparsing_preserves_execution_preferences_and_accepts_explicit_kernel_edits() {
+    for edit_kernel in [false, true] {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        let project = sandbox::Plan {
+            root: "/project".into(),
+            active: true,
+            requested: true,
+            ..Default::default()
+        };
+        app.workspace.set_fixture(Some(Workspace {
+            root: project.root.clone(),
+            remote: None,
+            connected: true,
+            ready: true,
+            plan: project.clone(),
+            sandbox_options: Default::default(),
+        }));
+        app.new_notebook();
+        let selected = Execution {
+            target: Some(crate::slurm::Target {
+                id: "42".into(),
+                name: "saved-allocation".into(),
+                queue: "squeue".into(),
+                runner: "srun".into(),
+            }),
+            sandboxed: false,
+        };
+        let view = app.documents[0].notebook_mut().unwrap();
+        view.set_execution(selected.clone());
+        view.session.set_persistent(true, true).unwrap();
+        view.session.kernel_name = "python-custom".into();
+        view.book.set_kernel("python-custom").unwrap();
+        let raw = view.book.serialize().unwrap();
+        app.documents[0].set_source(raw);
+        app.toggle_notebook_source(&ctx);
+        let (id, version) = (app.documents[0].id, app.documents[0].version());
+        app.notebook_parsed(id, version, Err("Invalid JSON".into()), &ctx);
+        assert!(app.documents[0].notebook().unwrap().source_mode());
+        let mut book = Notebook::parse(&app.documents[0].text).unwrap();
+        if edit_kernel {
+            book.set_kernel("python-other").unwrap();
+        }
+        app.documents[0].set_source(book.serialize().unwrap());
+        let version = app.documents[0].version();
+        app.notebook_parsed(id, version, Ok(book), &ctx);
+        let view = app.documents[0].notebook().unwrap();
+        assert!(!view.render.source_mode);
+        assert!(view.execution(&project) == selected);
+        assert!(view.session.effective_persistent());
+        assert_eq!(
+            view.session.kernel_name,
+            if edit_kernel {
+                "python-other"
+            } else {
+                "python-custom"
+            }
+        );
+    }
+}
+
+#[test]
 fn kernel_mode_defaults_to_actual_project_policy_and_explicit_sandbox_never_falls_back() {
     let mut view = View::new(
         Notebook::default(),
@@ -56,7 +227,7 @@ fn next_cell_focus_survives_old_output_shrinking_before_it_is_rendered() {
     app.new_notebook();
     let document = app.documents[0].id;
     let view = app.documents[0].notebook_mut().unwrap();
-    let first = view.active;
+    let first = view.render.active;
     view.book
         .apply_output(
             first,
@@ -87,15 +258,15 @@ fn next_cell_focus_survives_old_output_shrinking_before_it_is_rendered() {
     frame(&mut app);
     frame(&mut app);
     let view = app.documents[0].notebook_mut().unwrap();
-    assert!(view.cells[&first].height > 5000.);
+    assert!(view.render.cells[&first].height > 5000.);
     view.focus_next_cell();
     view.book.cells[0].clear_outputs();
     for _ in 0..4 {
         frame(&mut app);
     }
     let view = app.documents[0].notebook().unwrap();
-    assert_eq!(view.active, target);
-    assert_eq!(view.focus, None);
+    assert_eq!(view.render.active, target);
+    assert_eq!(view.render.focus, None);
     assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new((
         "notebook-source",
         document,
@@ -113,7 +284,7 @@ fn rejected_source_edit_with_shift_enter_keeps_source_and_focus_in_place() {
     view.book.cells[0].change_kind("raw");
     view.book.cells[0].set_source("keep this source".into());
     view.book.cells.push(Cell::new("code"));
-    let first = view.active;
+    let first = view.render.active;
     let before = view.book.serialize().unwrap();
     let frame = |app: &mut EditorApp, events| {
         ctx.run(
@@ -145,9 +316,9 @@ fn rejected_source_edit_with_shift_enter_keeps_source_and_focus_in_place() {
         ],
     );
     let view = app.documents[0].notebook().unwrap();
-    assert_eq!(view.active, first);
+    assert_eq!(view.render.active, first);
     assert_eq!(view.book.serialize().unwrap(), before);
-    assert_eq!(view.error, "Cell source exceeds 256 KiB.");
+    assert_eq!(view.render.error, "Cell source exceeds 256 KiB.");
     assert!(view.session.kernel().is_none());
 }
 
@@ -161,7 +332,7 @@ fn shift_enter_renders_and_focuses_the_next_cell_even_beyond_the_viewport() {
     view.book.cells[0].change_kind("markdown");
     view.book.cells[0].set_source("# First section".into());
     let first = view.book.cells[0].uid;
-    view.cells.entry(first).or_default().previewing = false;
+    view.render.cells.entry(first).or_default().previewing = false;
     let mut raw = Cell::new("raw");
     raw.set_source("Raw line\n".repeat(100));
     let middle = raw.uid;
@@ -202,19 +373,19 @@ fn shift_enter_renders_and_focuses_the_next_cell_even_beyond_the_viewport() {
         frame(&mut app, vec![]);
         frame(&mut app, vec![]);
         let view = app.documents[0].notebook().unwrap();
-        assert_eq!(view.active, expected);
+        assert_eq!(view.render.active, expected);
         assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new((
             "notebook-source",
             document,
             expected
         )))));
-        assert!(!view.cells[&expected].previewing);
+        assert!(!view.render.cells[&expected].previewing);
     }
     frame(&mut app, enter(egui::Modifiers::SHIFT));
     frame(&mut app, vec![]);
     let view = app.documents[0].notebook().unwrap();
-    assert_eq!(view.active, final_uid);
-    assert!(view.cells[&first].previewing && view.cells[&final_uid].previewing);
+    assert_eq!(view.render.active, final_uid);
+    assert!(view.render.cells[&first].previewing && view.render.cells[&final_uid].previewing);
     assert!(
         view.session.kernel().is_none(),
         "Markdown/raw traversal must not start a kernel"
@@ -229,7 +400,7 @@ fn output_paging_keeps_all_saved_records_and_reveals_the_rest_on_request() {
     let mut app = EditorApp::new(&cc, Startup::default());
     app.new_notebook();
     let view = app.documents[0].notebook_mut().unwrap();
-    view.focus = None;
+    view.render.focus = None;
     let uid = view.book.cells[0].uid;
     for row in 0..80 {
         view.book
@@ -273,7 +444,7 @@ fn output_paging_keeps_all_saved_records_and_reveals_the_rest_on_request() {
         })
         .expect("More outputs must be reachable");
     assert_eq!(
-        app.documents[0].notebook().unwrap().cells[&uid].output_limit,
+        app.documents[0].notebook().unwrap().render.cells[&uid].output_limit,
         64
     );
     let point = more.pos + more.galley.size() / 2.;
@@ -296,7 +467,7 @@ fn output_paging_keeps_all_saved_records_and_reveals_the_rest_on_request() {
         egui::Shape::Text(text) if text.galley.text() == "Output row 79"
     )));
     let view = app.documents[0].notebook().unwrap();
-    assert_eq!(view.cells[&uid].output_limit, 128);
+    assert_eq!(view.render.cells[&uid].output_limit, 128);
     assert_eq!(view.book.serialize().unwrap(), before);
 }
 
@@ -320,7 +491,7 @@ fn markdown_previews_are_compact_and_keep_html_source_through_editing() {
                 let source = "## A section\n\n<p>A short <strong>HTML paragraph</strong>.</p>";
                 view.book.cells[0].change_kind("markdown");
                 view.book.cells[0].set_source(source.into());
-                view.focus = None;
+                view.render.focus = None;
                 let uid = view.book.cells[0].uid;
                 let mut next = Cell::new("code");
                 next.set_source("answer = 42".into());
@@ -347,9 +518,9 @@ fn markdown_previews_are_compact_and_keep_html_source_through_editing() {
                 let output = frame(&mut app, vec![]);
                 let view = app.documents[0].notebook().unwrap();
                 assert!(
-                    view.cells[&uid].height < 125.,
+                    view.render.cells[&uid].height < 125.,
                     "{theme}/{width}/{scale}: {}",
-                    view.cells[&uid].height
+                    view.render.cells[&uid].height
                 );
                 assert_eq!(view.book.cells[0].source, source);
                 assert_eq!(view.book.serialize().unwrap(), original);
@@ -416,7 +587,7 @@ fn markdown_previews_are_compact_and_keep_html_source_through_editing() {
                     );
                 }
                 let view = app.documents[0].notebook().unwrap();
-                assert!(!view.cells[&uid].previewing);
+                assert!(!view.render.cells[&uid].previewing);
                 assert_eq!(view.book.cells[0].source, source);
                 assert_eq!(view.book.serialize().unwrap(), original);
             }
@@ -444,8 +615,8 @@ fn cell_sources_expand_to_fit_and_wheel_scrolls_the_notebook() {
         cell.change_kind(kind);
         cell.set_source(source.clone());
         let uid = cell.uid;
-        view.cells.entry(uid).or_default().previewing = false;
-        view.focus = None;
+        view.render.cells.entry(uid).or_default().previewing = false;
+        view.render.focus = None;
         let mut next = Cell::new("code");
         next.set_source("next_cell = True".into());
         view.book.cells.push(next);
@@ -478,7 +649,7 @@ fn cell_sources_expand_to_fit_and_wheel_scrolls_the_notebook() {
             })
             .expect("cell source was rendered");
         assert!(source_text.galley.size().y > 320.);
-        let height = app.documents[0].notebook().unwrap().cells[&uid].height;
+        let height = app.documents[0].notebook().unwrap().render.cells[&uid].height;
         assert!(
             height >= source_text.galley.size().y,
             "{kind} cell clips its source: cell={height}, text={}",
@@ -515,11 +686,11 @@ fn cell_sources_expand_to_fit_and_wheel_scrolls_the_notebook() {
 
         let view = app.documents[0].notebook_mut().unwrap();
         view.book.cells[0].set_source("short source".into());
-        view.reveal = true;
+        view.render.reveal = true;
         frame(&mut app, vec![]);
         frame(&mut app, vec![]);
         assert!(
-            app.documents[0].notebook().unwrap().cells[&uid].height < 320.,
+            app.documents[0].notebook().unwrap().render.cells[&uid].height < 320.,
             "Shortened {kind} cell did not shrink"
         );
     }
@@ -552,7 +723,7 @@ fn a_disconnected_notebook_cannot_start_a_local_kernel_or_read_external_images()
     let mut app = EditorApp::new(&cc, Startup::default());
     app.new_notebook();
     app.documents[0].fixture_content().path = Some("/remote/work.ipynb".into());
-    let first = app.documents[0].notebook().unwrap().active;
+    let first = app.documents[0].notebook().unwrap().render.active;
     app.documents[0]
         .notebook_mut()
         .unwrap()
@@ -572,7 +743,7 @@ fn a_disconnected_notebook_cannot_start_a_local_kernel_or_read_external_images()
             .is_none()
     );
     assert_eq!(
-        app.documents[0].notebook().unwrap().active,
+        app.documents[0].notebook().unwrap().render.active,
         first,
         "Rejected execution must not advance"
     );
@@ -598,7 +769,7 @@ fn a_disconnected_notebook_cannot_start_a_local_kernel_or_read_external_images()
         }],
         &ctx,
     );
-    let result = view.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let result = view.render.rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(
         result
             .result
@@ -616,12 +787,15 @@ fn clearing_outputs_forgets_display_targets_only_for_that_cell() {
         Shutdowns::default(),
     );
     let uid = view.book.cells[0].uid;
-    view.display_ids.insert("clear".into(), vec![(uid, 0, 0)]);
-    view.display_ids
+    view.render
+        .display_ids
+        .insert("clear".into(), vec![(uid, 0, 0)]);
+    view.render
+        .display_ids
         .insert("other".into(), vec![(uid + 100, 0, 0)]);
     view.drop_displays(uid);
-    assert!(!view.display_ids.contains_key("clear"));
-    assert!(view.display_ids.contains_key("other"));
+    assert!(!view.render.display_ids.contains_key("clear"));
+    assert!(view.render.display_ids.contains_key("other"));
 }
 #[test]
 fn kernel_startup_failure_preserves_saved_outputs_and_a_clean_buffer() {
@@ -641,7 +815,7 @@ fn kernel_startup_failure_preserves_saved_outputs_and_a_clean_buffer() {
     app.documents[0].fixture_content().text = text.clone();
     app.documents[0].fixture_content().saved_text = text.clone();
     app.documents[0].set_dirty_fixture(false);
-    app.documents[0].replace_notebook(View::new(
+    app.documents[0].set_notebook_fixture(View::new(
         book,
         app.markdown_images.clone(),
         app.notebook_shutdowns.clone(),
@@ -671,7 +845,7 @@ fn kernel_startup_failure_preserves_saved_outputs_and_a_clean_buffer() {
     }));
     app.run_notebook(true, &ctx);
     let start = Instant::now();
-    while app.documents[0].notebook().unwrap().error.is_empty() {
+    while app.documents[0].notebook().unwrap().render.error.is_empty() {
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(10));
         app.poll_notebooks(&ctx);
@@ -714,7 +888,7 @@ fn missing_slurm_target_preserves_outputs_and_never_starts_a_host_kernel() {
         target: Some(target.clone()),
         sandboxed: false,
     });
-    app.documents[0].replace_notebook(view);
+    app.documents[0].set_notebook_fixture(view);
     app.workspace.set_fixture(Some(Workspace {
         root: root.path().to_string_lossy().into(),
         remote: None,
@@ -740,7 +914,7 @@ fn missing_slurm_target_preserves_outputs_and_never_starts_a_host_kernel() {
     }));
     app.run_notebook(true, &ctx);
     let start = Instant::now();
-    while app.documents[0].notebook().unwrap().error.is_empty() {
+    while app.documents[0].notebook().unwrap().render.error.is_empty() {
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(10));
         app.poll_notebooks(&ctx);
@@ -749,15 +923,15 @@ fn missing_slurm_target_preserves_outputs_and_never_starts_a_host_kernel() {
     assert!(view.session.kernel().is_none());
     assert_eq!(view.session.execution_target, Some(target));
     assert!(
-        view.error.contains("no longer your running job"),
+        view.render.error.contains("no longer your running job"),
         "{}",
-        view.error
+        view.render.error
     );
     view.set_execution(Execution {
         target: None,
         sandboxed: false,
     });
-    assert!(view.error.is_empty());
+    assert!(view.render.error.is_empty());
     assert!(!view.uses_slurm());
     assert_eq!(app.documents[0].text, text);
     assert!(!app.documents[0].dirty());
@@ -772,7 +946,7 @@ fn enter_in_notebook_find_reveals_and_selects_a_matching_cell() {
     let book = Notebook::parse(include_str!("../../../tests/fixtures/notebook.ipynb")).unwrap();
     let expected = book.cells[1].uid;
     app.documents[0].fixture_content().text = book.serialize().unwrap();
-    app.documents[0].replace_notebook(View::new(
+    app.documents[0].set_notebook_fixture(View::new(
         book,
         app.markdown_images.clone(),
         app.notebook_shutdowns.clone(),
@@ -806,7 +980,7 @@ fn enter_in_notebook_find_reveals_and_selects_a_matching_cell() {
             modifiers: Default::default(),
         }],
     );
-    assert_eq!(app.documents[0].notebook().unwrap().active, expected);
+    assert_eq!(app.documents[0].notebook().unwrap().render.active, expected);
 }
 
 #[test]
@@ -824,9 +998,9 @@ fn unchanged_notebook_reload_keeps_view_state_and_source_identity() {
     };
     docs.open(response.clone(), &images, &shutdowns);
     let doc = docs.active_mut().unwrap();
-    doc.notebook_mut().unwrap().error = "retained view state".into();
+    doc.notebook_mut().unwrap().render.error = "retained view state".into();
     doc.reload(response, &images, &shutdowns);
-    assert_eq!(doc.notebook().unwrap().error, "retained view state");
+    assert_eq!(doc.notebook().unwrap().render.error, "retained view state");
     assert_eq!(doc.version(), 0);
 }
 
@@ -854,7 +1028,7 @@ fn toolbar_is_compact_and_expanded_settings_leave_a_separated_cell_viewport() {
                     "Research kernel with a deliberately long display name ".repeat(10);
                 let mut closed_height = 0.;
                 for expanded in [false, true] {
-                    view.settings_open = expanded;
+                    view.render.settings_open = expanded;
                     for _ in 0..3 {
                         let mut body = egui::Rect::NOTHING;
                         let mut top = 0.;

@@ -29,13 +29,13 @@ impl EditorApp {
         let copying_image = self.notebook_clipboard.busy();
         let mut changed = false;
         let mut link = None;
-        let focus = if view.source_mode {
+        let focus = if view.render.source_mode {
             false
         } else {
             self.take_editor_focus(ui, ctx).is_some()
         };
         if focus {
-            view.focus = Some(view.active);
+            view.render.focus = Some(view.render.active);
         }
         let id = self.documents[index].id;
         let path = self.documents[index]
@@ -43,29 +43,39 @@ impl EditorApp {
             .clone()
             .unwrap_or_else(|| self.join_root("untitled.ipynb"));
         let mut action = self.notebook_toolbar(ui, ctx, index, &mut view);
-        if !view.source_mode {
+        if !view.render.source_mode {
             let mut visible = HashSet::new();
             // Cached heights can shrink when execution clears old output.
             // Keep revealing a pending source target until it actually renders.
             // Reading Markdown has no source editor, so its initial focus intent
             // must not continually reset ordinary scrolling.
-            let pending_focus = view.focus.and_then(|uid| {
+            let pending_focus = view.render.focus.and_then(|uid| {
                 view.book.cells.iter().position(|cell| {
                     cell.uid == uid
                         && (cell.kind() != "markdown"
-                            || view.cells.get(&uid).is_some_and(|state| !state.previewing))
+                            || view
+                                .render
+                                .cells
+                                .get(&uid)
+                                .is_some_and(|state| !state.previewing))
                 })
             });
             if pending_focus.is_some() {
                 ctx.request_repaint();
             }
             let reveal =
-                pending_focus.or_else(|| view.reveal.then(|| view.active_index()).flatten());
-            view.reveal = false;
+                pending_focus.or_else(|| view.render.reveal.then(|| view.active_index()).flatten());
+            view.render.reveal = false;
             let scroll_offset = reveal.map(|at| {
                 view.book.cells[..at]
                     .iter()
-                    .map(|c| view.cells.get(&c.uid).map(|c| c.height).unwrap_or(150.))
+                    .map(|c| {
+                        view.render
+                            .cells
+                            .get(&c.uid)
+                            .map(|c| c.height)
+                            .unwrap_or(150.)
+                    })
                     .sum::<f32>()
             });
             let mut scroll = egui::ScrollArea::vertical()
@@ -75,8 +85,8 @@ impl EditorApp {
                 scroll = scroll.vertical_scroll_offset(y).animated(false);
             }
             let themes = &self.themes;
-            let focus_cell = view.focus;
-            let selection = view.selection;
+            let focus_cell = view.render.focus;
+            let selection = view.render.selection;
             let running_uid = view.session.kernel().and_then(Kernel::running_uid);
             scroll.show_viewport(ui, |ui, viewport| {
                 ui.spacing_mut().item_spacing.y = 0.;
@@ -84,7 +94,7 @@ impl EditorApp {
                 let cell_count = view.book.cells.len();
                 for at in 0..cell_count {
                     let uid = view.book.cells[at].uid;
-                    let height = view.cells.entry(uid).or_default().height;
+                    let height = view.render.cells.entry(uid).or_default().height;
                     if y + height < viewport.top() - 60. || y > viewport.bottom() + 60. {
                         ui.add_space(height);
                         y += height;
@@ -92,10 +102,10 @@ impl EditorApp {
                     }
                     visible.insert(uid);
                     let top = ui.cursor().top();
-                    let active = view.active == uid;
+                    let active = view.render.active == uid;
                     let running = running_uid == Some(uid);
                     let cell = &mut view.book.cells[at];
-                    let state = view.cells.get_mut(&uid).unwrap();
+                    let state = view.render.cells.get_mut(&uid).unwrap();
                     let reading = cell.kind() == "markdown" && state.previewing;
                     let frame = egui::Frame::new()
                         .fill(if reading { palette.background } else if active || running { palette.raised } else { palette.panel })
@@ -109,8 +119,8 @@ impl EditorApp {
                                 if ui.add(crate::keyboard::Button::new(format!("Cell {}", at + 1))
                                     .selected(active).frame(false).min_size(egui::vec2(52., 28.))).clicked()
                                 {
-                                    view.active = uid;
-                                    view.focus = Some(uid);
+                                    view.render.active = uid;
+                                    view.render.focus = Some(uid);
                                 }
                                 let mut kind = cell.kind().to_owned();
                                 crate::keyboard::ComboBox::new("kind", "Cell type").width(108.).selected_text(&kind)
@@ -125,7 +135,7 @@ impl EditorApp {
                                         IconButton::new(Icon::Play, "Run").min_size(egui::vec2(68., 28.)))
                                         .on_hover_text("Run cell").clicked()
                                     {
-                                        view.active = uid;
+                                        view.render.active = uid;
                                         action = Some(Action::Run(false));
                                     }
                                 } else if cell.kind() == "markdown" {
@@ -133,8 +143,8 @@ impl EditorApp {
                                         .min_size(egui::vec2(68., 28.))).clicked()
                                     {
                                         state.previewing = !state.previewing;
-                                        view.active = uid;
-                                        view.focus = Some(uid);
+                                        view.render.active = uid;
+                                        view.render.focus = Some(uid);
                                     }
                                 } else {
                                     ui.allocate_space(egui::vec2(68., 28.));
@@ -168,8 +178,8 @@ impl EditorApp {
                                 false
                             };
                             if edit {
-                                view.active = uid;
-                                view.focus = Some(uid);
+                                view.render.active = uid;
+                                view.render.focus = Some(uid);
                                 state.previewing = false;
                             }
                             ui.add_space(if reading { 2. } else { 8. });
@@ -208,9 +218,9 @@ impl EditorApp {
                                     .map(|(_, start, end)| (start, end));
                                 let edit = source::Editor { themes, document: id, font_size, palette }
                                     .show(ui, cell, language, focus_cell == Some(uid), selected);
-                                if selected.is_some() { view.selection = None; }
-                                if focus_cell == Some(uid) { view.focus = None; }
-                                if edit.focused { view.active = uid; }
+                                if selected.is_some() { view.render.selection = None; }
+                                if focus_cell == Some(uid) { view.render.focus = None; }
+                                if edit.focused { view.render.active = uid; }
                                 if edit.submitted && edit.error.is_none() {
                                     action = Some(if cell.kind() == "code" {
                                         Action::RunNext
@@ -218,7 +228,7 @@ impl EditorApp {
                                         Action::Advance(at)
                                     });
                                 }
-                                if let Some(error) = edit.error { view.error = error.into(); }
+                                if let Some(error) = edit.error { view.render.error = error.into(); }
                                 changed |= edit.changed;
                             }
                             if cell.kind() == "code" {
@@ -229,15 +239,15 @@ impl EditorApp {
                                     ui.add_space(6.);
                                     if output["data"].get("image/png").is_some() || output["data"].get("image/jpeg").is_some() {
                                         let key = (uid, output_index);
-                                        if view.pictures.get(&key).is_some_and(|cached| !cached.identity.matches(output)) {
-                                            view.pictures.remove(&key);
+                                        if view.render.pictures.get(&key).is_some_and(|cached| !cached.identity.matches(output)) {
+                                            view.render.pictures.remove(&key);
                                         }
-                                        if !view.pictures.contains_key(&key) && view.pictures.len() < 16 {
+                                        if !view.render.pictures.contains_key(&key) && view.render.pictures.len() < 16 {
                                             let Some((data, image_path)) = image_bundle(&output["data"]) else {
                                                 ui.label("Image output exceeds its preview limit or has invalid data; the original is preserved.");
                                                 continue;
                                             };
-                                            view.pictures.insert(key, CachedPicture {
+                                            view.render.pictures.insert(key, CachedPicture {
                                                 identity: output_image::Identity::new(output, cell.outputs_version),
                                                 picture: Picture::Pending,
                                             });
@@ -248,10 +258,10 @@ impl EditorApp {
                                                 cancel: Arc::new(AtomicBool::new(false))
                                             });
                                         }
-                                        match view.pictures.get(&key).map(|cached| &cached.picture) {
+                                        match view.render.pictures.get(&key).map(|cached| &cached.picture) {
                                             Some(Picture::Ready(image)) => {
                                                 let presentation = state.image_views.entry(output_index)
-                                                    .or_insert_with(|| output_image::Presentation::new(view.pictures[&key].identity.clone()));
+                                                    .or_insert_with(|| output_image::Presentation::new(view.render.pictures[&key].identity.clone()));
                                                 // A replacement output gets a fresh menu identity.
                                                 let requested = ui.push_id(("output-image", uid, presentation.identity.generation, output_index), |ui| {
                                                     presentation.show(ui, image, at + 1, uid, output_index, copying_image)
@@ -262,7 +272,7 @@ impl EditorApp {
                                                             output_image::Action::Save => image_export = Some(snapshot),
                                                             output_image::Action::Copy => image_copy = Some(snapshot),
                                                         },
-                                                        Err(error) => view.error = error.to_string(),
+                                                        Err(error) => view.render.error = error.to_string(),
                                                     }
                                                 }
 
@@ -305,12 +315,12 @@ impl EditorApp {
                     y += state.height;
                 }
             });
-            for (uid, state) in &mut view.cells {
+            for (uid, state) in &mut view.render.cells {
                 if !visible.contains(uid) {
                     state.preview = None;
                 }
             }
-            view.pictures.retain(|(uid, index), cached| {
+            view.render.pictures.retain(|(uid, index), cached| {
                 visible.contains(uid)
                     && view
                         .book
@@ -325,21 +335,21 @@ impl EditorApp {
                     Action::Add(kind, at) => {
                         if view.book.cells.len() < notebook::MAX_CELLS {
                             let cell = Cell::new(kind);
-                            view.active = cell.uid;
-                            view.focus = Some(cell.uid);
-                            view.cells.entry(cell.uid).or_default().previewing = false;
+                            view.render.active = cell.uid;
+                            view.render.focus = Some(cell.uid);
+                            view.render.cells.entry(cell.uid).or_default().previewing = false;
                             view.book.cells.insert(at, cell);
-                            view.reveal = true;
+                            view.render.reveal = true;
                             changed = true;
                         } else {
-                            view.error = "Notebook is limited to 1024 cells.".into();
+                            view.render.error = "Notebook is limited to 1024 cells.".into();
                         }
                     }
                     Action::Delete(at) => {
                         let uid = view.book.cells.remove(at).uid;
-                        view.cells.remove(&uid);
+                        view.render.cells.remove(&uid);
                         view.invalidate_pictures(uid);
-                        view.active = view
+                        view.render.active = view
                             .book
                             .cells
                             .get(at)
@@ -367,15 +377,15 @@ impl EditorApp {
                         if let Some(kernel) = view.session.kernel_mut()
                             && let Err(error) = kernel.clear_outputs(cell)
                         {
-                            view.error = error.to_string();
+                            view.render.error = error.to_string();
                         }
                         for (index, cell) in view.book.cells.iter_mut().enumerate() {
                             if at.is_none() || at == Some(index) {
                                 cell.clear_outputs();
                             }
                         }
-                        view.pictures.clear();
-                        view.display_ids.clear();
+                        view.render.pictures.clear();
+                        view.render.display_ids.clear();
                         changed = true;
                     }
                     Action::Kernel => match view.book.set_kernel(&view.session.kernel_name) {
@@ -383,22 +393,26 @@ impl EditorApp {
                             view.stop("Kernel changed · Run to start");
                             changed = true;
                         }
-                        Err(e) => view.error = e.to_string(),
+                        Err(e) => view.render.error = e.to_string(),
                     },
                     Action::Interrupt => {
                         if let Some(kernel) = view.session.kernel_mut()
                             && let Err(e) = kernel.interrupt()
                         {
-                            view.error = e.to_string();
+                            view.render.error = e.to_string();
                         }
                     }
                     Action::Shutdown => {
                         view.stop("Kernel shut down · Run to restart");
                     }
                     Action::Advance(at) => {
-                        view.active = view.book.cells[at].uid;
+                        view.render.active = view.book.cells[at].uid;
                         if view.book.cells[at].kind() == "markdown" {
-                            view.cells.entry(view.active).or_default().previewing = true;
+                            view.render
+                                .cells
+                                .entry(view.render.active)
+                                .or_default()
+                                .previewing = true;
                         }
                         view.focus_next_cell();
                         ctx.request_repaint();
@@ -410,16 +424,16 @@ impl EditorApp {
                 view.sync(&mut self.documents[index]);
             }
         }
-        let source = view.source_mode;
+        let source = view.render.source_mode;
         ui_probe::notebook(
             ctx,
             &view.book,
-            view.session.changing() || view.session.kernel().is_some_and(Kernel::busy),
+            view.session.execution_blocked(),
             source,
             !self.documents[index].dirty() && !self.documents[index].saving,
         );
         self.notebook_picture_jobs(&view, jobs, ctx);
-        self.documents[index].replace_notebook(view);
+        self.documents[index].restore_notebook(view);
         if let Some(snapshot) = image_export {
             self.set_dialog(Dialog::NotebookImage(Box::new(snapshot)));
         }
@@ -431,6 +445,7 @@ impl EditorApp {
             Some(Action::RunNext) => self.run_notebook_next(ctx),
             Some(Action::Restart) => self.restart_notebook(ctx),
             Some(Action::Source) => self.toggle_notebook_source(ctx),
+            Some(Action::RetryShutdown) => self.notebook_shutdowns.retry_failed(),
             _ => {}
         }
         if let Some(link) = link {

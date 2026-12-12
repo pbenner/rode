@@ -1,4 +1,4 @@
-//! Native notebook cells, output caches and disposable kernel-session views.
+//! Native notebook content and execution ownership with disposable render caches.
 //!
 //! Cell identities, source revisions and immutable output values own results and
 //! render caches. Structured edits serialize through ordinary protected source saves; kernel
@@ -82,13 +82,26 @@ impl Default for CellUi {
     }
 }
 
-/// One notebook's structured model, kernel attachment and versioned render caches.
-/// The shared shutdown registry outlives this view when a kernel still needs host cleanup.
+/// Stable notebook owner. Replacing parsed content never replaces execution settings,
+/// attachment lifetime or the observer for window-owned cleanup.
 pub(super) struct View {
-    /// Release the attachment before dropping cell/output buffers; the window
-    /// registry continues to own any unacknowledged shutdown.
+    // Release the attachment before dropping cell/output buffers.
     session: session::Session,
     pub book: Notebook,
+    render: Presentation,
+    images: Arc<markdown::Images>,
+}
+
+/// JSON editing explicitly stops computation; a host reload follows the existing
+/// attachment policy and leaves acknowledged persistent computation on the host.
+pub(in crate::app) enum Replacement {
+    Parsed,
+    Reloaded,
+}
+
+/// Disposable state derived from one parsed notebook. Replacing this also drops
+/// the decode receiver, so results from the previous content cannot reach the new view.
+struct Presentation {
     source_mode: bool,
     settings_open: bool,
     active: u64,
@@ -100,48 +113,80 @@ pub(super) struct View {
     pictures: HashMap<(u64, usize), CachedPicture>,
     display_ids: HashMap<String, Vec<(u64, u64, usize)>>,
     pending_clear: HashMap<u64, u64>,
-    images: Arc<markdown::Images>,
     tx: mpsc::Sender<PictureResult>,
     rx: mpsc::Receiver<PictureResult>,
     reveal: bool,
 }
-impl View {
-    /// Report whether the ordinary text editor currently owns the raw notebook JSON.
-    pub(in crate::app) fn source_mode(&self) -> bool {
-        self.source_mode
-    }
-    /// Create a structured notebook view and focus its first cell; execution starts only on Run.
-    pub fn new(book: Notebook, images: Arc<markdown::Images>, shutdowns: Shutdowns) -> Self {
+impl Presentation {
+    fn new(book: &Notebook) -> Self {
         let active = book.cells.first().map(|c| c.uid).unwrap_or(0);
-        let kernel_name = if book.language() == "python" {
-            "python3".into()
-        } else {
-            book.kernel()
-        };
         let (tx, rx) = mpsc::channel();
         Self {
-            book,
             active,
             focus: Some(active),
             selection: None,
             source_mode: false,
             settings_open: false,
-            session: session::Session::new(kernel_name, shutdowns),
             status: "Kernel stopped · Run a cell to start".into(),
             error: String::new(),
             cells: HashMap::new(),
             pictures: HashMap::new(),
             display_ids: HashMap::new(),
             pending_clear: HashMap::new(),
-            images,
             tx,
             rx,
             reveal: false,
         }
     }
+}
+impl View {
+    /// Report whether the ordinary text editor currently owns the raw notebook JSON.
+    pub(in crate::app) fn source_mode(&self) -> bool {
+        self.render.source_mode
+    }
+    /// Create a notebook owner; execution starts only on Run.
+    pub fn new(book: Notebook, images: Arc<markdown::Images>, shutdowns: Shutdowns) -> Self {
+        let kernel_name = if book.language() == "python" {
+            "python3".into()
+        } else {
+            book.kernel()
+        };
+        Self {
+            render: Presentation::new(&book),
+            book,
+            session: session::Session::new(kernel_name, shutdowns),
+            images,
+        }
+    }
+    /// One replacement boundary for JSON parsing and host reloads. A kernelspec edit
+    /// is authoritative; otherwise the selected interpreter/kernel and execution choices survive.
+    pub(in crate::app) fn replace(&mut self, book: Notebook, reason: Replacement) {
+        match reason {
+            Replacement::Parsed => self.session.stop(),
+            Replacement::Reloaded => {
+                self.session.detach();
+            }
+        }
+        if self.book.kernel() != book.kernel() {
+            self.session.kernel_name = book.kernel();
+        }
+        self.render = Presentation::new(&book);
+        self.book = book;
+    }
+    /// Keep a malformed native notebook editable without replacing its execution owner.
+    /// The original source buffer remains authoritative until parsing succeeds again.
+    pub(in crate::app) fn reload_failed(&mut self, error: String) {
+        self.session.detach();
+        self.render = Presentation::new(&self.book);
+        self.render.source_mode = true;
+        self.render.error = error;
+    }
     /// Resolve the stable active cell UID to its current position after insertions or reordering.
     fn active_index(&self) -> Option<usize> {
-        self.book.cells.iter().position(|c| c.uid == self.active)
+        self.book
+            .cells
+            .iter()
+            .position(|c| c.uid == self.render.active)
     }
     /// Move keyboard editing to the next cell, revealing it even when virtualized.
     /// Keep the last cell selected and leave notebook content/structure untouched.
@@ -149,11 +194,11 @@ impl View {
         if let Some(at) = self.active_index()
             && let Some(next) = self.book.cells.get(at + 1)
         {
-            self.active = next.uid;
-            self.focus = Some(next.uid);
-            self.selection = None;
-            self.cells.entry(next.uid).or_default().previewing = false;
-            self.reveal = true;
+            self.render.active = next.uid;
+            self.render.focus = Some(next.uid);
+            self.render.selection = None;
+            self.render.cells.entry(next.uid).or_default().previewing = false;
+            self.render.reveal = true;
         }
     }
     /// Report a selected compute allocation; this does not imply a kernel is running.
@@ -168,6 +213,9 @@ impl View {
     pub(in crate::app) fn close_pending(&self) -> bool {
         self.session.close_pending()
     }
+    pub(in crate::app) fn reconnect_pending(&self) -> bool {
+        self.session.reconnect_pending()
+    }
     /// Expose the host runtime identity once kernel creation or attachment has established it.
     pub(in crate::app) fn native_id(&self) -> Option<&str> {
         self.session.native_id()
@@ -177,23 +225,23 @@ impl View {
     }
     fn set_execution(&mut self, choice: Execution) {
         self.session.set_execution(choice);
-        self.display_ids.clear();
-        self.pending_clear.clear();
-        self.status = "Execution settings changed · Run a cell to start a new kernel".into();
-        self.error.clear();
+        self.render.display_ids.clear();
+        self.render.pending_clear.clear();
+        self.render.status = "Execution settings changed · Run a cell to start a new kernel".into();
+        self.render.error.clear();
     }
     fn stop(&mut self, reason: &str) {
         self.session.stop();
-        self.status = reason.into();
-        self.display_ids.clear();
-        self.pending_clear.clear();
+        self.render.status = reason.into();
+        self.render.display_ids.clear();
+        self.render.pending_clear.clear();
     }
     fn detach(&mut self, reason: &str) {
         if self.session.detach() {
-            self.status = reason.into();
+            self.render.status = reason.into();
         }
-        self.display_ids.clear();
-        self.pending_clear.clear();
+        self.render.display_ids.clear();
+        self.render.pending_clear.clear();
     }
     /// Typed workspace operations decide lifetime policy; status text is presentation only.
     pub(super) fn leave(&mut self, reason: workspace::LeaveReason) {
@@ -202,15 +250,11 @@ impl View {
         } else {
             self.detach(reason.message());
         }
-        for cell in self.cells.values_mut() {
+        for cell in self.render.cells.values_mut() {
             if let Some(preview) = &mut cell.preview {
                 preview.invalidate();
             }
         }
-    }
-    /// Return the current raw-JSON editing mode for execution guards.
-    fn source(&mut self) -> bool {
-        self.source_mode
     }
     /// Serialize structured edits into the document and advance its source version only on change.
     /// On a size/serialization failure, restore the last parseable source and stop its kernel.
@@ -221,28 +265,33 @@ impl View {
                 true
             }
             Err(error) => {
-                self.error = format!("{error:#}");
-                if let Ok(book) = Notebook::parse(&doc.text) {
-                    self.book = book;
-                    self.cells.clear();
-                    self.pictures.clear();
-                    self.stop("Notebook change exceeded limits");
-                }
+                self.rollback(doc, format!("{error:#}"));
                 false
             }
         }
     }
+    /// Restore the authoritative buffer through the same ownership boundary as parsing.
+    /// Keep the failure visible after resetting presentation and cancel any queued restart.
+    fn rollback(&mut self, doc: &Document, error: String) {
+        if let Ok(book) = Notebook::parse(&doc.text) {
+            self.replace(book, Replacement::Parsed);
+            self.render.status = "Notebook edit reverted".into();
+        } else {
+            self.stop("Notebook change could not be saved to the buffer");
+        }
+        self.render.error = error;
+    }
     /// Forget display-ID update destinations belonging to a removed or reset cell.
     fn drop_displays(&mut self, uid: u64) {
-        self.display_ids.retain(|_, targets| {
+        self.render.display_ids.retain(|_, targets| {
             targets.retain(|(owner, _, _)| *owner != uid);
             !targets.is_empty()
         });
     }
     /// Release cached output textures for one cell after its output identity changes.
     fn invalidate_pictures(&mut self, uid: u64) {
-        self.pictures.retain(|(owner, _), _| *owner != uid);
-        if let Some(state) = self.cells.get_mut(&uid) {
+        self.render.pictures.retain(|(owner, _), _| *owner != uid);
+        if let Some(state) = self.render.cells.get_mut(&uid) {
             state.image_views.clear();
         }
     }
@@ -250,13 +299,13 @@ impl View {
     /// Only removed/replaced MIME values invalidate a decode or presentation.
     fn prune_pictures(&mut self, uid: u64) {
         let cell = self.book.cells.iter().find(|cell| cell.uid == uid);
-        self.pictures.retain(|(owner, index), cached| {
+        self.render.pictures.retain(|(owner, index), cached| {
             *owner != uid
                 || cell
                     .and_then(|cell| cell.outputs().get(*index))
                     .is_some_and(|output| cached.identity.matches(output))
         });
-        if let Some(state) = self.cells.get_mut(&uid) {
+        if let Some(state) = self.render.cells.get_mut(&uid) {
             state.image_views.retain(|index, presentation| {
                 cell.and_then(|cell| cell.outputs().get(*index))
                     .is_some_and(|output| presentation.matches(output))
@@ -265,7 +314,7 @@ impl View {
     }
     /// Drain decoded-image replies and accept only destinations whose cell/output tokens still match.
     fn pictures(&mut self, ctx: &egui::Context) {
-        while let Ok(PictureResult { target, result }) = self.rx.try_recv() {
+        while let Ok(PictureResult { target, result }) = self.render.rx.try_recv() {
             match target {
                 Target::Output {
                     uid,
@@ -278,10 +327,15 @@ impl View {
                         .iter()
                         .find(|cell| cell.uid == uid)
                         .and_then(|cell| cell.outputs().get(index));
-                    let Some(cached) = self.pictures.get_mut(&(uid, index)).filter(|cached| {
-                        cached.identity.generation == generation
-                            && output.is_some_and(|output| cached.identity.matches(output))
-                    }) else {
+                    let Some(cached) =
+                        self.render
+                            .pictures
+                            .get_mut(&(uid, index))
+                            .filter(|cached| {
+                                cached.identity.generation == generation
+                                    && output.is_some_and(|output| cached.identity.matches(output))
+                            })
+                    else {
                         continue;
                     };
                     cached.picture = match result {
@@ -295,6 +349,7 @@ impl View {
                 }
                 Target::Markdown { uid, token, uri } => {
                     if let Some(preview) = self
+                        .render
                         .cells
                         .get_mut(&uid)
                         .and_then(|c| c.preview.as_mut())
@@ -319,6 +374,7 @@ enum Action {
     Interrupt,
     Restart,
     Shutdown,
+    RetryShutdown,
     Kernel,
     Source,
     Advance(usize),
@@ -364,11 +420,11 @@ impl EditorApp {
             environment,
             Arc::new(move || repaint.request_repaint()),
         )? {
-            view.status = "Switching kernel attachment".into();
+            view.render.status = "Switching kernel attachment".into();
         }
-        view.display_ids.clear();
-        view.pending_clear.clear();
-        view.error.clear();
+        view.render.display_ids.clear();
+        view.render.pending_clear.clear();
+        view.render.error.clear();
         self.focus_document(self.documents[index].id, ctx);
         Ok(())
     }
@@ -391,11 +447,12 @@ impl EditorApp {
         let book = Notebook::default();
         let doc = self.documents.by_id_mut(id).unwrap();
         doc.set_source(book.serialize().expect("small new notebook"));
-        doc.replace_notebook(View::new(
+        doc.install_notebook(
             book,
-            self.markdown_images.clone(),
-            self.notebook_shutdowns.clone(),
-        ));
+            &self.markdown_images,
+            &self.notebook_shutdowns,
+            Replacement::Parsed,
+        );
         Some(id)
     }
     /// Window-owned shutdowns and submitted view lifetime edits both block normal exit.
@@ -405,6 +462,13 @@ impl EditorApp {
                 .documents
                 .iter()
                 .any(|doc| doc.notebook().is_some_and(View::lifetime_pending))
+    }
+    pub(super) fn notebook_reconnect_pending(&self) -> bool {
+        self.notebook_shutdowns.running()
+            || self
+                .documents
+                .iter()
+                .any(|doc| doc.notebook().is_some_and(View::reconnect_pending))
     }
     /// Stop execution before raw-JSON editing, or parse a captured source snapshot
     /// on a worker when returning to the structured Cells view.
@@ -420,10 +484,10 @@ impl EditorApp {
             return;
         };
         if let Some(view) = doc.notebook_mut()
-            && !view.source_mode
+            && !view.render.source_mode
         {
             view.stop("Kernel stopped for JSON editing");
-            view.source_mode = true;
+            view.render.source_mode = true;
             self.focus_editor(ctx);
             return;
         }
@@ -467,22 +531,12 @@ impl EditorApp {
         };
         match result {
             Ok(book) => {
-                let mut view = View::new(
+                doc.install_notebook(
                     book,
-                    self.markdown_images.clone(),
-                    self.notebook_shutdowns.clone(),
+                    &self.markdown_images,
+                    &self.notebook_shutdowns,
+                    Replacement::Parsed,
                 );
-                if let Some(previous) = doc.notebook_mut()
-                    && previous.session.changing()
-                {
-                    // JSON reparsing replaces rendering state, but it cannot admit a
-                    // new kernel while this document's old shutdown is unacknowledged.
-                    let name = view.session.kernel_name.clone();
-                    std::mem::swap(&mut view.session, &mut previous.session);
-                    view.session.stop();
-                    view.session.kernel_name = name;
-                }
-                doc.replace_notebook(view);
                 self.focus_editor(ctx);
             }
             Err(error) => self.notify(
@@ -530,8 +584,8 @@ impl EditorApp {
         let Some(view) = doc.notebook_mut() else {
             return false;
         };
-        if !ready || recovery || view.source_mode || view.session.changing() {
-            view.error = "Reconnect to a ready project and open the notebook cells before starting its kernel.".into();
+        if !ready || recovery || view.render.source_mode || view.session.changing() {
+            view.render.error = "Reconnect to a ready project and open the notebook cells before starting its kernel.".into();
             return false;
         }
         if view.session.kernel().is_some() {
@@ -573,10 +627,10 @@ impl EditorApp {
             wake: Arc::new(move || context.request_repaint()),
         };
         if let Err(error) = view.session.start(launch) {
-            view.error = format!("{error:#}");
+            view.render.error = format!("{error:#}");
             return false;
         }
-        view.error.clear();
+        view.render.error.clear();
         true
     }
     /// Cancel queued execution and wait for acknowledged shutdown before starting
@@ -592,14 +646,14 @@ impl EditorApp {
         else {
             return;
         };
-        if view.source_mode || view.lifetime_pending() {
+        if view.render.source_mode || view.lifetime_pending() {
             return;
         }
         if view.session.restart() {
-            view.display_ids.clear();
-            view.pending_clear.clear();
-            view.error.clear();
-            view.status = "Restarting kernel…".into();
+            view.render.display_ids.clear();
+            view.render.pending_clear.clear();
+            view.render.error.clear();
+            view.render.status = "Restarting kernel…".into();
             ctx.request_repaint();
         }
     }
@@ -633,7 +687,7 @@ impl EditorApp {
             self.notify("Open a Jupyter notebook first.", false);
             return false;
         };
-        if view.source() {
+        if view.source_mode() {
             self.notify(
                 "Switch from JSON source back to Cells before running.",
                 false,
@@ -662,7 +716,7 @@ impl EditorApp {
                         doc.set_source(text);
                     }
                     Err(error) => {
-                        view.error = error.to_string();
+                        view.render.error = error.to_string();
                         return false;
                     }
                 }
@@ -674,7 +728,11 @@ impl EditorApp {
             && view.book.cells[index].kind() != "code"
         {
             if view.book.cells[index].kind() == "markdown" {
-                view.cells.entry(view.active).or_default().previewing = true;
+                view.render
+                    .cells
+                    .entry(view.render.active)
+                    .or_default()
+                    .previewing = true;
             }
             return true;
         }
@@ -698,11 +756,11 @@ impl EditorApp {
             return false;
         }
         if view.session.kernel().is_some_and(Kernel::busy) {
-            view.error = "A notebook run is already in progress.".into();
+            view.render.error = "A notebook run is already in progress.".into();
             return false;
         }
         if view.session.changing() {
-            view.error = "Wait for the kernel's pending changes to finish.".into();
+            view.render.error = "Wait for the kernel's pending changes to finish.".into();
             return false;
         }
         let index = self.documents.active_index();
@@ -719,13 +777,13 @@ impl EditorApp {
             Ok(()) => {
                 view.book.set_output_budget(output_budget);
                 for run in runs {
-                    view.pending_clear.insert(run.uid, run.version);
+                    view.render.pending_clear.insert(run.uid, run.version);
                 }
-                view.error.clear();
+                view.render.error.clear();
                 true
             }
             Err(error) => {
-                view.error = format!("{error:#}");
+                view.render.error = format!("{error:#}");
                 false
             }
         }
@@ -734,10 +792,21 @@ impl EditorApp {
     /// only to matching cell versions, serialize accepted changes and report cleanup failures.
     pub(super) fn poll_notebooks(&mut self, ctx: &egui::Context) {
         self.poll_notebook_image_copy();
+        if let Some(remote) = self
+            .workspace
+            .as_ref()
+            .filter(|w| w.connected)
+            .and_then(|w| w.remote.as_ref())
+        {
+            self.notebook_shutdowns.recover(remote);
+        }
+        if self.exit_pending() || self.pending.waiting_for_ack() || self.vaults.locking() {
+            self.notebook_shutdowns.retry_failed();
+        }
         for error in self.notebook_shutdowns.poll() {
             self.abort_lifecycle(error, ctx);
         }
-        if self.notebook_shutdowns.pending() {
+        if self.notebook_shutdowns.running() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         let python = self.terminal_python_selection();
@@ -749,7 +818,7 @@ impl EditorApp {
             let Some(mut view) = doc.take_notebook() else {
                 continue;
             };
-            let previous_error = view.error.clone();
+            let previous_error = view.render.error.clone();
             if !enabled
                 || offline
                 || (view.session.kernel().is_some() && view.session.environment != python)
@@ -765,7 +834,7 @@ impl EditorApp {
                     ctx.request_repaint_after(Duration::from_millis(100))
                 }
                 Some(session::Change::Restart(python)) => restarts.push((doc.id, python)),
-                Some(session::Change::Failed(error)) => view.error = error,
+                Some(session::Change::Failed(error)) => failure = Some(error),
                 Some(session::Change::Stopped) | None => {}
             }
             if let Some(kernel) = view.session.kernel_mut() {
@@ -832,7 +901,7 @@ impl EditorApp {
                         if matches!(&result, Ok(true)) {
                             if reset {
                                 view.drop_displays(run.uid);
-                                view.pending_clear.remove(&run.uid);
+                                view.render.pending_clear.remove(&run.uid);
                             }
                             let mut next = if reset { 0 } else { old_len };
                             for edit in edits {
@@ -843,7 +912,7 @@ impl EditorApp {
                                         (at, output.display)
                                     }
                                     OutputEdit::Replace { index, output } => {
-                                        for targets in view.display_ids.values_mut() {
+                                        for targets in view.render.display_ids.values_mut() {
                                             targets.retain(|(uid, _, old)| {
                                                 *uid != run.uid || *old != index
                                             });
@@ -853,7 +922,7 @@ impl EditorApp {
                                     OutputEdit::Text { .. } => continue,
                                 };
                                 if let Some(display) = display {
-                                    view.display_ids.entry(display).or_default().push((
+                                    view.render.display_ids.entry(display).or_default().push((
                                         run.uid,
                                         run.version,
                                         index,
@@ -893,7 +962,7 @@ impl EditorApp {
                         if update {
                             let targets = display_id
                                 .as_ref()
-                                .and_then(|id| view.display_ids.get(id))
+                                .and_then(|id| view.render.display_ids.get(id))
                                 .cloned()
                                 .unwrap_or_default();
                             view.book
@@ -913,7 +982,8 @@ impl EditorApp {
                                 .find(|c| c.uid == run.uid)
                                 .map(|c| c.outputs().len())
                                 .unwrap_or(0);
-                            let clear = view.pending_clear.get(&run.uid) == Some(&run.version);
+                            let clear =
+                                view.render.pending_clear.get(&run.uid) == Some(&run.version);
                             if clear {
                                 index = 0;
                             }
@@ -926,11 +996,11 @@ impl EditorApp {
                             );
                             if matches!(&result, Ok(true)) {
                                 if clear {
-                                    view.pending_clear.remove(&run.uid);
+                                    view.render.pending_clear.remove(&run.uid);
                                     view.drop_displays(run.uid);
                                 }
                                 if let Some(id) = display_id {
-                                    view.display_ids.entry(id).or_default().push((
+                                    view.render.display_ids.entry(id).or_default().push((
                                         run.uid,
                                         run.version,
                                         index,
@@ -951,15 +1021,15 @@ impl EditorApp {
                             continue;
                         }
                         view.drop_displays(run.uid);
-                        view.pending_clear.remove(&run.uid);
+                        view.render.pending_clear.remove(&run.uid);
                         view.invalidate_pictures(run.uid);
                         view.book
                             .apply_output(run.uid, run.version, None, None, true)
                     }
                     kernel::Event::Count(run, count) => {
-                        let clear = view.pending_clear.get(&run.uid) == Some(&run.version);
+                        let clear = view.render.pending_clear.get(&run.uid) == Some(&run.version);
                         if clear {
-                            view.pending_clear.remove(&run.uid);
+                            view.render.pending_clear.remove(&run.uid);
                             view.invalidate_pictures(run.uid);
                             view.drop_displays(run.uid);
                         }
@@ -967,7 +1037,7 @@ impl EditorApp {
                             .apply_output(run.uid, run.version, None, Some(count), clear)
                     }
                     kernel::Event::Done(run, status) => {
-                        view.status = if view
+                        view.render.status = if view
                             .book
                             .cells
                             .iter()
@@ -980,19 +1050,19 @@ impl EditorApp {
                         Ok(false)
                     }
                     kernel::Event::Error(error) => {
-                        view.error = error;
+                        view.render.error = error;
                         view.detach("Kernel view ended · Reattach persistent work from Sessions");
                         Ok(false)
                     }
                     kernel::Event::Warning(warning) => {
-                        view.error = warning;
+                        view.render.error = warning;
                         Ok(false)
                     }
                 };
                 match result {
                     Ok(value) => changed |= value,
                     Err(error) => {
-                        view.error = format!("{error:#}");
+                        view.render.error = format!("{error:#}");
                     }
                 }
             }
@@ -1002,10 +1072,10 @@ impl EditorApp {
             if view.session.kernel().is_some_and(Kernel::busy) {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
-            if !view.error.is_empty() && view.error != previous_error {
-                failure = Some(view.error.clone());
+            if !view.render.error.is_empty() && view.render.error != previous_error {
+                failure = Some(view.render.error.clone());
             }
-            doc.replace_notebook(view);
+            doc.restore_notebook(view);
         }
         for (id, python) in restarts {
             if let Some(index) = self.documents.iter().position(|doc| doc.id == id) {
@@ -1022,7 +1092,7 @@ impl EditorApp {
         let remote = self.workspace.as_ref().and_then(|w| w.remote.clone());
         let disconnected = self.documents[self.documents.active_index()].is_recovery();
         let budget = self.image_budget.clone();
-        let tx = view.tx.clone();
+        let tx = view.render.tx.clone();
         let ctx = ctx.clone();
         let texture_limit = ctx.input(|i| i.max_texture_side);
         let vault_work = self.vaults.work();

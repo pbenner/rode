@@ -337,6 +337,13 @@ impl Kernel {
         }
         Ok(())
     }
+    /// Supply an authenticated successor for the same failed shutdown destination.
+    pub(crate) fn recover_shutdown(&mut self, remote: &ssh::Remote) -> bool {
+        match &mut self.backend {
+            Backend::Host(host) => host.recover_shutdown(remote),
+            Backend::Direct(_) => false,
+        }
+    }
     /// Explicitly shut down the kernel; dropping a persistent view only detaches.
     pub fn stop(&mut self) {
         match &mut self.backend {

@@ -17,15 +17,19 @@ impl EditorApp {
         let mut action = None;
         let toolbar = layout::document_toolbar(ui, palette, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if view.source_mode {
+                if view.session.shutdown_failed() {
+                    let retry = ui.add_enabled(view.session.shutdown_retryable(), crate::keyboard::Button::outlined("Retry shutdown"));
+                    ui_probe::button(ui, "notebook-retry-shutdown", &retry);
+                    if retry.clicked() { action = Some(Action::RetryShutdown); }
+                }
+                if view.render.source_mode {
                     ui.label(palette.tag("JSON SOURCE"));
                     if crate::keyboard::button(ui, "Back to cells").clicked() {
                         action = Some(Action::Source);
                     }
                     return;
                 }
-                let kernel_change = view.session.changing();
-                let busy = kernel_change || view.session.kernel().is_some_and(Kernel::busy);
+                let busy = view.session.execution_blocked();
                 if ui
                     .add_enabled(!busy, IconButton::new(Icon::Play, "Run cell"))
                     .clicked()
@@ -49,7 +53,7 @@ impl EditorApp {
                 }
                 let restart = ui
                     .add_enabled(
-                        view.session.kernel().is_some() && !view.lifetime_pending(),
+                        view.session.kernel().is_some() && !view.lifetime_pending() && !view.session.shutdown_failed(),
                         crate::keyboard::named(
                             "Restart kernel",
                             crate::keyboard::Button::new(if ui.max_rect().width() < 500. {
@@ -116,11 +120,11 @@ impl EditorApp {
                 });
                 ui_probe::button(ui, "notebook-menu", &menu.response);
                 let settings = ui.add(
-                    crate::keyboard::Button::new("Kernel settings").selected(view.settings_open),
+                    crate::keyboard::Button::new("Kernel settings").selected(view.render.settings_open),
                 );
                 ui_probe::button(ui, "notebook-settings", &settings);
                 if settings.clicked() {
-                    view.settings_open = !view.settings_open;
+                    view.render.settings_open = !view.render.settings_open;
                 }
                 let status = view.session.kernel()
                     .map(|k| k.status.as_str())
@@ -133,7 +137,7 @@ impl EditorApp {
                             .map(|t| format!("Slurm job {}", t.id))
                             .unwrap_or_else(|| "Project host".into())
                     });
-                if busy {
+                if busy && !view.session.shutdown_failed() {
                     ui.spinner();
                 }
                 let target = view.session.execution_target
@@ -148,7 +152,7 @@ impl EditorApp {
                 };
                 let details = format!(
                     "{status}\n{} · {execution} · {mode}\n{}",
-                    view.session.kernel_name, view.status
+                    view.session.kernel_name, view.render.status
                 );
                 let running = view.session.kernel().and_then(Kernel::running_uid)
                     .and_then(|uid| view.book.cells.iter().position(|cell| cell.uid == uid)
@@ -162,17 +166,17 @@ impl EditorApp {
                     ui_probe::button(ui, "notebook-show-running-cell", &progress);
                     ui_probe::value(ui, "notebook-running-status", &progress, &label);
                     if progress.clicked() {
-                        view.active = uid;
-                        view.focus = Some(uid);
-                        view.reveal = true;
+                        view.render.active = uid;
+                        view.render.focus = Some(uid);
+                        view.render.reveal = true;
                     }
                 } else {
                     ui.add(egui::Label::new(palette.tag(summary)).truncate())
                         .on_hover_text(details);
                 }
             });
-            if !view.source_mode {
-                if view.settings_open
+            if !view.render.source_mode {
+                if view.render.settings_open
                     && let Some(settings_action) =
                         self.notebook_kernel_settings(ui, ctx, index, view)
                 {
@@ -214,11 +218,11 @@ impl EditorApp {
                                 let cell = &view.book.cells[at];
                                 let a = cell.source[..range.0].chars().count();
                                 let b = cell.source[..range.1].chars().count();
-                                view.active = cell.uid;
-                                view.selection = Some((cell.uid, a, b));
-                                view.focus = Some(cell.uid);
-                                view.reveal = true;
-                                view.cells.entry(cell.uid).or_default().previewing = false;
+                                view.render.active = cell.uid;
+                                view.render.selection = Some((cell.uid, a, b));
+                                view.render.focus = Some(cell.uid);
+                                view.render.reveal = true;
+                                view.render.cells.entry(cell.uid).or_default().previewing = false;
                             }
                         }
                         if crate::keyboard::button(ui, "Close").clicked() {
@@ -226,9 +230,12 @@ impl EditorApp {
                         }
                     });
                 }
-                if !view.error.is_empty() {
-                    ui.colored_label(palette.error, &view.error);
-                }
+            }
+            if let Some(error) = view.session.shutdown_error() {
+                let response = ui.colored_label(palette.error, error);
+                ui_probe::button(ui, "notebook-shutdown-error", &response);
+            } else if !view.render.error.is_empty() {
+                ui.colored_label(palette.error, &view.render.error);
             }
         });
         ui_probe::button(ui, "notebook-toolbar", &toolbar.response);

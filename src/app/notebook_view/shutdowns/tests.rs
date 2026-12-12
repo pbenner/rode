@@ -22,8 +22,12 @@ fn notebook_shutdown_ownership_survives_view_replacement_and_reports_failures() 
     );
     for case in [
         "reparse",
+        "reparse_stopped",
+        "reload_changed",
+        "reload_failed",
         "close_tab",
         "shutdown_failure",
+        "source_failure",
         "stop",
         "stop_failure",
         "stop_closed",
@@ -36,6 +40,7 @@ fn notebook_shutdown_ownership_survives_view_replacement_and_reports_failures() 
         "execution_change_closed",
         "attach_outside",
         "reload_persistent",
+        "reload_changed_persistent",
         "reload_foreground",
         "leave_workspace",
         "leave_disabled",
@@ -169,6 +174,55 @@ impl Drop for Host {
         }
         let _ = self.rpc(rode_session::Request::Shutdown);
     }
+}
+
+/// Click the recorded native control; no timing or theme-dependent pixel assumptions.
+fn click_retry_shutdown(app: &mut EditorApp, ctx: &egui::Context, state_path: PathBuf) -> Value {
+    ui_probe::install_at(ctx, state_path.clone());
+    let render = |app: &mut EditorApp, events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100., 900.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.notebook_ui(ui, ctx));
+            },
+        );
+    };
+    render(app, vec![]);
+    let state: Value = serde_json::from_slice(&std::fs::read(state_path).unwrap()).unwrap();
+    let retry = state["buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "notebook-retry-shutdown")
+        .expect("Retry shutdown must be available in both notebook views");
+    assert_eq!(retry["enabled"], true);
+    let rect = retry["rect"].as_array().unwrap();
+    let point = egui::pos2(
+        ((rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap()) / 2.) as f32,
+        ((rect[1].as_f64().unwrap() + rect[3].as_f64().unwrap()) / 2.) as f32,
+    );
+    for pressed in [true, false] {
+        render(
+            app,
+            vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    state
 }
 
 /// Hold the matching helper's readiness check while a shutdown is pending.
@@ -377,7 +431,11 @@ fn notebook_shutdown_probe() {
         assert!(app.runtime_work_pending());
         let state_path = root.path().join("restart-layout.json");
         ui_probe::install_at(&ctx, state_path.clone());
-        app.documents[0].notebook_mut().unwrap().settings_open = true;
+        app.documents[0]
+            .notebook_mut()
+            .unwrap()
+            .render
+            .settings_open = true;
         let _ = ctx.run(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -410,6 +468,7 @@ fn notebook_shutdown_probe() {
             );
         }
         assert!(!app.submit_notebook(true, &ctx));
+        let admission_error = app.documents[0].notebook().unwrap().render.error.clone();
         // A nonpersistent runtime may already have exited on detach while the
         // explicit shutdown RPC is still gated. Even captured discovery metadata
         // must not bypass the view's acknowledgement barrier.
@@ -422,7 +481,7 @@ fn notebook_shutdown_probe() {
             app.documents.clear();
         }
         blocked.release();
-        while app.notebook_shutdowns.pending() {
+        while app.notebook_shutdowns.running() {
             app.poll_notebooks(&ctx);
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(5));
@@ -436,19 +495,62 @@ fn notebook_shutdown_probe() {
         } else {
             let view = app.documents[0].notebook_mut().unwrap();
             assert_eq!(view.book.serialize().unwrap(), source);
-            assert!(!view.session.changing());
+            assert_eq!(view.session.changing(), failure);
             if failure {
                 assert!(
                     view.session.kernel().is_none(),
                     "Failed shutdown started a second kernel"
                 );
-                assert!(view.error.starts_with(if restart {
-                    "Kernel restart failed:"
-                } else {
-                    "Kernel shutdown failed:"
-                }));
-                assert!(host.infos().iter().any(|info| info.id == host.id));
+                assert_eq!(
+                    view.render.error, admission_error,
+                    "Lifecycle errors must not overwrite independent presentation errors"
+                );
+                assert!(
+                    view.session
+                        .shutdown_error()
+                        .unwrap()
+                        .starts_with("Kernel shutdown failed:")
+                );
+                assert!(
+                    host.infos()
+                        .iter()
+                        .any(|info| info.id == host.id && info.alive)
+                );
+                assert!(app.notebook_shutdowns.pending() && app.notebook_shutdowns.failed());
+                assert!(!app.notebook_reconnect_pending());
+                assert!(
+                    !app.submit_notebook(true, &ctx),
+                    "Failed shutdown admitted a replacement kernel"
+                );
+                assert!(app.attach_notebook_runtime(0, info.clone(), &ctx).is_err());
+                if case == "stop_failure" {
+                    // Closing a failed view must not forget its host or let another
+                    // notebook start a second kernel before cleanup succeeds.
+                    app.documents.clear();
+                    app.new_notebook();
+                    assert!(!app.start_notebook_kernel(0, None, &ctx));
+                    std::fs::remove_file(primary.parent().unwrap().join("fail")).unwrap();
+                    click_retry_shutdown(&mut app, &ctx, root.path().join("retry-layout.json"));
+                    assert!(
+                        app.notebook_shutdowns.failed(),
+                        "Retry prematurely released kernel admission"
+                    );
+                    while app.notebook_shutdowns.pending() {
+                        app.poll_notebooks(&ctx);
+                        assert!(Instant::now() < until, "Retry did not finish");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    assert!(host.infos().is_empty());
+                    assert!(
+                        !app.documents[0]
+                            .notebook()
+                            .unwrap()
+                            .session
+                            .execution_blocked()
+                    );
+                }
             } else if restart {
+                assert!(!view.session.changing());
                 assert!(
                     view.session.kernel().is_some(),
                     "Acknowledged shutdown did not start a kernel"
@@ -459,7 +561,7 @@ fn notebook_shutdown_probe() {
                 assert_eq!(view.session.sandboxed, Some(false));
                 assert!(!host.infos().iter().any(|info| info.id == host.id));
                 view.stop("Restart test finished");
-                while app.notebook_shutdowns.pending() {
+                while app.notebook_shutdowns.running() {
                     app.poll_notebooks(&ctx);
                     assert!(Instant::now() < until);
                     std::thread::sleep(Duration::from_millis(5));
@@ -502,7 +604,7 @@ fn notebook_shutdown_probe() {
         );
         assert!(!app.documents.is_empty());
         blocked.release();
-        while app.notebook_lifetime_pending() {
+        while app.notebook_shutdowns.running() {
             app.poll_notebooks(&ctx);
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(5));
@@ -575,14 +677,17 @@ fn notebook_shutdown_probe() {
         }
         return;
     }
-    if case.starts_with("reload_") {
+    if matches!(
+        case.as_str(),
+        "reload_persistent" | "reload_foreground" | "reload_changed_persistent"
+    ) {
         let until = Instant::now() + Duration::from_secs(10);
         while kernel.pending() {
             kernel.poll();
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(5));
         }
-        let persistent = case == "reload_persistent";
+        let persistent = case != "reload_foreground";
         if !persistent {
             kernel.set_persistent(false).unwrap();
             while kernel.pending() {
@@ -613,6 +718,14 @@ fn notebook_shutdown_probe() {
         );
         let version = doc.version();
         let uid = doc.notebook().unwrap().book.cells[0].uid;
+        let changed = case == "reload_changed_persistent";
+        if changed {
+            let mut book = Notebook::parse(&doc.text).unwrap();
+            book.cells[0].set_source("# changed on host".into());
+            std::fs::write(doc.path.as_ref().unwrap(), book.serialize().unwrap()).unwrap();
+            doc.notebook_mut().unwrap().session.kernel_name = "selected-kernel".into();
+            doc.notebook_mut().unwrap().session.sandboxed = Some(false);
+        }
         doc.notebook_mut()
             .unwrap()
             .session
@@ -645,6 +758,30 @@ fn notebook_shutdown_probe() {
         app.poll(&ctx);
         let doc = &app.documents[0];
         let view = doc.notebook().unwrap();
+        if changed {
+            assert_eq!(doc.version(), version + 1);
+            assert_eq!(view.session.kernel_name, "selected-kernel");
+            assert_eq!(view.session.sandboxed, Some(false));
+            assert!(view.session.effective_persistent());
+            assert!(view.session.kernel().is_none());
+            assert_eq!(view.book.cells[0].source, "# changed on host");
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                if host
+                    .infos()
+                    .iter()
+                    .any(|info| info.id == host.id && info.alive && !info.attached)
+                {
+                    break;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "Reload must detach persistent computation without ending it"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            return;
+        }
         assert_eq!(view.native_id(), Some(host.id.as_str()));
         assert_eq!(view.book.cells[0].uid, uid);
         assert_eq!(doc.version(), version);
@@ -661,27 +798,100 @@ fn notebook_shutdown_probe() {
         .unwrap()
         .session
         .set_kernel_fixture(kernel);
-    let failure = case == "shutdown_failure";
+    let failure = matches!(
+        case.as_str(),
+        "shutdown_failure" | "reload_failed" | "source_failure"
+    );
     let blocked = BlockedHelper::new(primary.parent().unwrap(), failure);
+    if case.starts_with("reparse") || case.starts_with("reload_") {
+        app.documents[0]
+            .notebook_mut()
+            .unwrap()
+            .set_execution(Execution {
+                target: Some(crate::slurm::Target {
+                    id: "42".into(),
+                    name: "chosen-allocation".into(),
+                    queue: "squeue".into(),
+                    runner: "srun".into(),
+                }),
+                sandboxed: false,
+            });
+    }
     app.toggle_notebook_source(&ctx);
     assert!(app.runtime_work_pending());
     blocked.wait();
+    if case == "reparse_stopped" {
+        blocked.release();
+        let until = Instant::now() + Duration::from_secs(10);
+        while app.notebook_shutdowns.running() {
+            app.poll_notebooks(&ctx);
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.documents[0].notebook().unwrap().session.changing());
+    }
+    if case == "reload_failed" {
+        blocked.release();
+        let until = Instant::now() + Duration::from_secs(10);
+        while app.notebook_shutdowns.running() {
+            app.poll_notebooks(&ctx);
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.notebook_shutdowns.failed());
+        assert!(
+            app.documents[0]
+                .notebook()
+                .unwrap()
+                .session
+                .execution_blocked()
+        );
+    }
     if case == "close_tab" {
         app.perform_fixture(crate::app::Action::CloseTab(app.documents[0].id), &ctx);
         assert!(app.documents.is_empty());
-    } else {
-        let doc = &app.documents[0];
-        app.notebook_parsed(
-            doc.id,
-            doc.version(),
-            Ok(Notebook::parse(&doc.text).unwrap()),
-            &ctx,
-        );
-        assert!(!app.documents[0].notebook().unwrap().source_mode);
-        assert!(
+    } else if case != "source_failure" {
+        let doc = &mut app.documents[0];
+        if case.starts_with("reload_") {
+            let mut book = Notebook::parse(&doc.text).unwrap();
+            book.cells[0].set_source("print('changed on host')".into());
+            let text = book.serialize().unwrap();
+            let response = crate::files::Response {
+                path: doc
+                    .path
+                    .clone()
+                    .unwrap_or_else(|| "/project/demo.ipynb".into()),
+                revision: crate::files::digest(text.as_bytes()),
+                text,
+                notebook: Some(Ok(book)),
+                ..Default::default()
+            };
+            doc.reload(response, &app.markdown_images, &app.notebook_shutdowns);
+            assert_eq!(
+                doc.notebook().unwrap().book.cells[0].source,
+                "print('changed on host')"
+            );
+        } else {
+            let (id, version, book) = (doc.id, doc.version(), Notebook::parse(&doc.text).unwrap());
+            app.notebook_parsed(id, version, Ok(book), &ctx);
+        }
+        assert!(!app.documents[0].notebook().unwrap().source_mode());
+        assert_eq!(
             app.documents[0].notebook().unwrap().session.changing(),
+            case != "reparse_stopped",
             "Reparsing JSON admitted a new kernel before the old shutdown acknowledged"
         );
+        if case.starts_with("reparse") || case.starts_with("reload_") {
+            let view = app.documents[0].notebook().unwrap();
+            assert_eq!(view.session.execution_target.as_ref().unwrap().id, "42");
+            assert_eq!(view.session.sandboxed, Some(false));
+            assert!(view.session.effective_persistent());
+        }
+        if case == "reparse_stopped" {
+            assert!(!app.notebook_shutdowns.pending());
+            assert!(host.infos().is_empty());
+            return;
+        }
     }
     assert!(
         app.runtime_work_pending(),
@@ -698,8 +908,9 @@ fn notebook_shutdown_probe() {
             .any(|info| info.id == host.id && info.alive && info.persistent)
     );
     blocked.release();
+    app.poll_notebooks(&ctx);
     let until = Instant::now() + Duration::from_secs(10);
-    while app.notebook_shutdowns.pending() {
+    while app.notebook_shutdowns.running() {
         app.poll_notebooks(&ctx);
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(5));
@@ -717,6 +928,46 @@ fn notebook_shutdown_probe() {
                 .iter()
                 .any(|info| info.id == host.id && info.alive)
         );
+        assert!(app.notebook_shutdowns.pending() && app.notebook_shutdowns.failed());
+        std::fs::remove_file(primary.parent().unwrap().join("fail")).unwrap();
+        if case == "source_failure" {
+            assert!(app.documents[0].notebook().unwrap().source_mode());
+            let state =
+                click_retry_shutdown(&mut app, &ctx, root.path().join("source-retry-layout.json"));
+            assert!(
+                state["buttons"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|button| button["name"] == "notebook-shutdown-error"),
+                "JSON editing hid the failed shutdown details"
+            );
+            assert!(
+                !app.notebook_shutdowns.retryable(),
+                "Clicking Retry in JSON mode did not start cleanup"
+            );
+            assert!(
+                app.notebook_shutdowns.failed(),
+                "The click acknowledged cleanup before the host"
+            );
+            while app.notebook_shutdowns.pending() {
+                app.poll_notebooks(&ctx);
+                assert!(Instant::now() < until, "JSON mode did not finish cleanup");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(host.infos().is_empty());
+            assert!(app.documents[0].notebook().unwrap().source_mode());
+        }
+        app.request_exit(&ctx);
+        app.poll_notebooks(&ctx);
+        while app.notebook_shutdowns.pending() {
+            app.poll_notebooks(&ctx);
+            assert!(Instant::now() < until, "Quit did not retry failed cleanup");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.project_services_tick(&ctx);
+        assert!(app.exit.closing());
+        assert!(host.infos().is_empty());
     } else {
         assert!(
             host.infos().is_empty(),

@@ -34,8 +34,12 @@ reveals additional records; shortened text previews do not truncate saved data.
 **Ctrl+S** and **Save As** use normal conflict-protected saves. Cell edits and
 accepted outputs mark the notebook dirty; changes arriving during a save remain
 unsaved. **Notebook… → Edit JSON source** stops its kernel and opens the underlying
-buffer. Switching back reparses it. Invalid notebooks remain editable as JSON,
-never replaced with an empty notebook.
+buffer. Switching back reparses it and keeps the selected allocation, execution
+mode and persistence. Editing the JSON kernelspec changes the selected kernel.
+Reloads also preserve execution choices. A changed file detaches persistent computation;
+nonpersistent kernels stop before that notebook can start a replacement. Invalid native
+notebooks remain editable as JSON without losing these settings or being replaced with
+an empty notebook.
 
 ## Running cells
 
@@ -106,6 +110,13 @@ kernel. **End runtime** also removes retained state. These actions leave other
 kernels and its allocation independent. Clearing output does not clear variables.
 Persistence cannot survive service termination, host reboot or scheduler expiry.
 Detached output stays in RAM until explicitly saved into the notebook.
+
+If shutdown fails, choose **Retry shutdown** in the cells or JSON-source toolbar. RODE retains
+the original kernel's cleanup even if its tab closes and blocks new kernels
+until termination is verified. Retrying Quit, project close or vault locking also
+retries this cleanup. Other running kernels can continue their work.
+If SSH was lost, reconnect to the same host and project first; cleanup then uses
+the new authenticated connection with its original policy and runtime identity.
 
 ## Slurm execution targets
 

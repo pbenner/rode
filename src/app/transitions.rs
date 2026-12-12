@@ -109,6 +109,12 @@ impl EditorApp {
         let runtime_pending = if let Some(id) = document {
             valid &= self.documents.iter().any(|doc| doc.id == id);
             self.documents.notebook_pending(id)
+        } else if matches!(action, Action::Reconnect(_)) {
+            // Same-host authentication can repair a failed stop's transport. All
+            // active lifetime requests and other resource owners still gate it.
+            let mut readiness = self.exit_readiness();
+            readiness.notebooks = self.notebook_reconnect_pending();
+            readiness.runtime_pending() || self.agent_installation_pending()
         } else {
             (replacing || matches!(action, Action::Disconnect | Action::CloseProject))
                 && (self.runtime_work_pending() || self.agent_installation_pending())

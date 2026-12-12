@@ -1,8 +1,7 @@
 //! Ordered project teardown. Domain owners release views/work before transports;
 //! persistent services and acknowledged host-cleanup guards keep their own lifetimes.
 use super::*;
-mod connection;
-pub(super) use connection::ConnectionId;
+pub(super) use crate::ssh::ConnectionId;
 
 mod control;
 pub(super) use control::{Controller, PreparationId, PreparationPolicy, Prepared};

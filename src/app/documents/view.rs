@@ -137,10 +137,33 @@ impl Document {
             _ => None,
         }
     }
-    /// Install parsed/new notebook state, dropping the previous representation
-    /// through its own cancellation/shutdown owner.
-    pub(in crate::app) fn replace_notebook(&mut self, view: impl Into<Box<notebook_view::View>>) {
-        self.view = Representation::Notebook(Some(view.into()));
+    /// Parsed content is replaceable; an existing notebook's execution/lifetime owner is not.
+    pub(in crate::app) fn install_notebook(
+        &mut self,
+        book: crate::notebook::Notebook,
+        images: &Arc<markdown::Images>,
+        shutdowns: &notebook_view::Shutdowns,
+        reason: notebook_view::Replacement,
+    ) {
+        if let Some(view) = self.notebook_mut() {
+            view.replace(book, reason);
+        } else {
+            assert!(!matches!(self.view, Representation::Notebook(None)));
+            self.view = Representation::Notebook(Some(Box::new(notebook_view::View::new(
+                book,
+                images.clone(),
+                shutdowns.clone(),
+            ))));
+        }
+    }
+    /// Restore the same temporarily borrowed owner, never replace a live notebook.
+    pub(in crate::app) fn restore_notebook(&mut self, view: Box<notebook_view::View>) {
+        assert!(matches!(self.view, Representation::Notebook(None)));
+        self.view = Representation::Notebook(Some(view));
+    }
+    #[cfg(test)]
+    pub(in crate::app) fn set_notebook_fixture(&mut self, view: notebook_view::View) {
+        self.view = Representation::Notebook(Some(Box::new(view)));
     }
     /// Temporarily separate a structured editor from its source/save metadata
     /// while it synchronizes edits. The caller restores it before returning.

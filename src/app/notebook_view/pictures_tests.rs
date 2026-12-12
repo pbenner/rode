@@ -12,6 +12,56 @@ fn picture_fixture(budget: &Arc<crate::images::Budget>) -> crate::images::Decode
 }
 
 #[test]
+fn content_replacement_discards_queued_decodes_and_resets_only_presentation() {
+    let budget = Arc::new(crate::images::Budget::default());
+    let mut view = View::new(
+        Notebook::default(),
+        Arc::new(markdown::Images::default()),
+        Shutdowns::default(),
+    );
+    let old_sender = view.render.tx.clone();
+    let uid = view.book.cells[0].uid;
+    let target = Target::Output {
+        uid,
+        generation: 0,
+        index: 0,
+    };
+    old_sender
+        .send(PictureResult {
+            target: target.clone(),
+            result: Ok(picture_fixture(&budget)),
+        })
+        .unwrap();
+    view.render.cells.insert(uid, CellUi::default());
+    view.render.source_mode = true;
+    view.render.settings_open = true;
+    view.session.kernel_name = "selected-kernel".into();
+    view.session.set_persistent(true, true).unwrap();
+    assert_eq!(budget.used(), 16);
+
+    view.replace(Notebook::default(), Replacement::Parsed);
+
+    assert_eq!(
+        budget.used(),
+        0,
+        "Discarded decodes must release their RAM leases"
+    );
+    assert!(
+        old_sender
+            .send(PictureResult {
+                target,
+                result: Err("obsolete".into())
+            })
+            .is_err()
+    );
+    assert!(view.render.cells.is_empty() && view.render.pictures.is_empty());
+    assert!(!view.source_mode() && !view.render.settings_open);
+    assert_eq!(view.render.focus, Some(view.book.cells[0].uid));
+    assert_eq!(view.session.kernel_name, "selected-kernel");
+    assert!(view.session.effective_persistent());
+}
+
+#[test]
 fn image_decodes_survive_unrelated_outputs_but_replacements_reject_stale_replies() {
     let ctx = egui::Context::default();
     let budget = Arc::new(crate::images::Budget::default());
@@ -32,12 +82,13 @@ fn image_decodes_survive_unrelated_outputs_but_replacements_reject_stale_replies
         .unwrap();
     let generation = view.book.cells[0].outputs_version;
     let identity = output_image::Identity::new(&view.book.cells[0].outputs()[0], generation);
-    view.cells
+    view.render
+        .cells
         .entry(uid)
         .or_default()
         .image_views
         .insert(0, output_image::Presentation::new(identity.clone()));
-    view.pictures.insert(
+    view.render.pictures.insert(
         (uid, 0),
         CachedPicture {
             identity,
@@ -55,7 +106,8 @@ fn image_decodes_survive_unrelated_outputs_but_replacements_reject_stale_replies
         .unwrap();
     assert_ne!(view.book.cells[0].outputs_version, generation);
     view.prune_pictures(uid);
-    view.tx
+    view.render
+        .tx
         .send(PictureResult {
             target: Target::Output {
                 uid,
@@ -67,30 +119,31 @@ fn image_decodes_survive_unrelated_outputs_but_replacements_reject_stale_replies
         .unwrap();
     view.pictures(&ctx);
     assert!(
-        matches!(view.pictures[&(uid, 0)].picture, Picture::Ready(_)),
+        matches!(view.render.pictures[&(uid, 0)].picture, Picture::Ready(_)),
         "Unrelated text discarded a valid decode"
     );
     // Virtualized cells release textures without releasing the size preference.
-    view.pictures.clear();
+    view.render.pictures.clear();
     assert_eq!(budget.used(), 0);
     assert_eq!(
-        view.cells[&uid].image_views[&0].identity.generation,
+        view.render.cells[&uid].image_views[&0].identity.generation,
         generation
     );
-    assert!(view.cells[&uid].image_views[&0].matches(&view.book.cells[0].outputs()[0]));
+    assert!(view.render.cells[&uid].image_views[&0].matches(&view.book.cells[0].outputs()[0]));
     // A display replacement at the same index gets a fresh image/menu identity.
     view.book.update_display_outputs(&[(uid, 0, 0)], &json!({"output_type":"display_data", "data":{"image/png":"replacement"}, "metadata":{}})).unwrap();
     view.prune_pictures(uid);
-    assert!(view.cells[&uid].image_views.is_empty());
+    assert!(view.render.cells[&uid].image_views.is_empty());
     let replacement = view.book.cells[0].outputs_version;
-    view.pictures.insert(
+    view.render.pictures.insert(
         (uid, 0),
         CachedPicture {
             identity: output_image::Identity::new(&view.book.cells[0].outputs()[0], replacement),
             picture: Picture::Pending,
         },
     );
-    view.tx
+    view.render
+        .tx
         .send(PictureResult {
             target: Target::Output {
                 uid,
@@ -101,9 +154,13 @@ fn image_decodes_survive_unrelated_outputs_but_replacements_reject_stale_replies
         })
         .unwrap();
     view.pictures(&ctx);
-    assert!(matches!(view.pictures[&(uid, 0)].picture, Picture::Pending));
+    assert!(matches!(
+        view.render.pictures[&(uid, 0)].picture,
+        Picture::Pending
+    ));
     assert_eq!(budget.used(), 0, "Stale pixels retained their memory lease");
-    view.tx
+    view.render
+        .tx
         .send(PictureResult {
             target: Target::Output {
                 uid,
@@ -115,12 +172,12 @@ fn image_decodes_survive_unrelated_outputs_but_replacements_reject_stale_replies
         .unwrap();
     view.pictures(&ctx);
     assert!(matches!(
-        view.pictures[&(uid, 0)].picture,
+        view.render.pictures[&(uid, 0)].picture,
         Picture::Ready(_)
     ));
     view.book.cells[0].clear_outputs();
     view.prune_pictures(uid);
-    assert!(view.pictures.is_empty());
+    assert!(view.render.pictures.is_empty());
     assert_eq!(budget.used(), 0);
 }
 
@@ -132,8 +189,8 @@ fn appended_cell_text_keeps_the_plot_texture_and_zoom_input_focus() {
     app.new_notebook();
     let decoded = picture_fixture(&app.image_budget);
     let view = app.documents[0].notebook_mut().unwrap();
-    let uid = view.active;
-    view.focus = None;
+    let uid = view.render.active;
+    view.render.focus = None;
     view.book
         .apply_output(
             uid,
@@ -144,7 +201,7 @@ fn appended_cell_text_keeps_the_plot_texture_and_zoom_input_focus() {
         )
         .unwrap();
     let generation = view.book.cells[0].outputs_version;
-    view.pictures.insert(
+    view.render.pictures.insert(
         (uid, 0),
         CachedPicture {
             identity: output_image::Identity::new(&view.book.cells[0].outputs()[0], generation),
@@ -218,11 +275,11 @@ fn appended_cell_text_keeps_the_plot_texture_and_zoom_input_focus() {
     );
     let view = app.documents[0].notebook().unwrap();
     assert!(
-        matches!(view.pictures[&(uid, 0)].picture, Picture::Ready(_)),
+        matches!(view.render.pictures[&(uid, 0)].picture, Picture::Ready(_)),
         "An unchanged plot was redecoded"
     );
     assert_eq!(
-        view.cells[&uid].image_views[&0].identity.generation,
+        view.render.cells[&uid].image_views[&0].identity.generation,
         generation
     );
 }

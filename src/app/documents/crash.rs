@@ -53,11 +53,7 @@ impl Documents {
             && let Ok(book) = crate::notebook::Notebook::parse(&entry.text)
         {
             doc.notebook_codec = entry.notebook_codec.clone();
-            doc.view = Representation::Notebook(Some(Box::new(notebook_view::View::new(
-                book,
-                images.clone(),
-                shutdowns.clone(),
-            ))));
+            doc.install_notebook(book, images, shutdowns, notebook_view::Replacement::Parsed);
         }
         id
     }
