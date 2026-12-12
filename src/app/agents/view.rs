@@ -18,6 +18,7 @@ pub(super) struct Facts<'a> {
 /// Explicit user intents applied in the same order as the original UI commands.
 #[derive(Default)]
 pub(super) struct Actions {
+    pub model_servers: bool,
     pub undo: bool,
     pub save: bool,
     pub attach: bool,
@@ -134,6 +135,7 @@ impl Agents {
         let (content, queue_rect) = self
             .queue
             .layout(ui, layout.content, !hide_composer, !modal);
+        let mut manage_models = false;
         let mut send = false;
         let mut discover_models = false;
         let mut attach = false;
@@ -151,7 +153,7 @@ impl Agents {
         let installing = agents.runtime.installing();
         let runtime_kind = match agents.config.provider {
             Provider::Codex | Provider::Local => Some(crate::bundled::Kind::Codex),
-            Provider::Claude => Some(crate::bundled::Kind::Claude),
+            Provider::Claude | Provider::ClaudeLocal => Some(crate::bundled::Kind::Claude),
             Provider::Acp => None,
         };
         let mut install_requested = None;
@@ -188,7 +190,9 @@ impl Agents {
             let new_chat_enabled = agents.can_start_new_chat();
             let actions = header::show(ui, &mut agents.config, agents.chat.busy, agents.chat.queue_pending(), offline, new_chat_enabled);
             if actions.provider_changed {
-                agents.settings = matches!(agents.config.provider, Provider::Local | Provider::Acp);
+                agents.settings = agents.config.provider == Provider::Acp;
+                if !agents.config.provider.is_local() { agents.config.model_server.clear(); }
+                if agents.config.provider.is_claude() { agents.config.claude_options.remove("model"); }
                 agents.arguments = serde_json::to_string(agents.config.acp_arguments()).unwrap_or_else(|_| "[]".into());
                 agents.argument_error.clear();
             }
@@ -219,6 +223,22 @@ impl Agents {
                 ui_probe::button(ui, "agent-status", &status);
             });
             ui.add(egui::Label::new(palette.tag(&root)).truncate()).on_hover_text(&root);
+            if agents.config.provider.is_local() && !answering {
+                ui.add_enabled_ui(!agents.chat.busy && !agents.chat.queue_pending() && !offline, |ui| {
+                    controls::model_server(ui, &mut agents.config, model_servers, &crate::sessions::fingerprint(&environment.plan));
+                    let manage = crate::keyboard::button(ui, "Manage model servers…");
+                    ui_probe::button(ui, "agent-manage-model-servers", &manage);
+                    manage_models |= manage.clicked();
+                    if agents.config.provider == Provider::Local && agents.config.model_server.is_empty() {
+                        ui.label("API base URL");
+                        let url = ui.add(crate::keyboard::named("Model server URL", crate::text_edit::TextEdit::singleline(&mut agents.config.local_url).desired_width(f32::INFINITY).char_limit(2048)));
+                        ui_probe::button(ui, "agent-local-url", &url);
+                        ui.label("Model ID");
+                        let model = ui.add(crate::keyboard::named("Installed model name", crate::text_edit::TextEdit::singleline(&mut agents.config.local_model).desired_width(f32::INFINITY).hint_text("Model served by this endpoint").char_limit(256)));
+                        ui_probe::button(ui, "agent-local-model", &model);
+                    }
+                });
+            }
             if agents.settings && !answering {
                 let frame = layout::settings_frame(palette);
                 let height = ((ui.available_height()-90.).clamp(60.,240.) - frame.total_margin().sum().y).max(1.);
@@ -234,8 +254,7 @@ impl Agents {
                     if activity.changed() { agents.set_show_completed_tools(agents.show_completed_tools); }
                     ui.add_enabled_ui(!agents.chat.busy && !agents.chat.queue_pending(),|ui| {
                         if agents.config.provider.is_acp() {
-                            let claude = agents.config.provider == Provider::Claude;
-                            if claude { controls::model_server(ui, &mut agents.config, model_servers, &crate::sessions::fingerprint(&environment.plan)); }
+                            let claude = agents.config.provider.is_claude();
                             ui.label(if claude { "Claude executable (auto: discover adapter)" } else { "ACP executable on this host" });
                             let program = if claude { &mut agents.config.claude_program } else { &mut agents.config.acp_program };
                             let executable = ui.add(crate::keyboard::named("Agent executable", crate::text_edit::TextEdit::singleline(program).desired_width(f32::INFINITY).hint_text(if claude { "auto, or /path/to/claude-agent-acp" } else { "agent executable or absolute path" }).char_limit(4096)));
@@ -266,13 +285,7 @@ impl Agents {
                             let executable = ui.add(crate::keyboard::named("Codex executable", crate::text_edit::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex and Sign in to Codex in Chat, or choose an installed executable. SSH projects use Codex and credentials on that host.");
                             ui_probe::button(ui, "agent-codex-executable", &executable);
                             ui_probe::value(ui, "agent-codex-executable-value", &executable, &agents.config.codex);
-                            if agents.config.provider == Provider::Local {
-                                ui.label("Local model API base URL");
-                                ui.add(crate::keyboard::named("Local model server URL", crate::text_edit::TextEdit::singleline(&mut agents.config.local_url).desired_width(f32::INFINITY).char_limit(2048))).on_hover_text("An Ollama /v1 or compatible Responses endpoint reachable from the project host. localhost means this host.");
-                                ui.label("Installed model name");
-                                let model = ui.add(crate::keyboard::named("Installed model name", crate::text_edit::TextEdit::singleline(&mut agents.config.local_model).desired_width(f32::INFINITY).hint_text("Model already available on the local server").char_limit(256)));
-                                ui_probe::button(ui, "agent-local-model", &model);
-                            } else {
+                            if agents.config.provider == Provider::Codex {
                                 ui.label("Model (blank: Codex default)");
                                 ui.add(crate::keyboard::named("Model", crate::text_edit::TextEdit::singleline(&mut agents.config.model).desired_width(f32::INFINITY).char_limit(256)));
                             }
@@ -357,8 +370,9 @@ impl Agents {
                     ui.add_space(8.);
                     ui.label(RichText::new("Work on this project with an agent").strong());
                     ui.add(egui::Label::new("Ask a question, request a change, or investigate an issue. The agent works in the folder above.").wrap());
-                    if agents.config.provider == Provider::Local { ui.add(egui::Label::new("Start Ollama or a compatible local server and select an installed model in settings.").wrap()); }
+                    if agents.config.provider == Provider::Local { ui.add(egui::Label::new("Select a ready model server above, or enter a compatible Responses endpoint and model ID.").wrap()); }
                     else if agents.config.provider == Provider::Codex { ui.add(egui::Label::new("Use Sign in to Codex if needed, then send a message.").wrap()); }
+                    else if agents.config.provider == Provider::ClaudeLocal { ui.add(egui::Label::new("Select a ready model server above. Claude Code provides the tools; the selected server runs inference.").wrap()); }
                     else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Use Sign in to Claude Code if needed, then send a message. Model, effort and permission choices come from Claude.").wrap()); }
                     else { ui.add(egui::Label::new("Install and authenticate your agent on this host before sending a message.").wrap()); }
                 }
@@ -581,6 +595,7 @@ impl Agents {
             agents.chat.notice(&error.to_string());
         }
         Some(Actions {
+            model_servers: manage_models,
             undo: undo_last,
             save,
             attach,

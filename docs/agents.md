@@ -43,10 +43,10 @@ the newest restores your draft.
 **Persist**. Stop the active turn before changing them. Settings are saved per
 host/project; the current chat shows the host's acknowledged choices.
 
-Codex's Model menu lists advertised models and reasoning efforts. Local-model
-mode uses the model ID installed on your server. Claude and other ACP agents
-supply their own available controls. A listed model does not guarantee account
-access to it.
+Codex's Model menu lists advertised models and reasoning efforts. Model-server
+connections use the model ID served by the selected endpoint. Claude and other
+ACP agents supply their own available controls. A listed model does not guarantee
+account access to it.
 
 | Codex access | Effect |
 | --- | --- |

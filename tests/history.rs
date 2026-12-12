@@ -1,12 +1,14 @@
 //! History is agent-owned: browsing never sends a prompt, and restore replaces
 //! the current process only after a project-validated acknowledgement and replay.
 
+#[path = "support/agent.rs"]
+mod agent_peer;
 #[path = "support/native.rs"]
 mod native_peer;
 
 use rode::{
     agent::{
-        Access, Approval, Config, Launch, Provider,
+        Access, Approval, Launch, Provider,
         history::{Browser, Scope},
         protocol::{Chat, Role},
     },
@@ -27,13 +29,7 @@ fn fixture(provider: Provider, isolated: bool) -> (tempfile::TempDir, Launch) {
     fs::write(&program, include_str!("fixtures/agent.py")).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let launch = Launch {
-        config: Config {
-            provider,
-            codex: program.to_string_lossy().into(),
-            acp_program: program.to_string_lossy().into(),
-            claude_program: program.to_string_lossy().into(),
-            ..Default::default()
-        },
+        config: agent_peer::config(provider, &program),
         plan: native_peer::prepare(
             temp.path().to_str().unwrap(),
             &sandbox::Options {
@@ -47,6 +43,7 @@ fn fixture(provider: Provider, isolated: bool) -> (tempfile::TempDir, Launch) {
     };
     (temp, launch)
 }
+#[track_caller]
 fn wait(browser: &mut Browser) {
     let until = Instant::now() + Duration::from_secs(10);
     while browser.busy {
@@ -55,6 +52,7 @@ fn wait(browser: &mut Browser) {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+#[track_caller]
 fn wait_chat(chat: &mut Chat) {
     let until = Instant::now() + Duration::from_secs(10);
     while chat.busy {

@@ -124,7 +124,8 @@ policies fail preparation rather than being presented as partially active.
 ## Extra paths and scope
 
 Agent approval cannot widen the enclosing policy. Most agents need their own
-runtime/configuration grants; local model servers also need network access.
+runtime/configuration grants; model servers also need network access, including
+over loopback.
 Codex's [Model connection only](agent-reference.md#model-connection-with-offline-tools)
 is an explicit exception for its trusted controller, with native commands still
 using the original offline plan. File-only access is a separate stricter mode.

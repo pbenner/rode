@@ -1,4 +1,4 @@
-//! Authenticated, selected-model Messages gateway shared by managed engines.
+//! Authenticated, selected-model Messages and Responses gateway shared by managed engines.
 //! Keep request policies, bounded HTTP bodies and unbuffered SSE forwarding in one place.
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -75,7 +75,7 @@ fn request_body(
     );
     if profile.backend == inference::Backend::Ollama {
         body["model"] = profile.model.clone().into();
-    } else if profile.backend == inference::Backend::Colibri {
+    } else if profile.backend == inference::Backend::Colibri && path != "/v1/responses" {
         match profile.colibri_thinking {
             inference::Thinking::Default => {}
             inference::Thinking::On => {
@@ -118,12 +118,15 @@ fn serve(
         return;
     }
     if request.method() != &tiny_http::Method::Post
-        || !matches!(path.as_str(), "/v1/messages" | "/v1/messages/count_tokens")
+        || !matches!(
+            path.as_str(),
+            "/v1/messages" | "/v1/messages/count_tokens" | "/v1/responses"
+        )
     {
         return error(
             request,
             404,
-            "This managed endpoint serves only its selected model's Messages API",
+            "This managed endpoint serves only its selected model's Messages and Responses APIs",
         );
     }
     if request.http_version() < &tiny_http::HTTPVersion(1, 1) {
@@ -140,8 +143,18 @@ fn serve(
             "Model request exceeds 64 MiB"
         );
         let body = request_body(profile, &path, serde_json::from_slice(&bytes)?)?;
-        let mut call = client.post(format!("http://127.0.0.1:{port}{path}"));
-        if profile.backend == inference::Backend::Colibri {
+        let translated = if path == "/v1/responses" {
+            Some(responses::translate(body.clone(), profile)?)
+        } else {
+            None
+        };
+        let target = if translated.is_some() {
+            "/v1/chat/completions"
+        } else {
+            &path
+        };
+        let mut call = client.post(format!("http://127.0.0.1:{port}{target}"));
+        if profile.backend != inference::Backend::Ollama {
             call = call.header("Authorization", format!("Bearer {key}"));
         }
         for header in request.headers() {
@@ -149,13 +162,13 @@ fn serve(
                 call = call.header(header.field.as_str().as_str(), header.value.as_str());
             }
         }
-        Ok((call, body))
+        Ok((call, body, translated))
     })();
-    let (call, body) = match result {
+    let (call, body, translated) = match result {
         Ok(request) => request,
         Err(e) => return error(request, 400, &format!("{e:#}")),
     };
-    let response = match call.send_json(body) {
+    let response = match call.send_json(translated.as_ref().map(|r| &r.body).unwrap_or(&body)) {
         Ok(response) => response,
         Err(e) => {
             return error(
@@ -165,6 +178,61 @@ fn serve(
             );
         }
     };
+    if let Some(translated) = translated {
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let mut diagnostic = String::new();
+            let _ = response
+                .into_body()
+                .into_reader()
+                .take(8192)
+                .read_to_string(&mut diagnostic);
+            return error(
+                request,
+                status,
+                &format!(
+                    "{} rejected the model request: {}",
+                    profile.backend.label(),
+                    diagnostic.replace(key, "[redacted]")
+                ),
+            );
+        }
+        if !response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/event-stream"))
+        {
+            return error(
+                request,
+                502,
+                "Model server did not return a Chat Completions event stream",
+            );
+        }
+        let mut writer = request.into_writer();
+        let _ = (|| -> Result<()> {
+            write!(
+                writer,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            )?;
+            writer.flush()?;
+            let mut chunks = Chunks(&mut writer);
+            if let Err(error) = responses::forward(
+                response.into_body().into_reader(),
+                &mut chunks,
+                translated,
+                &profile.model_id,
+            ) {
+                let event = serde_json::json!({"type":"error", "code":"model_stream_error", "message":format!("{error:#}").replace(key, "[redacted]")});
+                writeln!(chunks, "event: error\ndata: {event}\n")?;
+                chunks.flush()?;
+            }
+            writer.write_all(b"0\r\n\r\n")?;
+            writer.flush()?;
+            Ok(())
+        })();
+        return;
+    }
     // tiny_http buffers ordinary response bodies. Write and flush every decoded
     // HTTP chunk explicitly so even a short first SSE event arrives immediately.
     let status = response.status();
@@ -198,6 +266,22 @@ fn serve(
         writer.write_all(b"0\r\n\r\n")?;
         writer.flush()
     })();
+}
+
+/// HTTP chunk framing without buffering complete generations.
+struct Chunks<'a>(&'a mut dyn Write);
+impl Write for Chunks<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if !bytes.is_empty() {
+            write!(self.0, "{:X}\r\n", bytes.len())?;
+            self.0.write_all(bytes)?;
+            self.0.write_all(b"\r\n")?;
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
 }
 pub(super) fn start(port: u16, profile: inference::Profile, key: String) -> Result<Gateway> {
     let server = Arc::new(HttpServer::http(("127.0.0.1", 0)).map_err(|e| anyhow::anyhow!("{e}"))?);

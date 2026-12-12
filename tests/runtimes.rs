@@ -507,7 +507,7 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             policy: info.policy.clone(),
             mode: info.mode.clone(),
             config: rode_agent_core::Config {
-                provider: rode_agent_core::Provider::Claude,
+                provider: rode_agent_core::Provider::ClaudeLocal,
                 claude_program: executable.to_string_lossy().into(),
                 model_server: info.id.clone(),
                 ..Default::default()
@@ -526,6 +526,11 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             text: Some("Use managed model".into()),
             attachments: vec![],
         };
+        let mut codex_agent = agent.clone();
+        codex_agent.id = rode_session::new_id().unwrap();
+        codex_agent.config.provider = rode_agent_core::Provider::Local;
+        codex_agent.config.codex = executable.to_string_lossy().into();
+        codex_agent.config.local_url = "unused invalid manual endpoint".into();
         let mut denied = agent.clone();
         denied.policy = "wrong-policy".into();
         assert!(
@@ -560,11 +565,7 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
         assert_eq!(used["auth_token_present"], backend != Backend::Colibri);
         assert_eq!(
             used["gateway_owner"],
-            if backend == Backend::Ollama || thinking != Thinking::Default {
-                serde_json::json!(backend.label().to_lowercase())
-            } else {
-                serde_json::Value::Null
-            }
+            serde_json::json!(backend.label().to_lowercase())
         );
         let received: serde_json::Value =
             serde_json::from_slice(&fs::read(model.join("request.json")).unwrap()).unwrap();
@@ -577,6 +578,21 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             }
         );
         assert_eq!(used["permission_mode"], "default");
+        let codex_id = codex_agent.id.clone();
+        fixture.agents.push((codex_id.clone(), info.policy.clone()));
+        fixture
+            .rpc(rode_session::Request::CreateAgent {
+                spec: Box::new(codex_agent),
+            })
+            .unwrap();
+        until(|| fixture.root.path().join("codex-model-used.json").exists());
+        let codex_used: serde_json::Value = serde_json::from_slice(
+            &fs::read(fixture.root.path().join("codex-model-used.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(codex_used["model"], model_id);
+        assert_eq!(codex_used["context"], 32768);
+
         drop(view);
         until(|| {
             fixture
@@ -596,6 +612,16 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
         fixture
             .rpc(rode_session::Request::EndAgent {
                 id,
+                policy: info.policy.clone(),
+            })
+            .unwrap();
+        assert!(
+            fixture.infos().iter().any(|i| i.id == info.id && i.alive),
+            "Codex must retain its model after Claude ends"
+        );
+        fixture
+            .rpc(rode_session::Request::EndAgent {
+                id: codex_id,
                 policy: info.policy.clone(),
             })
             .unwrap();
@@ -656,6 +682,119 @@ fn managed_models_stream_through_native_relays_and_follow_agent_ownership() {
             let worker: serde_json::Value =
                 serde_json::from_slice(&fs::read(model.join("worker.json")).unwrap()).unwrap();
             assert!(!std::path::Path::new(&format!("/proc/{}", worker["pid"])).exists());
+        }
+    }
+}
+
+#[test]
+fn installed_codex_executes_tools_through_the_managed_responses_adapter() {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(program) = std::env::var("RODE_TEST_CODEX") else {
+        capabilities::skip(
+            "codex",
+            "Set RODE_TEST_CODEX for managed Responses tool execution with the real CLI",
+        );
+        return;
+    };
+    let mut fixture = Fixture::new();
+    let root = fixture.root.path();
+    let model = root.join("model");
+    fs::create_dir(&model).unwrap();
+    fs::write(model.join("real-codex"), "1").unwrap();
+    let home = root.join("codex-home");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("config.toml"), "[features]\ncode_mode = true\n").unwrap();
+    let executable = root.join("model-peer");
+    fs::write(&executable, include_str!("fixtures/model_server.py")).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let root = root.to_string_lossy().into_owned();
+    let info = fixture.create(
+        Start::Inference {
+            scope: None,
+            profile: rode_runtime_core::inference::Profile {
+                executable: executable.to_string_lossy().into(),
+                model: model.to_string_lossy().into(),
+                gpu: false,
+                ..Default::default()
+            },
+        },
+        vec![
+            env!("CARGO_BIN_EXE_rode-sessiond").into(),
+            "--inference-worker".into(),
+        ],
+        "off",
+        false,
+    );
+    let view = fixture.attach(&info);
+    wait(
+        &view,
+        |u| matches!(u, Update::State(s) if s.info.status == "Ready"),
+    );
+    let id = rode_session::new_id().unwrap();
+    fixture.agents.push((id.clone(), info.policy.clone()));
+    fixture
+        .rpc(rode_session::Request::CreateAgent {
+            spec: Box::new(rode_agent_core::service::Spec {
+                id: id.clone(),
+                name: "Real local Codex".into(),
+                policy: info.policy.clone(),
+                mode: info.mode.clone(),
+                config: rode_agent_core::Config {
+                    provider: rode_agent_core::Provider::Local,
+                    model_server: info.id.clone(),
+                    codex: program.clone(),
+                    access: rode_agent_core::Access::Full,
+                    approval: rode_agent_core::Approval::Never,
+                    ..Default::default()
+                },
+                plan: rode_agent_core::Plan {
+                    root: root.clone(),
+                    ..Default::default()
+                },
+                file_tool_plan: None,
+                executable: program,
+                env: BTreeMap::from([
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    ("CODEX_HOME".into(), home.to_string_lossy().into()),
+                    ("HOME".into(), root.clone()),
+                ]),
+                python: "off".into(),
+                persistent: rode_agent_core::service::Persistence::On,
+                text: Some("Write the requested fixture file, then finish.".into()),
+                attachments: vec![],
+            }),
+        })
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    let file = std::path::Path::new(&root).join("rode-tool-result.txt");
+    while !matches!(fs::read_to_string(&file).as_deref(), Ok("RODE_TOOL_OK")) {
+        assert!(
+            Instant::now() < until,
+            "Real Codex did not execute the managed tool; latest backend request: {}",
+            fs::read_to_string(model.join("codex-request.json")).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    until_result(&model);
+
+    fn until_result(model: &std::path::Path) {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let request = fs::read(model.join("codex-request.json"))
+                .ok()
+                .and_then(|v| serde_json::from_slice::<serde_json::Value>(&v).ok());
+            if request.is_some_and(|v| {
+                v["body"]["messages"]
+                    .as_array()
+                    .is_some_and(|messages| messages.iter().any(|m| m["role"] == "tool"))
+            }) {
+                return;
+            }
+            assert!(
+                Instant::now() < until,
+                "Codex did not return its tool result to the managed model"
+            );
+            std::thread::sleep(Duration::from_millis(25));
         }
     }
 }
@@ -867,7 +1006,7 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
                         policy: info.policy.clone(),
                         mode: info.mode.clone(),
                         config: rode_agent_core::Config {
-                            provider: rode_agent_core::Provider::Claude,
+                            provider: rode_agent_core::Provider::ClaudeLocal,
                             claude_program: adapter.to_string_lossy().into(),
                             model_server: info.id.clone(),
                             ..Default::default()

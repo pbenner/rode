@@ -30,6 +30,16 @@ impl Endpoint {
         config: &mut rode_agent_core::Config,
         env: &mut BTreeMap<String, String>,
     ) {
+        if config.provider == rode_agent_core::Provider::Local {
+            env.insert("RODE_MODEL_API_KEY".into(), self.key.clone());
+            env.insert("RODE_MODEL_BASE_URL".into(), format!("{}/v1", self.url));
+            env.insert("RODE_MODEL_ID".into(), self.profile.model_id.clone());
+            env.insert(
+                "RODE_MODEL_CONTEXT".into(),
+                self.profile.context.to_string(),
+            );
+            return;
+        }
         // Empty values also override any provider credentials inherited by the daemon.
         for name in [
             "ANTHROPIC_AUTH_TOKEN",
@@ -343,6 +353,42 @@ pub(crate) fn worker() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_codex_resolves_credentials_privately_without_overwriting_manual_preferences() {
+        let endpoint = Endpoint {
+            url: "http://127.0.0.1:1234".into(),
+            key: "private-capability".into(),
+            profile: Profile {
+                model_id: "selected-model".into(),
+                context: 32768,
+                ..Default::default()
+            },
+        };
+        let mut config = rode_agent_core::Config {
+            provider: rode_agent_core::Provider::Local,
+            model_server: "s-model".into(),
+            local_url: "http://manual.invalid/v1".into(),
+            local_model: "manual-model".into(),
+            ..Default::default()
+        };
+        let before = config.clone();
+        let mut env = BTreeMap::new();
+        endpoint.configure(&mut config, &mut env);
+        assert_eq!(config, before);
+        assert_eq!(env["RODE_MODEL_BASE_URL"], "http://127.0.0.1:1234/v1");
+        assert_eq!(env["RODE_MODEL_API_KEY"], "private-capability");
+        assert_eq!(env["RODE_MODEL_ID"], "selected-model");
+        assert_eq!(env["RODE_MODEL_CONTEXT"], "32768");
+        assert!(!env.contains_key("ANTHROPIC_API_KEY"));
+        assert!(
+            !config
+                .argv()
+                .unwrap()
+                .join(" ")
+                .contains("private-capability")
+        );
+    }
 
     #[test]
     fn managed_agents_size_tool_results_for_the_selected_context() {

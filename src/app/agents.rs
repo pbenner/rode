@@ -80,18 +80,21 @@ pub(super) struct Agents {
     prompt_reader_failed: bool,
 }
 impl Agents {
-    pub(in crate::app) fn model_server_settings_open(&self) -> bool {
-        self.settings && self.config.provider == Provider::Claude
+    pub(in crate::app) fn model_server_picker_visible(&self) -> bool {
+        self.config.provider.is_local()
     }
     /// Restore a bounded host/project configuration map and the global display
     /// choice. Initialize inert chat/history/setup views without starting work.
     pub(super) fn load(storage: Option<&dyn eframe::Storage>) -> Self {
-        let preferences = storage
+        let mut preferences: Preferences = storage
             .and_then(|s| s.get_string("agent_preferences"))
             .filter(|s| s.len() <= 256 * 1024)
             .and_then(|s| serde_json::from_str::<Preferences>(&s).ok())
             .filter(|p| p.len() <= 128)
             .unwrap_or_default();
+        for config in preferences.values_mut() {
+            config.migrate_provider();
+        }
         Self {
             chat: Chat::default(),
             catalog: None,
@@ -426,6 +429,9 @@ impl EditorApp {
         ) else {
             return;
         };
+        if actions.model_servers {
+            self.reveal_panel(Panel::Models, ctx);
+        }
         if actions.save {
             self.save_all(ctx);
         }

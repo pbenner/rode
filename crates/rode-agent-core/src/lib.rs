@@ -48,10 +48,12 @@ pub enum Provider {
     /// Codex app-server using its configured provider and credentials.
     #[default]
     Codex,
-    /// Codex app-server using an explicitly configured local Responses endpoint.
+    /// Codex app-server using a managed model server or a custom Responses endpoint.
     Local,
     /// Anthropic Claude Code through its installed Claude Agent SDK ACP adapter.
     Claude,
+    /// Claude Code's ACP tools using a selected managed model server.
+    ClaudeLocal,
     /// An installed Agent Client Protocol v1 executable.
     Acp,
 }
@@ -118,19 +120,36 @@ impl Access {
 }
 impl Provider {
     /// Providers offered by the chat selector, in presentation order.
-    pub const ALL: [Self; 4] = [Self::Codex, Self::Local, Self::Claude, Self::Acp];
+    pub const ALL: [Self; 5] = [
+        Self::Codex,
+        Self::Local,
+        Self::Claude,
+        Self::ClaudeLocal,
+        Self::Acp,
+    ];
 
     /// Whether this provider speaks ACP, independently of its executable preset.
     pub fn is_acp(self) -> bool {
-        matches!(self, Self::Claude | Self::Acp)
+        self.is_claude() || self == Self::Acp
+    }
+
+    /// Both Claude connections use the same installed ACP adapter.
+    pub fn is_claude(self) -> bool {
+        matches!(self, Self::Claude | Self::ClaudeLocal)
+    }
+
+    /// Connections whose inference is explicitly self-hosted.
+    pub fn is_local(self) -> bool {
+        matches!(self, Self::Local | Self::ClaudeLocal)
     }
 
     /// Human-readable provider name for settings and chat headers.
     pub fn label(self) -> &'static str {
         match self {
             Self::Codex => "Codex",
-            Self::Local => "Codex · local model",
-            Self::Claude => "Claude Code · Anthropic",
+            Self::Local => "Codex · model server",
+            Self::Claude => "Claude Code",
+            Self::ClaudeLocal => "Claude Code · model server",
             Self::Acp => "Other agent · ACP",
         }
     }
@@ -150,7 +169,8 @@ pub struct Config {
     pub local_model: String,
     /// Responses API base URL; localhost refers to the project host, including over SSH.
     pub local_url: String,
-    /// Exact ready managed model runtime on this host; empty uses the provider's normal connection.
+    /// Exact ready managed model runtime on this host. Required for local Claude;
+    /// empty selects the custom endpoint for local Codex.
     pub model_server: String,
     /// Installed ACP agent executable on the project host.
     pub acp_program: String,
@@ -201,12 +221,25 @@ impl Default for Config {
 impl Config {
     /// Claude uses a managed self-hosted model without Anthropic's Auto classifier.
     pub fn managed_claude(&self) -> bool {
-        self.provider == Provider::Claude && !self.model_server.is_empty()
+        self.provider.is_claude() && !self.model_server.is_empty()
+    }
+
+    /// The host must resolve this server under the captured project policy.
+    pub fn managed_model(&self) -> bool {
+        (self.provider.is_local() || self.provider == Provider::Claude)
+            && !self.model_server.is_empty()
+    }
+
+    /// Preserve old managed Claude preferences under the explicit local selector.
+    pub fn migrate_provider(&mut self) {
+        if self.managed_claude() {
+            self.provider = Provider::ClaudeLocal;
+        }
     }
 
     /// Executable for the selected ACP provider. Default Claude settings use managed discovery.
     pub fn acp_program(&self) -> &str {
-        if self.provider == Provider::Claude {
+        if self.provider.is_claude() {
             match self.claude_program.trim() {
                 "" | "auto" | CLAUDE_ACP => AUTO_CLAUDE,
                 program => program,
@@ -218,7 +251,7 @@ impl Config {
 
     /// Literal arguments for the selected ACP provider.
     pub fn acp_arguments(&self) -> &[String] {
-        if self.provider == Provider::Claude {
+        if self.provider.is_claude() {
             &self.claude_arguments
         } else {
             &self.acp_arguments
@@ -227,7 +260,7 @@ impl Config {
 
     /// Edit the selected provider's argument list without overwriting another provider.
     pub fn acp_arguments_mut(&mut self) -> &mut Vec<String> {
-        if self.provider == Provider::Claude {
+        if self.provider.is_claude() {
             &mut self.claude_arguments
         } else {
             &mut self.acp_arguments
@@ -236,7 +269,7 @@ impl Config {
 
     /// Saved options for the selected ACP provider.
     pub fn acp_options(&self) -> &BTreeMap<String, Value> {
-        if self.provider == Provider::Claude {
+        if self.provider.is_claude() {
             &self.claude_options
         } else {
             &self.acp_options
@@ -245,7 +278,7 @@ impl Config {
 
     /// Edit only the selected provider's advertised options.
     pub fn acp_options_mut(&mut self) -> &mut BTreeMap<String, Value> {
-        if self.provider == Provider::Claude {
+        if self.provider.is_claude() {
             &mut self.claude_options
         } else {
             &mut self.acp_options
@@ -272,7 +305,9 @@ impl Config {
     }
     /// Return the model setting appropriate to the selected provider.
     pub fn model(&self) -> &str {
-        if self.provider == Provider::Local {
+        if self.provider == Provider::Local && self.managed_model() {
+            ""
+        } else if self.provider == Provider::Local {
             &self.local_model
         } else {
             &self.model
@@ -286,6 +321,10 @@ impl Config {
     /// Construct arguments with optional model validation for history browsing.
     pub fn arguments(&self, require_model: bool) -> Result<Vec<String>> {
         ensure!(
+            self.provider != Provider::ClaudeLocal || !self.model_server.is_empty(),
+            "Select a ready model server in Chat before using Claude Code · model server."
+        );
+        ensure!(
             self.model_server.len() <= 128
                 && self
                     .model_server
@@ -295,7 +334,7 @@ impl Config {
         );
         ensure!(
             self.network != network::Network::ModelOnly || !self.provider.is_acp(),
-            "Model connection only is supported by Codex and Codex local models. This ACP provider cannot enforce offline tools."
+            "Model connection only is supported by Codex and Codex · model server. This ACP provider cannot enforce offline tools."
         );
         ensure!(
             !self.files_only() || !self.provider.is_acp(),
@@ -367,10 +406,16 @@ impl Config {
         );
         if self.provider == Provider::Local {
             ensure!(
-                !require_model || !self.local_model.trim().is_empty(),
-                "Enter an installed local model name in Agent settings."
+                !require_model || self.managed_model() || !self.local_model.trim().is_empty(),
+                "Select a model server or enter an installed model name in Chat."
             );
-            let url = self.local_url.trim().trim_end_matches('/');
+            // A managed URL is resolved privately by the host transport. Never
+            // accidentally use the manual endpoint before that resolution.
+            let url = if self.managed_model() {
+                "http://127.0.0.1:0/v1"
+            } else {
+                self.local_url.trim().trim_end_matches('/')
+            };
             ensure!(
                 (url.starts_with("http://") || url.starts_with("https://"))
                     && url.len() <= 2048
@@ -381,7 +426,7 @@ impl Config {
                 ("model_provider", Value::String("rode_local".into())),
                 (
                     "model_providers.rode_local.name",
-                    Value::String("Local model".into()),
+                    Value::String("Model server".into()),
                 ),
                 (
                     "model_providers.rode_local.base_url",
@@ -402,6 +447,12 @@ impl Config {
                 ("web_search", Value::String("disabled".into())),
             ] {
                 args.extend(["-c".into(), format!("{key}={value}")]);
+            }
+            if self.managed_model() {
+                args.extend([
+                    "-c".into(),
+                    "model_providers.rode_local.env_key=\"RODE_MODEL_API_KEY\"".into(),
+                ]);
             }
         }
         Ok(args)

@@ -3,6 +3,50 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn local_providers_select_managed_servers_without_cloud_fallback() {
+    let mut config = Config {
+        provider: Provider::ClaudeLocal,
+        ..Default::default()
+    };
+    assert!(
+        config
+            .argv()
+            .unwrap_err()
+            .to_string()
+            .contains("Select a ready model server")
+    );
+    config.model_server = "s-model".into();
+    assert_eq!(config.argv().unwrap(), [AUTO_CLAUDE]);
+    assert!(config.managed_claude());
+    config.provider = Provider::Local;
+    config.local_url = "invalid unused URL".into();
+    let argv = config.argv().unwrap();
+    assert!(argv.iter().any(|a| a.contains("http://127.0.0.1:0/v1")));
+    assert!(argv.iter().any(|a| a.contains("RODE_MODEL_API_KEY")));
+    assert!(!argv.iter().any(|a| a.contains("invalid unused URL")));
+    config.local_model = "manual-model".into();
+    assert_eq!(
+        config.model(),
+        "",
+        "Turn overrides must not replace the managed model"
+    );
+    config.model_server.clear();
+    assert_eq!(config.model(), "manual-model");
+    assert!(
+        config.argv().is_err(),
+        "Manual endpoints must still validate"
+    );
+    let mut old = Config {
+        provider: Provider::Claude,
+        model_server: "s-saved".into(),
+        ..Default::default()
+    };
+    old.migrate_provider();
+    assert_eq!(old.provider, Provider::ClaudeLocal);
+    assert_eq!(old.model_server, "s-saved");
+}
+
+#[test]
 fn defaults_discover_both_agents_and_explicit_claude_overrides_stay_literal() {
     let defaults: Config = serde_json::from_str("{}").unwrap();
     assert_eq!(defaults.provider, Provider::Codex);

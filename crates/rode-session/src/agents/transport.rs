@@ -90,6 +90,33 @@ impl rode_agent_core::Factory for Factory {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<rode_agent_core::Session> {
         let mut argv = launch.config.arguments(!history)?;
+        if launch.config.provider == rode_agent_core::Provider::Local
+            && launch.config.managed_model()
+        {
+            // Only the owning host resolves these private endpoint values. Keep
+            // them out of saved configurations and never put the key in argv.
+            for (setting, name, number) in [
+                (
+                    "model_providers.rode_local.base_url",
+                    "RODE_MODEL_BASE_URL",
+                    false,
+                ),
+                ("model", "RODE_MODEL_ID", false),
+                ("model_context_window", "RODE_MODEL_CONTEXT", true),
+            ] {
+                let value = self
+                    .spec
+                    .env
+                    .get(name)
+                    .context("Managed model endpoint was not resolved on this host")?;
+                let value = if number {
+                    serde_json::Value::from(value.parse::<u32>()?)
+                } else {
+                    serde_json::Value::from(value.clone())
+                };
+                argv.extend(["-c".into(), format!("{setting}={value}")]);
+            }
+        }
         argv[0] = self.spec.executable.clone();
         // A normal-mode plan may still carry an optional environment launcher.
         let mut argv_with_policy = self.spec.plan.controller_prefix(launch.config.network)?;

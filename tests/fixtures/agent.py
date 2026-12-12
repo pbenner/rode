@@ -20,7 +20,15 @@ counter = 0
 pending = None
 waiting = None
 child = None
-option_values = {"model": "fixture-fast", "mode": "ask", "effort": "low", "automatic": False}
+model_choices = ["fixture-fast", "fixture-deep"]
+if "--managed-model" in sys.argv:
+    model_choices = list(dict.fromkeys([os.environ["ANTHROPIC_MODEL"], *model_choices]))
+option_values = {
+    "model": model_choices[0],
+    "mode": "ask",
+    "effort": "low",
+    "automatic": False,
+}
 
 
 def history_options():
@@ -65,7 +73,7 @@ def controls():
     """Advertise dependent model/effort choices and a permission mode without inference."""
     options = []
     for name, category, values in [
-        ("model", "model", ["fixture-fast", "fixture-deep"]),
+        ("model", "model", model_choices),
         ("mode", "mode", ["ask", "code"]),
         (
             "effort",

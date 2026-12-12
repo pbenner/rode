@@ -1,5 +1,13 @@
 //! Real native controllers and disposable stdio bridges. Fixtures never use a
-//! model, account or inference endpoint, and own isolated runtime directories.
+//! real model or account, and own isolated runtime directories. Managed providers
+//! use the deterministic HTTP peer under the real native model-runtime lifecycle.
+#[path = "support/agent.rs"]
+mod agent_peer;
+#[path = "support/process.rs"]
+#[allow(dead_code)]
+mod fixture_process;
+
+use anyhow::{Context, bail, ensure};
 use rode_agent_core::{
     Config, Plan, Provider,
     history::Owner,
@@ -16,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[track_caller]
 fn wait(check: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(12);
     while !check() {
@@ -24,6 +33,51 @@ fn wait(check: impl Fn() -> bool) {
             "Timed out waiting for native agent work"
         );
         std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+fn wait_model_ready(view: &rode::process::Session) -> anyhow::Result<()> {
+    use rode::process::Event;
+    use rode_runtime_core::service::Update;
+
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut last = "No model state received".to_owned();
+    loop {
+        ensure!(
+            Instant::now() < deadline,
+            "Model readiness timed out: {last}"
+        );
+        match view.poll() {
+            Some(Event::Message(value)) => match serde_json::from_value::<Update>(value)
+                .context("Decode model fixture state")?
+            {
+                Update::State(state) => {
+                    last = format!(
+                        "{}; alive={}; busy={}; error={}; logs={}",
+                        state.info.status,
+                        state.info.alive,
+                        state.info.busy,
+                        state.error,
+                        state
+                            .inference
+                            .as_ref()
+                            .map_or("", |view| view.logs.as_str()),
+                    );
+                    ensure!(state.error.is_empty(), "Model startup failed: {last}");
+                    ensure!(state.info.alive || state.info.busy, "Model stopped: {last}");
+                    if state.info.attached && !state.info.busy && state.info.status == "Ready" {
+                        return Ok(());
+                    }
+                }
+                Update::Error(error) => bail!("Model attachment failed: {error}; {last}"),
+                _ => {}
+            },
+            Some(Event::Error(error)) => bail!("Model transport failed: {error}; {last}"),
+            Some(Event::Exited(code)) => bail!("Model view exited {code:?}; {last}"),
+            Some(Event::Stderr(text)) => eprintln!("Model fixture attachment: {text}"),
+            Some(Event::Started) => {}
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
     }
 }
 struct Fixture {
@@ -73,6 +127,87 @@ impl Fixture {
         };
         infos
     }
+    fn models(&self) -> Vec<rode_runtime_core::service::Info> {
+        let Response::Runtimes(infos) = self.rpc(&Request::Runtimes).unwrap() else {
+            panic!()
+        };
+        infos
+    }
+    fn model(&self, source: &str) -> anyhow::Result<(String, rode::process::Session)> {
+        use rode_runtime_core::{inference::Profile, service};
+        let directory = tempfile::Builder::new()
+            .prefix("model-")
+            .tempdir_in(&self.root)
+            .context("Create model fixture directory")?
+            .keep();
+        let executable = directory.join("model-peer");
+        fs::write(&executable, source)?;
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
+        let spec = service::Spec {
+            sources: BTreeMap::new(),
+            id: rode_session::new_id().unwrap(),
+            name: "Agent fixture model".into(),
+            root: self.root.to_string_lossy().into(),
+            policy: "a".repeat(64),
+            mode: "NORMAL MODE".into(),
+            document: String::new(),
+            argv: vec![
+                env!("CARGO_BIN_EXE_rode-sessiond").into(),
+                "--inference-worker".into(),
+            ],
+            prefix: vec![],
+            env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            python: "off".into(),
+            python_program: false,
+            persistent: false,
+            target: None,
+            start: service::Start::Inference {
+                scope: None,
+                profile: Profile {
+                    executable: executable.to_string_lossy().into(),
+                    model: directory.to_string_lossy().into(),
+                    gpu: false,
+                    ..Default::default()
+                },
+            },
+        };
+        let Response::Runtime(info) = self
+            .rpc(&Request::CreateRuntime {
+                spec: Box::new(spec),
+            })
+            .context("Create native model fixture")?
+        else {
+            bail!("Unexpected response to CreateRuntime")
+        };
+        // Hold the initial view until CreateAgent acquires its own model lease.
+        // Dropping it then exercises ordinary unattached-server cleanup when
+        // the final agent ends, rather than a persistent fixture-only shortcut.
+        let view = rode::process::Session::start(
+            rode::process::Launch {
+                argv: vec![
+                    "env".into(),
+                    format!("RODE_SESSION_DIR={}", self.runtime.display()),
+                    env!("CARGO_BIN_EXE_rode-sessiond").into(),
+                    "attach-runtime".into(),
+                    info.id.clone(),
+                    info.policy.clone(),
+                ],
+                plan: rode::sandbox::Plan {
+                    root: self.root.to_string_lossy().into(),
+                    ..Default::default()
+                },
+                remote: None,
+                python: "off".into(),
+                python_program: false,
+                native_debug: false,
+                line_limit: service::ATTACHMENT_LINE_LIMIT,
+            },
+            std::sync::Arc::new(|| {}),
+        )
+        .context("Attach model fixture")?;
+        wait_model_ready(&view).with_context(|| format!("Model fixture {}", info.id))?;
+        Ok((info.id, view))
+    }
     fn create(&self, provider: Provider, persistent: impl Into<Persistence>, prompt: &str) -> Info {
         self.create_with_attachments(provider, persistent, prompt, vec![])
     }
@@ -92,16 +227,21 @@ impl Fixture {
         prompt: Option<&str>,
         attachments: Vec<rode_agent_core::attachment::Attachment>,
     ) -> Info {
+        let model = agent_peer::requires_managed_model(provider).then(|| {
+            self.model(include_str!("fixtures/model_server.py"))
+                .unwrap_or_else(|error| panic!("{provider:?} fixture: {error:#}"))
+        });
         let executable = self.root.join("agent.py").to_string_lossy().into_owned();
         let config = Config {
-            provider,
-            codex: executable.clone(),
-            acp_program: executable.clone(),
-            claude_program: executable.clone(),
-            claude_arguments: vec!["--acp".into()],
+            claude_arguments: if model.is_some() {
+                vec!["--acp".into(), "--managed-model".into()]
+            } else {
+                vec!["--acp".into()]
+            },
             acp_arguments: vec!["--acp".into()],
             local_model: "fixture-only".into(),
-            ..Default::default()
+            model_server: model.as_ref().map(|(id, _)| id.clone()).unwrap_or_default(),
+            ..agent_peer::config(provider, &self.root.join("agent.py"))
         };
         let spec = Spec {
             id: rode_session::new_id().unwrap(),
@@ -197,13 +337,22 @@ impl Fixture {
         std::thread::spawn(move || {
             let mut previous = None;
             for line in BufReader::new(stdout).lines() {
-                let line = line.unwrap();
-                let state = serde_json::from_str::<rode_agent_core::service::Update>(&line)
-                    .unwrap()
-                    .apply(previous.as_ref())
-                    .unwrap();
-                previous = Some(state.clone());
-                if tx.send(state).is_err() {
+                let state = (|| -> anyhow::Result<State> {
+                    let line = line.context("Read native agent update")?;
+                    serde_json::from_str::<rode_agent_core::service::Update>(&line)
+                        .context("Decode native agent update")?
+                        .apply(previous.as_ref())
+                        .context("Apply native agent update")
+                })();
+                let failed = state.is_err();
+                if let Ok(state) = &state {
+                    previous = Some(state.clone());
+                }
+                if tx
+                    .send(state.map_err(|error| format!("{error:#}")))
+                    .is_err()
+                    || failed
+                {
                     break;
                 }
             }
@@ -497,19 +646,47 @@ fn abandoned_remote_agent_views_expire_without_ending_persistent_work() {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        for info in self.infos() {
-            let _ = self.rpc(&Request::EndAgent {
-                id: info.id,
-                policy: info.policy,
-            });
+        // A setup/transport assertion must not become a second panic in Drop,
+        // which aborts libtest and hides the original failure. Still attempt
+        // both cleanup paths when one service operation fails.
+        for request in [Request::Agents, Request::Runtimes] {
+            let requests: anyhow::Result<Vec<Request>> = match self.rpc(&request) {
+                Ok(Response::Agents(infos)) => Ok(infos
+                    .into_iter()
+                    .map(|info| Request::EndAgent {
+                        id: info.id,
+                        policy: info.policy,
+                    })
+                    .collect()),
+                Ok(Response::Runtimes(infos)) => Ok(infos
+                    .into_iter()
+                    .map(|info| Request::EndRuntime {
+                        id: info.id,
+                        policy: info.policy,
+                    })
+                    .collect()),
+                Ok(_) => Err(anyhow::anyhow!("Unexpected cleanup discovery response")),
+                Err(error) => Err(error),
+            };
+            match requests {
+                Ok(requests) => {
+                    for request in requests {
+                        if let Err(error) = self.rpc(&request) {
+                            eprintln!("Fixture cleanup {}: {error:#}", self.base.path().display());
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Fixture cleanup {}: {error:#}", self.base.path().display())
+                }
+            }
         }
-        let _ = &self.base;
     }
 }
 struct View {
     child: Child,
     input: ChildStdin,
-    events: mpsc::Receiver<State>,
+    events: mpsc::Receiver<Result<State, String>>,
     last: std::cell::RefCell<Option<State>>,
 }
 
@@ -900,6 +1077,7 @@ impl View {
         });
         self.until(|s| s.queue.acknowledged == request)
     }
+    #[track_caller]
     fn until(&self, check: impl Fn(&State) -> bool) -> State {
         if let Some(state) = self.last.borrow().as_ref().filter(|state| check(state)) {
             return state.clone();
@@ -908,8 +1086,9 @@ impl View {
         loop {
             let state = self
                 .events
-                .recv_timeout(Duration::from_secs(12))
-                .expect("No agent state");
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|error| panic!("Agent update {error}; {}", self.diagnostics()))
+                .unwrap_or_else(|error| panic!("{error}; {}", self.diagnostics()));
             *self.last.borrow_mut() = Some(state.clone());
             if check(&state) {
                 return state;
@@ -917,9 +1096,25 @@ impl View {
             assert!(
                 Instant::now() < deadline,
                 "Agent state did not settle: {}",
-                state.info.status
+                self.diagnostics()
             );
         }
+    }
+    fn diagnostics(&self) -> String {
+        self.last.borrow().as_ref().map_or_else(
+            || format!("view pid={}; no state received", self.child.id()),
+            |state| {
+                format!(
+                    "provider={:?}; agent={}; status={}; chat={}; completed={}; error={}",
+                    state.chat.config.provider,
+                    state.info.id,
+                    state.info.status,
+                    state.chat.status,
+                    state.chat.completed,
+                    state.error,
+                )
+            },
+        )
     }
 }
 impl Drop for View {
@@ -927,6 +1122,89 @@ impl Drop for View {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn managed_fixture_reports_startup_failure_and_releases_the_runtime() {
+    let fixture = Fixture::new();
+    let source = "#!/usr/bin/python3 -I\nimport sys\nprint('deliberate model fixture failure', file=sys.stderr, flush=True)\nsys.exit(7)\n";
+    let error = match fixture.model(source) {
+        Ok(_) => panic!("A failed model was reported ready"),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(
+        error.contains("deliberate model fixture failure"),
+        "{error}"
+    );
+    assert!(!error.contains("timed out"), "{error}");
+    assert!(fixture.infos().is_empty(), "Failed setup started an agent");
+    wait(|| fixture.models().is_empty());
+    wait(|| !fixture.runtime.join("socket").exists());
+}
+
+#[test]
+fn managed_fixture_survives_view_detachment_and_stops_with_its_last_agent() {
+    let fixture = Fixture::new();
+    fs::write(fixture.root.join("continue"), "yes").unwrap();
+    let info = fixture.create(Provider::ClaudeLocal, Persistence::On, "first");
+    let view = fixture.attach(&info);
+    let state = view.until(|state| !state.chat.busy && state.chat.completed == 1);
+    let control = state
+        .chat
+        .controls
+        .iter()
+        .find(|control| control.id == "model")
+        .unwrap();
+    assert_eq!(control.current, "colibri");
+    assert!(control.options.iter().any(|option| option.id == "colibri"));
+    let models = fixture.models();
+    assert_eq!(models.len(), 1);
+    assert_eq!(state.chat.config.model_server, models[0].id);
+    assert!(
+        !models[0].persistent,
+        "The agent lease must keep the fixture alive"
+    );
+    let records: Vec<serde_json::Value> = fs::read_dir(&fixture.root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("worker.json"))
+        .filter(|path| path.is_file())
+        .map(|path| serde_json::from_slice(&fs::read(path).unwrap()).unwrap())
+        .collect();
+    assert_eq!(records.len(), 1, "Expected one model worker record");
+    let workers = ["pid", "child_pid"].map(|key| records[0][key].as_u64().unwrap() as u32);
+    assert!(workers.into_iter().all(fixture_process::running));
+    drop(view);
+    wait(|| fixture.infos().iter().all(|info| !info.attached));
+    wait(|| fixture.models().iter().all(|info| !info.attached));
+    assert!(
+        fixture
+            .models()
+            .iter()
+            .any(|info| info.alive && info.status == "Ready")
+    );
+
+    let mut view = fixture.attach(&info);
+    view.until(|state| !state.chat.busy && state.chat.completed == 1);
+    view.send(Action::Submit {
+        text: "after reattachment".into(),
+        attachments: vec![],
+        config: Box::new(state.chat.config),
+    });
+    view.until(|state| !state.chat.busy && state.chat.completed == 2);
+    fixture
+        .rpc(&Request::EndAgent {
+            id: info.id,
+            policy: info.policy,
+        })
+        .unwrap();
+    drop(view);
+    wait(|| fixture.models().is_empty());
+    wait(|| {
+        workers
+            .into_iter()
+            .all(|pid| !fixture_process::running(pid))
+    });
+    wait(|| !fixture.runtime.join("socket").exists());
 }
 
 #[test]
