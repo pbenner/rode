@@ -3,6 +3,7 @@ mod colibri;
 mod gateway;
 mod launch;
 mod ollama;
+mod responses;
 use anyhow::{Context, Result, ensure};
 use rode_runtime_core::inference::{self, Command as Input, Event};
 use std::{
@@ -256,13 +257,9 @@ fn serve(output: Output) -> Result<()> {
                             .is_some_and(|rows| rows.iter().any(|r| r["id"] == profile.model_id))
                     })
                 {
-                    if profile.backend == inference::Backend::Colibri
-                        && profile.colibri_thinking != inference::Thinking::Default
-                    {
-                        let prepared = gateway::start(port, profile.clone(), key.clone())?;
-                        relay_port = prepared.port;
-                        gateway = Some(prepared);
-                    }
+                    let prepared = gateway::start(port, profile.clone(), key.clone())?;
+                    relay_port = prepared.port;
+                    gateway = Some(prepared);
                     emit(&output, Event::Ready)?;
                     ready = true;
                 }

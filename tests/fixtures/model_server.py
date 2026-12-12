@@ -162,12 +162,56 @@ def server():
                         assert time.monotonic() < until
                         time.sleep(0.01)
                     return self.reply({"model": args.model_id, "done": True})
-                assert self.path == "/v1/messages", "Unexpected model-management request"
+                assert self.path in ("/v1/messages", "/v1/chat/completions"), (
+                    "Unexpected model-management request"
+                )
                 assert body["model"] == args.model_id
                 assert (
                     body["max_tokens"]
                     <= json.loads((args.model / "load.json").read_text())["options"]["num_predict"]
                 )
+            if self.path == "/v1/chat/completions":
+                assert body["stream"] is True
+                assert body["max_tokens"] <= 4096
+                assert body["model"] == args.model_id
+                publish(args.model / "codex-request.json", {"body": body})
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if any(m["role"] == "tool" for m in body["messages"]):
+                    delta = {"content": "MANAGED_CODEX_OK"}
+                    reason = "stop"
+                else:
+                    function = body["tools"][0]["function"]
+                    arguments = '{"value":2}'
+                    if (args.model / "real-codex").exists():
+                        function = next(
+                            t["function"]
+                            for t in body["tools"]
+                            if t["function"]["description"].splitlines()[0].split(".")[-1] == "exec"
+                        )
+                        arguments = json.dumps(
+                            {
+                                "input": 'const result = await tools.exec_command({cmd: "printf RODE_TOOL_OK > rode-tool-result.txt"}); text(result.output);'
+                            }
+                        )
+                    delta = {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call-one",
+                                "type": "function",
+                                "function": {"name": function["name"], "arguments": arguments},
+                            }
+                        ]
+                    }
+                    reason = "tool_calls"
+                chunk = {"choices": [{"delta": delta, "finish_reason": reason}]}
+                self.wfile.write(("data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n").encode())
+                self.wfile.flush()
+                self.close_connection = True
+                return
             if body.get("fixture_disconnect"):
                 self.close_connection = True
                 self.connection.shutdown(socket.SHUT_RDWR)
@@ -263,7 +307,7 @@ def agent():
                 timeout=10,
             ) as response:
                 owner = json.load(response)["data"][0].get("owned_by")
-                gateway = owner in ("ollama", "colibri")
+                gateway = owner in ("ollama", "colibri", "vllm")
             if gateway:
                 with urlopen(
                     Request(endpoint + "/v1/models", headers={"x-api-key": api_key}), timeout=10
@@ -376,9 +420,103 @@ def agent():
             emit({"id": identity, "result": result})
 
 
+def codex():
+    """Exercise the resolved native endpoint through the Codex app-server contract."""
+    settings = {}
+    for i, arg in enumerate(sys.argv[:-1]):
+        if arg == "-c":
+            name, value = sys.argv[i + 1].split("=", 1)
+            settings[name] = json.loads(value)
+    assert settings["model_providers.rode_local.env_key"] == "RODE_MODEL_API_KEY"
+    assert settings["model_context_window"] == 32768
+    endpoint = settings["model_providers.rode_local.base_url"]
+    model = settings["model"]
+    secret = os.environ["RODE_MODEL_API_KEY"]
+    assert not any(secret in arg for arg in sys.argv)
+
+    def emit(value):
+        print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
+
+    def inference(body):
+        with urlopen(
+            Request(
+                endpoint + "/responses",
+                data=json.dumps(body).encode(),
+                headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
+            ),
+            timeout=10,
+        ) as response:
+            events = [
+                json.loads(line[6:])
+                for line in response.read().decode().splitlines()
+                if line.startswith("data: ")
+            ]
+        assert events[-1]["type"] == "response.completed", events
+        return events[-1]["response"]["output"]
+
+    for line in sys.stdin:
+        message = json.loads(line)
+        method = message.get("method")
+        result = {}
+        if method == "initialize":
+            result = {"userAgent": "model-fixture"}
+        elif method == "thread/start":
+            result = {"thread": {"id": "managed-codex"}}
+        elif method == "model/list":
+            result = {"data": []}
+        elif method == "turn/start":
+            body = {
+                "model": model,
+                "input": "Use a tool",
+                "stream": True,
+                "tools": [
+                    {"type": "function", "name": "inspect", "parameters": {"type": "object"}}
+                ],
+            }
+            output = inference(body)
+            assert output[0]["type"] == "function_call" and output[0]["name"] == "inspect", output
+            body["input"] = [
+                output[0],
+                {"type": "function_call_output", "call_id": "call-one", "output": "2"},
+            ]
+            output = inference(body)
+            assert output[0]["content"][0]["text"] == "MANAGED_CODEX_OK", output
+            publish(
+                Path.cwd() / "codex-model-used.json",
+                {"model": model, "context": settings["model_context_window"]},
+            )
+            result = {"turn": {"id": "managed-turn"}}
+            emit({"id": message["id"], "result": result})
+            emit(
+                {
+                    "method": "item/agentMessage/delta",
+                    "params": {
+                        "threadId": "managed-codex",
+                        "turnId": "managed-turn",
+                        "itemId": "answer",
+                        "delta": "MANAGED_CODEX_OK",
+                    },
+                }
+            )
+            emit(
+                {
+                    "method": "turn/completed",
+                    "params": {
+                        "threadId": "managed-codex",
+                        "turn": {"id": "managed-turn", "status": "completed"},
+                    },
+                }
+            )
+            continue
+        if "id" in message:
+            emit({"id": message["id"], "result": result})
+
+
 if __name__ == "__main__":
     if "serve" in sys.argv:
         server()
+    elif "app-server" in sys.argv:
+        codex()
     elif "--version" in sys.argv:
         print("fixture 1.0")
     else:

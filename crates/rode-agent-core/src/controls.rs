@@ -241,12 +241,7 @@ mod tests {
             "id":"mode", "type":"select", "currentValue":"auto",
             "options":(["default","auto","plan","acceptEdits","bypassPermissions"].map(|value| json!({"value":value})))
         }]})).remove(0);
-        for provider in [
-            crate::Provider::Claude,
-            crate::Provider::Acp,
-            crate::Provider::Codex,
-            crate::Provider::Local,
-        ] {
+        for provider in crate::Provider::ALL {
             for managed in [false, true] {
                 let mut config = Config {
                     provider,
@@ -270,7 +265,7 @@ mod tests {
                         config.acp_options_mut().insert("mode".into(), json!(value));
                     }
                     let before = config.clone();
-                    let restricted = provider == crate::Provider::Claude && managed;
+                    let restricted = provider.is_claude() && managed;
                     assert_eq!(control.supports(&config, &json!("auto")), !restricted);
                     let expected = if restricted && saved.is_none_or(|value| value == "auto") {
                         Some(json!("default"))

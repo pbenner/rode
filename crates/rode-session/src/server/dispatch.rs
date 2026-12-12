@@ -63,9 +63,7 @@ pub(super) fn handle(server: &Arc<Server>, authenticated: auth::Authenticated) -
                     "Session service is stopping"
                 );
                 let mut spec = *spec;
-                let dependency = if spec.config.provider == rode_agent_core::Provider::Claude
-                    && !spec.config.model_server.is_empty()
-                {
+                let dependency = if spec.config.managed_model() {
                     let (endpoint, lease) = server.runtimes.inference(
                         &spec.config.model_server,
                         &spec.policy,

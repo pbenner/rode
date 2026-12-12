@@ -77,8 +77,22 @@ or stopped managed server is never replaced automatically with a cloud provider.
 4. Check the destination on **Start on…**, then click it. Profiles are saved per
    host/project. RODE checks that the engine and selected model are ready;
    startup errors and recent diagnostics appear in the server card's log.
-5. In chat, select **Claude Code · Anthropic**, then choose the ready server in
-   **Agent settings → Model server** and start a new conversation.
+5. In Chat, select **Claude Code · local model** or **Codex · local model**.
+   Choose the ready server in the visible **Model server** selector and start a
+   new conversation. **Manage model servers…** opens the server manager directly;
+   opening Agent settings is unnecessary.
+
+The agent supplies coding tools; the selected model server supplies inference.
+Managed Codex uses a native, stateless Responses adapter over the engine's Chat
+Completions API, including streamed text/reasoning, function and custom tool calls,
+inline user images and text tool results. The engine/model must support those features.
+RODE enforces the selected model and output limit. Unsupported hosted tools,
+server-side conversation references and non-streaming Responses requests fail
+explicitly. No Colibri web UI or browser bridge is required.
+
+Credentials and resolved loopback ports stay on the project host. Selecting a
+server never starts it, signs in to a cloud service or downloads a model. An
+unavailable selected server fails visibly; there is no cloud fallback.
 
 For Colibri, **Thinking** is saved with the profile:
 
@@ -87,9 +101,10 @@ For Colibri, **Thinking** is saved with the profile:
 - **Off** requests a direct answer. Thinking-only models can retain reasoning;
   non-thinking models cannot gain reasoning through this switch.
 
-Explicit On/Off choices apply to Messages requests on both the project host and
-Slurm. Stop and start the server to change its choice; saving a profile alone
-does not change a running server. **Output tokens** covers thinking and the final
+Explicit On/Off choices apply to Messages requests and managed Codex's Chat
+Completions requests on both the project host and Slurm. Stop and start the server
+to change its choice; saving a profile alone does not change a running server.
+**Output tokens** covers thinking and the final
 answer together. Give longer reasoning enough output room within the context.
 Claude Code may still advertise effort levels such as **xhigh**, but Colibri's
 [Messages API](https://github.com/JustVugg/colibri/blob/main/docs/api.md) does not

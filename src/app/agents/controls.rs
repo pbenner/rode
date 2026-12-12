@@ -23,7 +23,11 @@ pub(super) fn model_server(
     ui.label("Model server");
     let selected = servers.iter().find(|i| i.id == config.model_server);
     let label = if config.model_server.is_empty() {
-        "Default provider connection"
+        if config.provider == Provider::Local {
+            "Custom endpoint"
+        } else {
+            "Choose a model server…"
+        }
     } else {
         selected
             .map(|i| i.name.as_str())
@@ -38,7 +42,11 @@ pub(super) fn model_server(
                 ui,
                 &mut config.model_server,
                 String::new(),
-                "Default provider connection",
+                if config.provider == Provider::Local {
+                    "Custom endpoint"
+                } else {
+                    "Choose a model server…"
+                },
             );
             crate::app::ui_probe::button(ui, "agent-model-server-default", &normal);
             if normal.clicked() {
@@ -71,7 +79,7 @@ pub(super) fn model_server(
             .find(|i| i.id == config.model_server)
             .is_none_or(|i| !i.alive || i.busy || i.policy != policy)
     {
-        let guidance = ui.add(egui::Label::new("The selected model server is unavailable. Start it in Model servers, or select Default provider connection to change back.").wrap());
+        let guidance = ui.add(egui::Label::new("The selected server is unavailable. Open Manage model servers to start it, or select another ready server.").wrap());
         crate::app::ui_probe::button(ui, "agent-model-server-unavailable", &guidance);
     }
 }
@@ -140,6 +148,8 @@ pub(super) fn buttons(
                     .as_str()
             })
             .unwrap_or("agent")
+    } else if config.managed_model() {
+        "managed server"
     } else if config.model().is_empty() {
         "default"
     } else {
@@ -153,77 +163,82 @@ pub(super) fn buttons(
         if config.provider.is_acp() {
             acp(ui, config, chat, false);
         } else {
-            let old = config.model().to_owned();
-            let value = if config.provider == Provider::Local {
-                &mut config.local_model
+            if config.managed_model() {
+                ui.label("The selected model server determines the model and context size.");
             } else {
-                &mut config.model
-            };
-            ui.label(if config.provider == Provider::Local {
-                "Installed model ID"
-            } else {
-                "Model ID (blank uses the agent default)"
-            });
-            ui.add(crate::keyboard::named(
-                "Model ID",
-                crate::text_edit::TextEdit::singleline(value)
-                    .desired_width(f32::INFINITY)
-                    .char_limit(256),
-            ));
-            if config.provider == Provider::Codex {
-                if !models.is_empty() {
-                    egui::ScrollArea::vertical()
-                        .id_salt("codex-model-picker")
-                        .max_height(180.)
-                        .show(ui, |ui| {
-                            for model in models {
-                                let response = crate::keyboard::selectable_label(
-                                    ui,
-                                    config.model == model.value.id,
-                                    &model.value.name,
-                                )
-                                .on_hover_text(&model.value.description);
-                                crate::app::ui_probe::button(
-                                    ui,
-                                    &format!("agent-model-choice-{}", model.value.id),
-                                    &response,
-                                );
-                                if response.clicked() {
-                                    config.model.clone_from(&model.value.id);
-                                }
-                            }
-                        });
+                let old = config.model().to_owned();
+                let value = if config.provider == Provider::Local {
+                    &mut config.local_model
                 } else {
-                    match catalog {
-                        None => {
-                            discover = true;
-                            ui.small("Loading model choices…");
+                    &mut config.model
+                };
+                ui.label(if config.provider == Provider::Local {
+                    "Installed model ID"
+                } else {
+                    "Model ID (blank uses the agent default)"
+                });
+                ui.add(crate::keyboard::named(
+                    "Model ID",
+                    crate::text_edit::TextEdit::singleline(value)
+                        .desired_width(f32::INFINITY)
+                        .char_limit(256),
+                ));
+                if config.provider == Provider::Codex {
+                    if !models.is_empty() {
+                        egui::ScrollArea::vertical()
+                            .id_salt("codex-model-picker")
+                            .max_height(180.)
+                            .show(ui, |ui| {
+                                for model in models {
+                                    let response = crate::keyboard::selectable_label(
+                                        ui,
+                                        config.model == model.value.id,
+                                        &model.value.name,
+                                    )
+                                    .on_hover_text(&model.value.description);
+                                    crate::app::ui_probe::button(
+                                        ui,
+                                        &format!("agent-model-choice-{}", model.value.id),
+                                        &response,
+                                    );
+                                    if response.clicked() {
+                                        config.model.clone_from(&model.value.id);
+                                    }
+                                }
+                            });
+                    } else {
+                        match catalog {
+                            None => {
+                                discover = true;
+                                ui.small("Loading model choices…");
+                            }
+                            Some(catalog) if catalog.busy() => {
+                                ui.small("Loading model choices…");
+                            }
+                            Some(catalog) if catalog.error.is_none() => {
+                                ui.small(
+                                    "This agent did not advertise model choices. Enter a custom ID.",
+                                );
+                            }
+                            Some(_) => {}
                         }
-                        Some(catalog) if catalog.busy() => {
-                            ui.small("Loading model choices…");
-                        }
-                        Some(catalog) if catalog.error.is_none() => {
-                            ui.small(
-                                "This agent did not advertise model choices. Enter a custom ID.",
-                            );
-                        }
-                        Some(_) => {}
                     }
-                }
-                if let Some(catalog) = catalog
-                    && !catalog.busy()
-                    && (catalog.error.is_some() || catalog.models.is_empty())
-                {
-                    if let Some(error) = &catalog.error {
-                        ui.small(error);
+                    if let Some(catalog) = catalog
+                        && !catalog.busy()
+                        && (catalog.error.is_some() || catalog.models.is_empty())
+                    {
+                        if let Some(error) = &catalog.error {
+                            ui.small(error);
+                        }
+                        discover =
+                            crate::keyboard::small_button(ui, "Retry model discovery").clicked();
                     }
-                    discover = crate::keyboard::small_button(ui, "Retry model discovery").clicked();
+                } else {
+                    ui.small("Enter a model installed on the configured local server.");
                 }
-            } else {
-                ui.small("Enter a model installed on the configured local server.");
-            }
-            if old != config.model() {
-                config.reasoning_effort.clear();
+                if old != config.model() {
+                    config.reasoning_effort.clear();
+                }
             }
             ui.separator();
             ui.label("Reasoning effort");
@@ -273,13 +288,14 @@ pub(super) fn buttons(
                     }
                 });
             } else {
-                ui.add(crate::keyboard::named(
+                let effort = ui.add(crate::keyboard::named(
                     "Reasoning effort",
                     crate::text_edit::TextEdit::singleline(&mut config.reasoning_effort)
                         .desired_width(f32::INFINITY)
                         .hint_text("Blank: default; or an effort ID supported by your model")
                         .char_limit(256),
                 ));
+                crate::app::ui_probe::button(ui, "agent-reasoning-custom", &effort);
                 ui.small(
                     "Effort IDs depend on the model. Advertised choices appear when available.",
                 );

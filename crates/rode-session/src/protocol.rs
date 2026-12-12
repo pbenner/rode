@@ -8,9 +8,9 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Required service protocol, including captured Colibri thinking request policies.
-/// Older services must not silently discard an explicit On/Off choice.
-pub const PROTOCOL: u32 = 36;
+/// Required service protocol, including managed Codex endpoints and local Claude.
+/// Older services cannot resolve the captured model server for both agent modes.
+pub const PROTOCOL: u32 = 37;
 
 /// Host-service metadata for one terminal; no live PTY handle is transferred to clients.
 #[derive(Clone, Debug, Serialize, Deserialize)]

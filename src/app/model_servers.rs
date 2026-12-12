@@ -169,7 +169,7 @@ impl EditorApp {
             self.refresh_background_runtimes(ctx);
         }
         let visible = self.panel_visible(Panel::Models)
-            || (self.panel_visible(Panel::Agent) && self.agents.model_server_settings_open());
+            || (self.panel_visible(Panel::Agent) && self.agents.model_server_picker_visible());
         if visible {
             if self.model_discovery_due() {
                 self.refresh_background_runtimes(ctx);

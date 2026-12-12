@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn managed_claude_session_settings_apply_to_new_chats_and_restores_only() {
-        for provider in [Provider::Claude, Provider::Acp] {
+        for provider in [Provider::Claude, Provider::ClaudeLocal, Provider::Acp] {
             for managed in [false, true] {
                 for resume in [None, Some("saved-session")] {
                     let config = Config {
@@ -76,7 +76,7 @@ mod tests {
                     assert_eq!(params["cwd"], "/project");
                     assert_eq!(params["mcpServers"], json!([]));
                     assert_eq!(params["sessionId"].as_str(), resume);
-                    if managed && provider == Provider::Claude {
+                    if managed && provider.is_claude() {
                         assert_eq!(
                             params["configOptions"],
                             json!([{"configId":"mode","value":"default"}])

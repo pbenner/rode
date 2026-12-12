@@ -245,6 +245,11 @@ Managed Colibri, vLLM and Ollama workers expose only loopback HTTP. A bounded fr
 capabilities stay in the native service; desktop preferences retain profile data
 and opaque runtime IDs. Native agents retain a model lease, so closing its log
 view cannot stop a live agent's inference. Explicit Stop still ends the server.
+Both local agent modes share those leases. Claude uses the Messages API; Codex
+uses a bounded native Responses-to-Chat-Completions adapter in the authenticated
+gateway. It translates model messages and tool-call data only; tool execution
+remains with the agent under its captured project policy. Runtime URLs and keys
+are resolved on the host without overwriting manual endpoint preferences.
 
 ### Transfer and mount admission
 
