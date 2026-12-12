@@ -1,6 +1,27 @@
-//! Login output stays in its own temporary terminal, outside chat and preferences.
+//! Account login and private key entry stay outside chat and preferences.
 use super::*;
 use crate::agent::authentication::Job;
+use zeroize::Zeroizing;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Choice {
+    Browser,
+    DeviceCode,
+    ApiKey,
+}
+
+struct ApiKeyForm {
+    launch: Launch,
+    key: Zeroizing<String>,
+    ctx: egui::Context,
+}
+impl Drop for ApiKeyForm {
+    fn drop(&mut self) {
+        self.ctx.data_mut(|data| {
+            data.remove::<egui::text_edit::TextEditState>(egui::Id::new("agent-api-key"))
+        });
+    }
+}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -10,13 +31,16 @@ pub(super) struct State {
     title: String,
     focus_terminal: bool,
     retired: Vec<Arc<AtomicBool>>,
+    api_key: Option<ApiKeyForm>,
 }
 impl State {
-    pub fn start(&mut self, launch: Launch, device_code: bool, ctx: &egui::Context) {
+    pub fn start(&mut self, launch: Launch, choice: Choice, ctx: &egui::Context) {
         self.reset();
         self.open = true;
         self.focus_terminal = true;
-        let action = if launch.config.provider == Provider::Claude {
+        let action = if choice == Choice::ApiKey {
+            "OpenAI API key"
+        } else if launch.config.provider == Provider::Claude {
             "Sign in to Claude Code"
         } else {
             "Sign in with ChatGPT"
@@ -27,7 +51,15 @@ impl State {
             .map(|remote| remote.profile.endpoint())
             .unwrap_or_else(|| "this computer".into());
         self.title = format!("{action} · {host} · {}", launch.plan.label());
-        match Job::start(launch, device_code, ctx) {
+        if choice == Choice::ApiKey {
+            self.api_key = Some(ApiKeyForm {
+                launch,
+                key: Zeroizing::new(String::new()),
+                ctx: ctx.clone(),
+            });
+            return;
+        }
+        match Job::start(launch, choice == Choice::DeviceCode, ctx) {
             Ok(job) => self.job = Some(job),
             Err(error) => self.error = format!("{error:#}"),
         }
@@ -58,14 +90,20 @@ impl State {
             self.retired.push(job.done.clone());
         }
         self.open = false;
+        self.api_key = None;
         self.error.clear();
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, palette: theme::Palette) {
         ui.heading(&self.title);
+        if self.api_key.is_some() {
+            self.api_key_form(ui);
+            return;
+        }
         ui.add(egui::Label::new("Complete the provider's login below. Open or copy its URL in your browser when requested. Credentials stay on this project host; the existing sandbox still applies.").wrap());
         let running = self.job.as_ref().is_some_and(|job| {
-            job.error.is_empty()
+            !job.complete
+                && job.error.is_empty()
                 && job
                     .session
                     .as_ref()
@@ -110,6 +148,9 @@ impl State {
                 if let Some(error) = view.error {
                     self.error = error;
                 }
+            } else if job.complete {
+                let ready = ui.label("OpenAI API key saved by Codex on this project host. Return to Chat and start a new chat to use these credentials.");
+                ui_probe::button(ui, "agent-login-complete", &ready);
             } else if job.error.is_empty() {
                 let label = ui.label("Preparing sign-in on the project host…");
                 ui_probe::button(ui, "agent-login-preparing", &label);
@@ -121,6 +162,55 @@ impl State {
         }
         if !self.error.is_empty() {
             ui.add(egui::Label::new(&self.error).wrap().selectable(true));
+        }
+    }
+
+    fn api_key_form(&mut self, ui: &mut egui::Ui) {
+        let form = self.api_key.as_mut().unwrap();
+        ui.add(egui::Label::new("Use an OpenAI API key for separately billed API usage. ChatGPT subscription usage is available through Sign in with ChatGPT instead.").wrap());
+        let link = ui.hyperlink_to(
+            "Manage OpenAI API keys",
+            "https://platform.openai.com/api-keys",
+        );
+        crate::keyboard::target(ui, "Manage OpenAI API keys", &link);
+        ui.label("API key");
+        let mut input = crate::text_edit::TextEdit::singleline(&mut *form.key)
+            .id(egui::Id::new("agent-api-key"))
+            .password(true)
+            .char_limit(4096)
+            .desired_width(ui.available_width().min(560.))
+            .show(ui);
+        input.state.clear_undoer();
+        input.state.store(ui.ctx(), input.response.id);
+        if self.focus_terminal && ui.is_enabled() {
+            input.response.request_focus();
+            self.focus_terminal = false;
+        }
+        ui_probe::button(ui, "agent-api-key", &input.response);
+        crate::keyboard::field_target(ui, "OpenAI API key", &input.response);
+        ui.add(egui::Label::new("The key is sent to Codex through private standard input. Codex stores it in its credential store on this project host; RODE does not save it in preferences or chat.").wrap());
+        let mut submit = false;
+        let mut cancel = false;
+        ui.horizontal_wrapped(|ui| {
+            let save = ui.add_enabled(
+                !form.key.trim().is_empty(),
+                crate::keyboard::Button::new("Use API key"),
+            );
+            ui_probe::button(ui, "agent-api-key-submit", &save);
+            submit = save.clicked();
+            let close = crate::keyboard::button(ui, "Cancel");
+            ui_probe::button(ui, "agent-login-close", &close);
+            cancel = close.clicked();
+        });
+        if cancel {
+            self.reset();
+        } else if submit {
+            let mut form = self.api_key.take().unwrap();
+            let key = std::mem::take(&mut form.key);
+            match Job::api_key(form.launch.clone(), key, ui.ctx()) {
+                Ok(job) => self.job = Some(job),
+                Err(error) => self.error = format!("{error:#}"),
+            }
         }
     }
 }
@@ -145,7 +235,7 @@ pub(super) fn buttons(
     provider: Provider,
     enabled: bool,
     remote: bool,
-) -> Option<bool> {
+) -> Option<Choice> {
     let label = match provider {
         Provider::Codex => "Sign in with ChatGPT",
         Provider::Claude => "Sign in to Claude Code",
@@ -156,13 +246,24 @@ pub(super) fn buttons(
         let button = ui.add_enabled(enabled, crate::keyboard::Button::new(label));
         ui_probe::button(ui, "agent-sign-in", &button);
         if button.clicked() {
-            action = Some(remote && provider == Provider::Codex);
+            action = Some(if remote && provider == Provider::Codex {
+                Choice::DeviceCode
+            } else {
+                Choice::Browser
+            });
         }
         if provider == Provider::Codex && !remote {
             let device = ui.add_enabled(enabled, crate::keyboard::Button::new("Use device code"));
             ui_probe::button(ui, "agent-sign-in-device", &device);
             if device.clicked() {
-                action = Some(true);
+                action = Some(Choice::DeviceCode);
+            }
+        }
+        if provider == Provider::Codex {
+            let key = ui.add_enabled(enabled, crate::keyboard::Button::new("Use OpenAI API key"));
+            ui_probe::button(ui, "agent-sign-in-api-key", &key);
+            if key.clicked() {
+                action = Some(Choice::ApiKey);
             }
         }
     });
@@ -177,6 +278,37 @@ pub(super) fn buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_key_form_is_private_and_reset_discards_its_editor_state() {
+        let ctx = egui::Context::default();
+        let launch = Launch {
+            config: Config::default(),
+            plan: sandbox::Plan {
+                root: "/project".into(),
+                ..Default::default()
+            },
+            remote: None,
+            python: "off".into(),
+        };
+        let mut state = State::default();
+        state.start(launch, Choice::ApiKey, &ctx);
+        let secret = "sk-rode-private-form-fixture";
+        state.api_key.as_mut().unwrap().key.push_str(secret);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| state.ui(ui, theme::Palette::default()));
+        });
+        assert!(
+            state.job.is_none(),
+            "Entering a key must not start a process"
+        );
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains(secret))));
+        assert!(egui::TextEdit::load_state(&ctx, egui::Id::new("agent-api-key")).is_some());
+        state.reset();
+        assert!(state.api_key.is_none());
+        assert!(egui::TextEdit::load_state(&ctx, egui::Id::new("agent-api-key")).is_none());
+        assert!(!state.open);
+    }
 
     #[test]
     fn browser_actions_use_the_complete_authorization_url() {
@@ -351,11 +483,38 @@ mod tests {
     #[test]
     fn sign_in_controls_choose_remote_device_auth_and_obey_busy_barriers() {
         for (provider, remote, name, device) in [
-            (Provider::Codex, false, "Sign in with ChatGPT", false),
-            (Provider::Codex, false, "Use device code", true),
-            (Provider::Codex, true, "Sign in with ChatGPT", true),
-            (Provider::Claude, false, "Sign in to Claude Code", false),
-            (Provider::Claude, true, "Sign in to Claude Code", false),
+            (
+                Provider::Codex,
+                false,
+                "Sign in with ChatGPT",
+                Choice::Browser,
+            ),
+            (
+                Provider::Codex,
+                false,
+                "Use device code",
+                Choice::DeviceCode,
+            ),
+            (Provider::Codex, false, "Use OpenAI API key", Choice::ApiKey),
+            (Provider::Codex, true, "Use OpenAI API key", Choice::ApiKey),
+            (
+                Provider::Codex,
+                true,
+                "Sign in with ChatGPT",
+                Choice::DeviceCode,
+            ),
+            (
+                Provider::Claude,
+                false,
+                "Sign in to Claude Code",
+                Choice::Browser,
+            ),
+            (
+                Provider::Claude,
+                true,
+                "Sign in to Claude Code",
+                Choice::Browser,
+            ),
         ] {
             let ctx = egui::Context::default();
             let frame = |events, enabled| {

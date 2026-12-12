@@ -34,6 +34,17 @@ For a local project, **Sign in with ChatGPT** uses browser login. **Use device c
 provides an alternative when a local browser callback is unsuitable. Device-code
 authentication may need enabling in your ChatGPT account or workspace security
 settings; see [Codex authentication](https://developers.openai.com/codex/auth).
+
+Choose the authentication method for your account:
+
+- **Sign in with ChatGPT** uses your ChatGPT subscription. Complete the browser
+  authorization, or use the displayed device code for SSH projects.
+- **Use OpenAI API key** opens a masked key field for separately billed OpenAI API
+  access. Paste a key from the OpenAI Platform dashboard and click **Use API key**.
+  Codex saves it in its credential store on the current project host. RODE sends
+  it over private stdin and does not put it in chat, preferences or process arguments.
+  Start a new chat after switching authentication methods.
+
 You can also authenticate and check discovery from a terminal:
 
 ```sh

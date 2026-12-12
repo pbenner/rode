@@ -1,4 +1,5 @@
-//! Explicit provider login in a separate, temporary project-host terminal.
+//! Explicit provider login on the captured project host. Interactive login uses
+//! a temporary terminal; API keys use a separate private stdio connection.
 //! Runtime preparation and native-session control stay off the UI thread. No
 //! credentials enter preferences, chat messages or the agent protocol.
 use super::{Launch, Provider};
@@ -14,6 +15,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod tests;
@@ -87,12 +89,34 @@ impl Drop for Lease {
 pub(crate) struct Job {
     cancel: Arc<AtomicBool>,
     pub done: Arc<AtomicBool>,
-    result: mpsc::Receiver<Result<Session, String>>,
+    result: mpsc::Receiver<Result<Outcome, String>>,
     pub session: Option<Session>,
+    pub complete: bool,
     pub error: String,
+}
+enum Outcome {
+    Terminal(Box<Session>),
+    Complete,
 }
 impl Job {
     pub fn start(launch: Launch, device_code: bool, ctx: &egui::Context) -> Result<Self> {
+        Self::spawn(launch, ctx, move |lease, cancel| {
+            start(lease, device_code, cancel).map(|session| Outcome::Terminal(Box::new(session)))
+        })
+    }
+
+    pub fn api_key(launch: Launch, key: Zeroizing<String>, ctx: &egui::Context) -> Result<Self> {
+        Self::spawn(launch, ctx, move |lease, cancel| {
+            api_key(lease.launch.clone(), key, cancel, &lease.ctx)?;
+            Ok(Outcome::Complete)
+        })
+    }
+
+    fn spawn(
+        launch: Launch,
+        ctx: &egui::Context,
+        authenticate: impl FnOnce(Lease, &AtomicBool) -> Result<Outcome> + Send + 'static,
+    ) -> Result<Self> {
         let (tx, result) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
@@ -107,8 +131,7 @@ impl Job {
         std::thread::Builder::new()
             .name("agent-login".into())
             .spawn(move || {
-                let outcome =
-                    start(lease, device_code, &stopping).map_err(|error| format!("{error:#}"));
+                let outcome = authenticate(lease, &stopping).map_err(|error| format!("{error:#}"));
                 let _ = tx.send(outcome);
                 wake.request_repaint();
             })?;
@@ -117,16 +140,18 @@ impl Job {
             done,
             result,
             session: None,
+            complete: false,
             error: String::new(),
         })
     }
 
     pub fn poll(&mut self) {
-        if self.session.is_some() || !self.error.is_empty() {
+        if self.session.is_some() || self.complete || !self.error.is_empty() {
             return;
         }
         match self.result.try_recv() {
-            Ok(Ok(session)) => self.session = Some(session),
+            Ok(Ok(Outcome::Terminal(session))) => self.session = Some(*session),
+            Ok(Ok(Outcome::Complete)) => self.complete = true,
             Ok(Err(error)) => self.error = error,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.error =
@@ -137,6 +162,109 @@ impl Job {
         }
     }
 }
+
+/// API keys use the app-server's private JSON stdin rather than a PTY, where
+/// terminal echo or shell history could retain a submitted credential.
+fn api_key(
+    mut launch: Launch,
+    key: Zeroizing<String>,
+    cancel: &AtomicBool,
+    ctx: &egui::Context,
+) -> Result<()> {
+    ensure!(
+        launch.config.provider == Provider::Codex,
+        "OpenAI API keys require the Codex provider"
+    );
+    let key = Zeroizing::new(key.trim().to_owned());
+    ensure!(
+        !key.is_empty() && key.len() <= 4096 && key.bytes().all(|b| b.is_ascii_graphic()),
+        "Enter an API key without spaces or line breaks (up to 4096 bytes)"
+    );
+    let result = (|| -> Result<()> {
+        launch.config.argv()?;
+        prepare_policy(bundled::Kind::Codex, &mut launch, cancel)?;
+        let context = ctx.clone();
+        let session = super::Session::start(launch, Arc::new(move || context.request_repaint()))?;
+        let result = api_key_rpc(&session, key.as_str(), cancel);
+        session.stop();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !session.is_finished() {
+            ensure!(Instant::now() < until, "Sign-in process cleanup timed out");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        result
+    })();
+    result.map_err(|error| {
+        let escaped = serde_json::to_string(key.as_str()).unwrap_or_default();
+        let escaped = escaped
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or(key.as_str());
+        anyhow::anyhow!(
+            format!("{error:#}")
+                .replace(key.as_str(), "[redacted]")
+                .replace(escaped, "[redacted]")
+        )
+    })
+}
+fn api_key_rpc(session: &super::Session, key: &str, cancel: &AtomicBool) -> Result<()> {
+    use serde_json::json;
+    use zeroize::Zeroize;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let reply = |id| -> Result<serde_json::Value> {
+        loop {
+            ensure!(!cancel.load(Ordering::Acquire), "Sign-in cancelled");
+            ensure!(Instant::now() < deadline, "API-key sign-in timed out");
+            match session.poll() {
+                Some(super::Event::Message(value))
+                    if value.get("method").is_some() && value.get("id").is_some() =>
+                {
+                    session.send(&json!({"id":value["id"],"error":{"code":-32601,"message":"The sign-in connection does not execute tools"}}))?;
+                }
+                Some(super::Event::Message(value))
+                    if value.get("method").is_none() && value["id"].as_u64() == Some(id) =>
+                {
+                    if let Some(error) = value.get("error") {
+                        anyhow::bail!(
+                            "{}",
+                            error["message"]
+                                .as_str()
+                                .unwrap_or("Codex rejected sign-in")
+                        );
+                    }
+                    return Ok(value);
+                }
+                Some(super::Event::Error(error)) => anyhow::bail!("{error}"),
+                // Stderr is chunked and can echo only part of a key. Never
+                // expose it through this private authentication channel.
+                Some(super::Event::Stderr(_)) => {}
+                Some(super::Event::Exited(code)) => {
+                    anyhow::bail!(
+                        "Codex exited before completing sign-in (status {code:?}). Check its executable and credential storage permissions."
+                    )
+                }
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    };
+    session.send(&json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"rode_login","title":"RODE sign-in","version":env!("CARGO_PKG_VERSION")}}}))?;
+    reply(1)?;
+    session.send(&json!({"method":"initialized","params":{}}))?;
+    let mut request =
+        json!({"id":2,"method":"account/login/start","params":{"type":"apiKey","apiKey":key}});
+    let sent = session.send(&request);
+    if let serde_json::Value::String(secret) = &mut request["params"]["apiKey"] {
+        secret.zeroize();
+    }
+    sent?;
+    ensure!(
+        reply(2)?["result"]["type"] == "apiKey",
+        "Unexpected API-key sign-in response"
+    );
+    Ok(())
+}
+
 impl Drop for Job {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
@@ -161,18 +289,8 @@ fn provider(launch: &Launch) -> Result<(bundled::Kind, Vec<String>)> {
 fn start(mut lease: Lease, device_code: bool, cancel: &AtomicBool) -> Result<Session> {
     ensure!(!cancel.load(Ordering::Acquire), "Sign-in cancelled");
     let (kind, mut args) = provider(&lease.launch)?;
-    // Validate custom argument bounds through the same configuration contract as chat.
     lease.launch.config.argv()?;
-    if lease.launch.config.network == super::Network::ModelOnly {
-        lease.launch.plan.prefix = lease
-            .launch
-            .core()
-            .plan
-            .controller_prefix(super::Network::ModelOnly)?;
-    }
-    if lease.launch.plan.active {
-        check_storage(kind, &lease.launch, cancel)?;
-    }
+    prepare_policy(kind, &mut lease.launch, cancel)?;
     if bundled::Kind::from_marker(&args[0]) == Some(kind)
         || (kind == bundled::Kind::Codex && matches!(args[0].as_str(), "" | "auto" | "codex"))
     {
@@ -242,6 +360,20 @@ fn start(mut lease: Lease, device_code: bool, cancel: &AtomicBool) -> Result<Ses
         terminal,
         _lease: lease,
     })
+}
+
+fn prepare_policy(kind: bundled::Kind, launch: &mut Launch, cancel: &AtomicBool) -> Result<()> {
+    ensure!(!cancel.load(Ordering::Acquire), "Sign-in cancelled");
+    if launch.config.network == super::Network::ModelOnly {
+        launch.plan.prefix = launch
+            .core()
+            .plan
+            .controller_prefix(super::Network::ModelOnly)?;
+    }
+    if launch.plan.active {
+        check_storage(kind, launch, cancel)?;
+    }
+    Ok(())
 }
 
 fn login_command(args: &[String]) -> Result<String> {

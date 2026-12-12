@@ -562,9 +562,9 @@ impl Agents {
         if let Some(kind) = install_requested {
             agents.runtime.start(kind, remote, ui.ctx());
         }
-        if let Some(device_code) = sign_in {
+        if let Some(choice) = sign_in {
             let launch = agents.launch(environment);
-            agents.authentication.start(launch, device_code, ui.ctx());
+            agents.authentication.start(launch, choice, ui.ctx());
         }
         let refresh = stop && agents.chat.stopping() && agents.chat.busy;
         if new_chat {

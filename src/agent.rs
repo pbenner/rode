@@ -243,6 +243,10 @@ impl Session {
     pub fn stop(&self) {
         self.0.stop();
     }
+    /// Whether launch, process supervision and pipe cleanup have completed.
+    pub(crate) fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
 }
 
 /// Agent configuration keyed by workspace identity; excludes transcripts and credentials.

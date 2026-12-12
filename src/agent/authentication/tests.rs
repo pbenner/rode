@@ -74,6 +74,122 @@ fn browser_login_preserves_complete_oauth_urls_across_terminal_wrapping() {
 }
 
 #[test]
+fn api_keys_use_private_rpc_without_terminal_echo_and_redact_rejections() {
+    let ctx = egui::Context::default();
+    let long_secret = format!("sk-rode-{}-end", "private".repeat(500));
+    for (rejected, transport_error, secret) in [
+        (false, false, "sk-rode-fixture-secret-only"),
+        (true, false, "sk-rode-fixture-secret-only"),
+        (true, true, "sk-rode-fixture-\"quoted\""),
+        (true, true, long_secret.as_str()),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("fake-codex");
+        fs::write(&program, r##"#!/usr/bin/env python3
+import hashlib, json, pathlib, sys
+pathlib.Path('argv.json').write_text(json.dumps(sys.argv[1:]))
+for line in sys.stdin:
+    message = json.loads(line)
+    if 'method' not in message:
+        assert message['id'] == 1 and message['error']['code'] == -32601
+        pathlib.Path('tool-denied').write_text('denied')
+        continue
+    method = message['method']
+    if method == 'initialize':
+        print(json.dumps({'id': 1, 'method': 'item/commandExecution/requestApproval', 'params': {}}), flush=True)
+        print(json.dumps({'id': message['id'], 'result': {}}), flush=True)
+    elif method == 'account/login/start':
+        assert message['params']['type'] == 'apiKey'
+        key = message['params']['apiKey']
+        pathlib.Path('received.json').write_text(json.dumps({'digest': hashlib.sha256(key.encode()).hexdigest()}))
+        if pathlib.Path('transport-error').exists():
+            print(json.dumps(key), file=sys.stderr, flush=True)
+            sys.exit(1)
+        reply = {'id': message['id'], 'result': {'type': 'apiKey'}}
+        if pathlib.Path('reject').exists():
+            reply = {'id': message['id'], 'error': {'message': 'Rejected: ' + key}}
+        print(json.dumps(reply), flush=True)
+"##).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        if rejected {
+            fs::write(root.path().join("reject"), "").unwrap();
+        }
+        if transport_error {
+            fs::write(root.path().join("transport-error"), "").unwrap();
+        }
+        let original = launch(root.path(), Provider::Codex, &program);
+        let mut job = Job::api_key(original.clone(), Zeroizing::new(secret.into()), &ctx).unwrap();
+        wait(|| {
+            job.poll();
+            job.complete || !job.error.is_empty()
+        });
+        assert_eq!(job.complete, !rejected, "{}", job.error);
+        assert!(job.session.is_none(), "API keys must never enter a PTY");
+        assert!(!job.error.contains(secret));
+        assert!(!job.error.contains(&serde_json::to_string(secret).unwrap()));
+        assert!(
+            !job.error.contains("private"),
+            "Stderr chunks exposed a key fragment"
+        );
+        if rejected && !transport_error {
+            assert!(job.error.contains("[redacted]"));
+        }
+        let recorded = fs::read_to_string(root.path().join("received.json")).unwrap();
+        use sha2::Digest;
+        assert!(recorded.contains(&format!("{:x}", sha2::Sha256::digest(secret))));
+        let argv = fs::read_to_string(root.path().join("argv.json")).unwrap();
+        assert!(!argv.contains(secret));
+        assert!(argv.contains("app-server"));
+        assert!(root.path().join("tool-denied").exists());
+        wait(|| job.done.load(Ordering::Acquire));
+        assert!(original.plan.prefix.is_empty());
+    }
+}
+
+#[test]
+fn cancelled_api_key_login_stops_its_owned_process() {
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().join("waiting-codex");
+    fs::write(
+        &program,
+        r##"#!/usr/bin/env python3
+import json, os, pathlib, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if message['method'] == 'initialize':
+        print(json.dumps({'id': message['id'], 'result': {}}), flush=True)
+    elif message['method'] == 'account/login/start':
+        pathlib.Path('waiting').write_text(str(os.getpid()))
+"##,
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let ctx = egui::Context::default();
+    let mut job = Job::api_key(
+        launch(root.path(), Provider::Codex, &program),
+        Zeroizing::new("sk-cancel-fixture".into()),
+        &ctx,
+    )
+    .unwrap();
+    wait(|| {
+        job.poll();
+        assert!(job.error.is_empty(), "{}", job.error);
+        root.path().join("waiting").exists()
+    });
+    let pid: i32 = fs::read_to_string(root.path().join("waiting"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let done = job.done.clone();
+    drop(job);
+    wait(|| done.load(Ordering::Acquire));
+    assert!(
+        unsafe { libc::kill(pid, 0) } != 0,
+        "Cleanup was acknowledged before the login process exited"
+    );
+}
+
+#[test]
 fn login_arguments_are_literal_and_never_execute_substitutions() {
     let root = tempfile::tempdir().unwrap();
     let marker = root.path().join("unexpected");
