@@ -3,6 +3,146 @@
 use super::*;
 
 #[test]
+fn duplicate_parse_replies_cannot_stop_a_newer_kernel() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let python = root.path().join("python-stub");
+    std::fs::write(&python, "#!/bin/sh\nwhile IFS= read -r line; do :; done\n").unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let helper = std::env::var_os("RODE_TEST_SESSION_HELPER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::current_exe()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("rode-sessiond")
+        });
+    let plan =
+        sandbox::prepare_with_helper(root.path().to_str().unwrap(), &Default::default(), &helper)
+            .unwrap();
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.new_notebook();
+    app.toggle_notebook_source(&ctx);
+    let id = app.documents[0].id;
+    let version = app.documents[0].version();
+    let (request, text) = app.documents[0].begin_notebook_parse().unwrap();
+    assert!(
+        app.documents[0].begin_notebook_parse().is_none(),
+        "Repeated clicks must share the pending parse"
+    );
+    app.notebook_parsed(id, request, Ok(Notebook::parse(&text).unwrap()), &ctx);
+    assert_eq!(app.documents[0].version(), version);
+    let kernel = Kernel::start(
+        plan,
+        None,
+        python.to_string_lossy().into(),
+        "python3".into(),
+        Arc::new(|| {}),
+    )
+    .unwrap();
+    app.documents[0]
+        .notebook_mut()
+        .unwrap()
+        .session
+        .set_kernel_fixture(kernel);
+
+    app.notebook_parsed(id, request, Ok(Notebook::parse(&text).unwrap()), &ctx);
+
+    assert!(
+        app.documents[0]
+            .notebook()
+            .unwrap()
+            .session
+            .kernel()
+            .is_some(),
+        "A duplicate reply stopped a newer kernel"
+    );
+}
+
+#[test]
+fn cancelled_parse_replies_cannot_consume_a_newer_request() {
+    for reason in ["edit", "context", "replacement", "disable", "source_again"] {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        app.new_notebook();
+        app.toggle_notebook_source(&ctx);
+        let id = app.documents[0].id;
+        let (old, text) = app.documents[0].begin_notebook_parse().unwrap();
+        match reason {
+            "edit" => app.documents[0].set_source(format!("{text} ")),
+            "context" => app.documents[0].invalidate_context(true),
+            "disable" => app
+                .documents
+                .disable_feature(crate::extensions::Feature::Notebooks.id()),
+            _ => {
+                if reason == "source_again" {
+                    app.notebook_parsed(id, old, Ok(Notebook::parse(&text).unwrap()), &ctx);
+                } else {
+                    app.documents[0].install_notebook(
+                        Notebook::parse(&text).unwrap(),
+                        &app.markdown_images,
+                        &app.notebook_shutdowns,
+                        Replacement::Reloaded,
+                    );
+                }
+                app.toggle_notebook_source(&ctx);
+            }
+        }
+        let (current, text) = app.documents[0].begin_notebook_parse().unwrap();
+        assert_ne!(old, current);
+        app.notebook_parsed(id, old, Err("Obsolete error".into()), &ctx);
+        assert!(
+            app.documents[0].notebook().unwrap().source_mode(),
+            "{reason}"
+        );
+        assert!(
+            app.documents[0].begin_notebook_parse().is_none(),
+            "Old reply consumed the newer request: {reason}"
+        );
+        app.notebook_parsed(id, current, Ok(Notebook::parse(&text).unwrap()), &ctx);
+        assert!(
+            !app.documents[0].notebook().unwrap().source_mode(),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn parse_results_wait_for_native_input_before_replacing_source() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.new_notebook();
+    app.toggle_notebook_source(&ctx);
+    let id = app.documents[0].id;
+    let (request, text) = app.documents[0].begin_notebook_parse().unwrap();
+    app.begin_editor_frame();
+    app.submit_editor_operation(
+        editor_operations::Operation::NotebookParsed {
+            document: id,
+            request,
+            result: Box::new(Ok(Notebook::parse(&text).unwrap())),
+        },
+        &ctx,
+    );
+    assert!(app.documents[0].notebook().unwrap().source_mode());
+    // The source widget commits an edit from this frame after the worker reply arrived.
+    app.documents[0].edit_source(|edit| {
+        egui::TextBuffer::insert_text(edit, " ", 0);
+    });
+    app.finish_editor_frame(&ctx);
+    assert!(app.documents[0].notebook().unwrap().source_mode());
+    assert_eq!(app.documents[0].text, format!(" {text}"));
+    assert!(app.documents[0].begin_notebook_parse().is_some());
+}
+
+#[test]
 fn rollback_retains_execution_choices_and_resets_content_derived_state() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx);
@@ -148,16 +288,17 @@ fn json_reparsing_preserves_execution_preferences_and_accepts_explicit_kernel_ed
         let raw = view.book.serialize().unwrap();
         app.documents[0].set_source(raw);
         app.toggle_notebook_source(&ctx);
-        let (id, version) = (app.documents[0].id, app.documents[0].version());
-        app.notebook_parsed(id, version, Err("Invalid JSON".into()), &ctx);
+        let id = app.documents[0].id;
+        let (request, _) = app.documents[0].begin_notebook_parse().unwrap();
+        app.notebook_parsed(id, request, Err("Invalid JSON".into()), &ctx);
         assert!(app.documents[0].notebook().unwrap().source_mode());
         let mut book = Notebook::parse(&app.documents[0].text).unwrap();
         if edit_kernel {
             book.set_kernel("python-other").unwrap();
         }
         app.documents[0].set_source(book.serialize().unwrap());
-        let version = app.documents[0].version();
-        app.notebook_parsed(id, version, Ok(book), &ctx);
+        let (request, _) = app.documents[0].begin_notebook_parse().unwrap();
+        app.notebook_parsed(id, request, Ok(book), &ctx);
         let view = app.documents[0].notebook().unwrap();
         assert!(!view.render.source_mode);
         assert!(view.execution(&project) == selected);

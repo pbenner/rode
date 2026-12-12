@@ -25,7 +25,38 @@ pub(crate) struct Job {
     pub paths: Vec<String>,
     pub directory: String,
     /// Refreshed by the UI; dirty document contents themselves never leave the editor.
-    pub protected: Arc<Mutex<Vec<String>>>,
+    pub protected: Arc<Mutex<Protection>>,
+}
+
+/// Dirty editor paths refer to one project host. A matching path on another host
+/// does not refer to that editor. Policies do not change physical path identity.
+#[derive(Default)]
+pub(crate) struct Protection {
+    host: Option<crate::ssh::Host>,
+    paths: Vec<String>,
+}
+impl Protection {
+    pub fn new(remote: Option<&crate::ssh::Remote>, paths: Vec<String>) -> Self {
+        Self {
+            host: remote.map(|r| crate::ssh::Host::for_profile(Some(&r.profile))),
+            paths,
+        }
+    }
+    fn dirty_beneath(&self, endpoint: &Endpoint, path: &str) -> Option<&str> {
+        // This is a conservative write guard, not file-operation authority. Match
+        // known host/account identity even across separately authenticated channels.
+        // Endpoint::same_host still requires its original transport and policy for native moves.
+        let host = endpoint
+            .remote()
+            .map(|r| crate::ssh::Host::for_profile(Some(&r.profile)));
+        if self.host != host {
+            return None;
+        }
+        self.paths
+            .iter()
+            .find(|dirty| Path::new(dirty).starts_with(path))
+            .map(String::as_str)
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -211,22 +242,23 @@ fn collect(
 struct Copier {
     source: Client,
     destination: Client,
+    from: Endpoint,
+    to: Endpoint,
     progress: Arc<Mutex<Progress>>,
     cancel: Arc<AtomicBool>,
     policy: Option<Action>,
-    protected: Arc<Mutex<Vec<String>>>,
+    protected: Arc<Mutex<Protection>>,
 }
 impl Copier {
-    fn protect(&self, path: &str) -> Result<()> {
+    fn protect(&self, endpoint: &Endpoint, path: &str) -> Result<()> {
         // A native directory move skips per-file publication. Protect retained
         // editors beneath an absent destination as well as an exact file path.
         ensure!(
-            !self
-                .protected
+            self.protected
                 .lock()
                 .unwrap()
-                .iter()
-                .any(|dirty| Path::new(dirty).starts_with(path)),
+                .dirty_beneath(endpoint, path)
+                .is_none(),
             "Transfer path has unsaved edits in the editor: {path}"
         );
         Ok(())
@@ -287,7 +319,7 @@ impl Copier {
                     existing.regular && !directory,
                     "Only a regular file can be replaced; skip or rename this entry"
                 );
-                self.protect(&path)?;
+                self.protect(&self.to, &path)?;
                 Ok(Some((path, Some(existing.version))))
             }
             Action::Rename(name) => {
@@ -322,7 +354,7 @@ impl Copier {
         }
     }
     fn file(&mut self, item: &Item, target: String, expected: Option<String>) -> Result<()> {
-        self.protect(&target)?;
+        self.protect(&self.to, &target)?;
         self.source.open_source(
             item.path.clone(),
             item.entry.version.clone(),
@@ -342,7 +374,7 @@ impl Copier {
                     "Source length changed during transfer"
                 );
                 checked(&self.cancel)?;
-                self.protect(&target)?;
+                self.protect(&self.to, &target)?;
                 // An acknowledged commit is final, even if Cancel arrives immediately after it.
                 self.destination.request(Request::Commit {
                     size: bytes,
@@ -422,13 +454,11 @@ fn execute(
         }
     }
     if job.mode == Mode::Move {
-        for dirty in job.protected.lock().unwrap().iter() {
-            ensure!(
-                !job.paths
-                    .iter()
-                    .any(|path| Path::new(dirty).starts_with(path)),
-                "Move source has unsaved editor changes: {dirty}"
-            );
+        let protection = job.protected.lock().unwrap();
+        for path in &job.paths {
+            if let Some(dirty) = protection.dirty_beneath(&job.from, path) {
+                bail!("Move source has unsaved editor changes: {dirty}");
+            }
         }
     }
     let total = items
@@ -439,6 +469,8 @@ fn execute(
     let mut copier = Copier {
         source,
         destination,
+        from: job.from,
+        to: job.to,
         progress: progress.clone(),
         cancel: cancel.clone(),
         policy: None,
@@ -519,8 +551,8 @@ fn execute(
                     .entry
                     .is_none()
             {
-                copier.protect(&target)?;
-                copier.protect(&item.path)?;
+                copier.protect(&copier.to, &target)?;
+                copier.protect(&copier.from, &item.path)?;
                 let moved = copier.source.request(Request::Move {
                     path: item.path.clone(),
                     destination: target.clone(),
@@ -572,7 +604,7 @@ fn execute(
             {
                 continue;
             }
-            copier.protect(&item.path)?;
+            copier.protect(&copier.from, &item.path)?;
             copier.source.request(Request::RemoveSource {
                 path: item.path.clone(),
                 version: item.entry.version.clone(),

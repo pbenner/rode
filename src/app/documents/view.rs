@@ -2,6 +2,13 @@
 //! of text; they cannot coexist with a binary, image, paged or notebook editor.
 use super::*;
 
+/// A parse result identifies one request, not just reusable source contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct NotebookParse {
+    sequence: u64,
+    version: u64,
+}
+
 /// The source buffer remains authoritative while Markdown or Marp is displayed.
 #[derive(Default)]
 pub(in crate::app) struct SourceViews {
@@ -28,6 +35,31 @@ impl Default for Representation {
 }
 
 impl Document {
+    /// Repeated clicks for the same source share the outstanding parse. Source edits,
+    /// context changes and representation replacement cancel its authority.
+    pub(in crate::app) fn begin_notebook_parse(&mut self) -> Option<(NotebookParse, String)> {
+        if self.notebook_parse.is_some() {
+            return None;
+        }
+        self.notebook_parse_sequence = self.notebook_parse_sequence.wrapping_add(1);
+        let request = NotebookParse {
+            sequence: self.notebook_parse_sequence,
+            version: self.version(),
+        };
+        self.notebook_parse = Some(request);
+        Some((request, self.text.clone()))
+    }
+    /// Consume exactly one reply; a late or duplicate result cannot stop a newer kernel.
+    pub(in crate::app) fn finish_notebook_parse(&mut self, request: NotebookParse) -> bool {
+        if self.notebook_parse != Some(request) {
+            return false;
+        }
+        self.notebook_parse = None;
+        request.version == self.version() && self.notebook().is_none_or(|view| view.source_mode())
+    }
+    pub(in crate::app) fn cancel_notebook_parse(&mut self) {
+        self.notebook_parse = None;
+    }
     fn refresh(&self) -> Option<Refresh> {
         let path = self.path.clone()?;
         Some(match &self.view {
@@ -145,6 +177,7 @@ impl Document {
         shutdowns: &notebook_view::Shutdowns,
         reason: notebook_view::Replacement,
     ) {
+        self.cancel_notebook_parse();
         if let Some(view) = self.notebook_mut() {
             view.replace(book, reason);
         } else {

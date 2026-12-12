@@ -51,7 +51,7 @@ accented selection. The keyboard cursor is separate from checked selection.
 Directory trees and empty folders are included. Copies/moves reject symbolic links
 and special files rather than following them. Operations use saved disk contents;
 save editor changes first. Unsaved source edits block moves, and unsaved destination
-buffers block replacement.
+buffers block replacement on the same host and account. Identical paths on other hosts remain independent.
 
 Existing files require **Skip**, **Replace** or **Rename**, optionally for remaining
 conflicts. A blank rename chooses a free name. Existing directories merge rather

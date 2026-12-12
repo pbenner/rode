@@ -19,6 +19,9 @@ impl Document {
     }
 
     fn disable_feature(&mut self, id: &str) {
+        if id == Feature::Notebooks.id() {
+            self.cancel_notebook_parse();
+        }
         let paged_feature = self.paged_feature();
         match &mut self.view {
             Representation::Source(views) => {
@@ -63,6 +66,7 @@ impl Documents {
     /// Ordinary project changes honor their existing persistence policy.
     pub(in crate::app) fn leave_notebooks(&mut self, reason: workspace::LeaveReason) {
         for doc in &mut self.items {
+            doc.cancel_notebook_parse();
             if let Some(view) = doc.notebook_mut() {
                 view.leave(reason);
             }

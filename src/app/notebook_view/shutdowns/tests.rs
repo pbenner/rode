@@ -872,8 +872,9 @@ fn notebook_shutdown_probe() {
                 "print('changed on host')"
             );
         } else {
-            let (id, version, book) = (doc.id, doc.version(), Notebook::parse(&doc.text).unwrap());
-            app.notebook_parsed(id, version, Ok(book), &ctx);
+            let id = doc.id;
+            let (request, text) = doc.begin_notebook_parse().unwrap();
+            app.notebook_parsed(id, request, Ok(Notebook::parse(&text).unwrap()), &ctx);
         }
         assert!(!app.documents[0].notebook().unwrap().source_mode());
         assert_eq!(

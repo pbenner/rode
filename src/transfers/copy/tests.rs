@@ -1,6 +1,68 @@
 use super::*;
 use std::fs;
 
+#[test]
+fn dirty_paths_match_the_host_account_independently_of_connection_and_policy() {
+    let remote = crate::ssh::Remote::new(crate::ssh::Profile {
+        host: "researcher@first.test".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let other = crate::ssh::Remote::new(crate::ssh::Profile {
+        host: "second.test".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let path = "/same/project/file.txt";
+    let local = Endpoint::local();
+    let ssh = Endpoint::ssh(remote.clone(), Default::default());
+    let restricted = Endpoint::ssh(
+        remote.clone(),
+        crate::sandbox::Plan {
+            active: true,
+            project_read_only: true,
+            ..Default::default()
+        },
+    );
+    let other = Endpoint::ssh(other, Default::default());
+    let reconnected = crate::ssh::Remote::new(crate::ssh::Profile {
+        host: "first.test".into(),
+        user: "researcher".into(),
+        root: "/another/project".into(),
+        backend: crate::ssh::Backend::OpenSsh,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_ne!(remote.socket, reconnected.socket);
+    let reconnected = Endpoint::ssh(reconnected, Default::default());
+    let other_account = Endpoint::ssh(
+        crate::ssh::Remote::new(crate::ssh::Profile {
+            host: "first.test".into(),
+            user: "another-user".into(),
+            ..Default::default()
+        })
+        .unwrap(),
+        Default::default(),
+    );
+    let protected = Protection::new(Some(&remote), vec![path.into()]);
+    assert_eq!(protected.dirty_beneath(&ssh, path), Some(path));
+    assert_eq!(
+        protected.dirty_beneath(&restricted, "/same/project"),
+        Some(path)
+    );
+    assert!(protected.dirty_beneath(&local, path).is_none());
+    assert!(protected.dirty_beneath(&other, path).is_none());
+    assert!(protected.dirty_beneath(&other_account, path).is_none());
+    assert_eq!(
+        protected.dirty_beneath(&reconnected, path),
+        Some(path),
+        "A separate connection to the same host/account bypassed dirty-file protection"
+    );
+    let protected = Protection::new(None, vec![path.into()]);
+    assert_eq!(protected.dirty_beneath(&local, path), Some(path));
+    assert!(protected.dirty_beneath(&ssh, path).is_none());
+}
+
 fn job(source: &Path, destination: &Path) -> Job {
     Job {
         mode: Mode::Copy,
@@ -71,6 +133,7 @@ fn conflicting_mode(
         job.protected
             .lock()
             .unwrap()
+            .paths
             .push(destination.join("folder/a.txt").to_string_lossy().into());
     }
     let progress = Arc::new(Mutex::new(Progress::default()));
@@ -153,6 +216,8 @@ fn automatic_rename_copies_maximum_length_unicode_files_without_changing_the_ori
         let mut copier = Copier {
             source: Endpoint::local().open(cancel.clone()).unwrap(),
             destination: Endpoint::local().open(cancel.clone()).unwrap(),
+            from: Endpoint::local(),
+            to: Endpoint::local(),
             progress: Arc::default(),
             cancel,
             policy: Some(Action::Rename(String::new())),
@@ -240,6 +305,7 @@ fn native_directory_moves_preserve_unsaved_editors_below_an_absent_destination()
     job.protected
         .lock()
         .unwrap()
+        .paths
         .push(destination.join("source/note.txt").to_string_lossy().into());
     assert!(run(job, Arc::default(), Arc::default()).is_err());
     assert_eq!(fs::read(source.join("note.txt")).unwrap(), b"disk contents");
@@ -267,6 +333,7 @@ fn self_copies_descendant_moves_and_dirty_sources_fail_before_mutation() {
         job.protected
             .lock()
             .unwrap()
+            .paths
             .push(source.join("keep.txt").to_string_lossy().into());
         assert!(run(job, Arc::default(), Arc::default()).is_err());
         assert!(!destination.join("source").exists());

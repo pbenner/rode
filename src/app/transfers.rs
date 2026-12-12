@@ -183,7 +183,7 @@ pub(super) struct State {
     queue: VecDeque<Task>,
     running: Option<Running>,
     history: VecDeque<Finished>,
-    protected: Arc<Mutex<Vec<String>>>,
+    protected: Arc<Mutex<copy::Protection>>,
     error: Option<String>,
     rename: String,
     remaining: bool,
@@ -533,12 +533,16 @@ impl EditorApp {
         let mut mutations = Vec::new();
         let mut moved = Vec::new();
         if self.transfers.running.is_some() || !self.transfers.queue.is_empty() {
-            *self.transfers.protected.lock().unwrap() = self
+            let paths = self
                 .documents
                 .iter()
                 .filter(|doc| doc.dirty())
                 .filter_map(|doc| doc.path.clone())
                 .collect();
+            *self.transfers.protected.lock().unwrap() = copy::Protection::new(
+                self.workspace.as_ref().and_then(|w| w.remote.as_ref()),
+                paths,
+            );
         }
         let state = &mut self.transfers;
         while let Ok(event) = state.receive.try_recv() {

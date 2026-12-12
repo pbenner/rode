@@ -74,7 +74,7 @@ pub(in crate::app) enum WorkspaceEvent {
     },
     NotebookParsed {
         id: u64,
-        version: u64,
+        request: documents::NotebookParse,
         result: Result<crate::notebook::Notebook, String>,
     },
     PdfPage {

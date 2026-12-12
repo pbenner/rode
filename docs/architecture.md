@@ -136,7 +136,9 @@ lease ownership, and lock phases retain their continuation until unmount is ackn
 Session dispatch consumes an authenticated connection; PTY creation and idle
 shutdown retain their shared synchronization. Notebook kernel sessions own
 attachment, execution settings and restart state across parsed-content replacement.
-Only presentation caches are rebuilt. The window shutdown registry retains kernels
+Only presentation caches are rebuilt. Source-to-cells parsing uses a single-use
+document ticket committed after native input, so late replies cannot replace newer work.
+The window shutdown registry retains kernels
 through failures and closed tabs; sessions observe its shared progress rather than
 maintaining a separate failure state. Retries keep replacement kernels blocked until
 termination is confirmed and never revive a failed restart.

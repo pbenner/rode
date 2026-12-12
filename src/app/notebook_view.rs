@@ -488,16 +488,18 @@ impl EditorApp {
         {
             view.stop("Kernel stopped for JSON editing");
             view.render.source_mode = true;
+            doc.cancel_notebook_parse();
             self.focus_editor(ctx);
             return;
         }
         if !self.feature(crate::extensions::Feature::Notebooks) {
             return;
         }
-        let doc = self.documents.active().unwrap();
+        let doc = self.documents.active_mut().unwrap();
         let id = doc.id;
-        let version = doc.version();
-        let text = doc.text.clone();
+        let Some((request, text)) = doc.begin_notebook_parse() else {
+            return;
+        };
         let replies = self.workers.workspace(ctx);
         let vault_work = self.vaults.work();
         std::thread::spawn(move || {
@@ -505,30 +507,27 @@ impl EditorApp {
             let result = Notebook::parse(&text).map_err(|e| format!("{e:#}"));
             let _ = replies.send(WorkspaceEvent::NotebookParsed {
                 id,
-                version,
+                request,
                 result,
             });
         });
     }
-    /// Install a parsed notebook only for the still-current document version;
-    /// parse failures preserve the user's original JSON source.
+    /// Install only the outstanding parse after native editor input has committed.
+    /// Consuming the request also prevents duplicate replies from stopping newer work.
     pub(super) fn notebook_parsed(
         &mut self,
         id: u64,
-        version: u64,
+        request: documents::NotebookParse,
         result: Result<Notebook, String>,
         ctx: &egui::Context,
     ) {
-        if !self.feature(crate::extensions::Feature::Notebooks) {
-            return;
-        }
-        let Some(doc) = self
-            .documents
-            .iter_mut()
-            .find(|d| d.id == id && d.version() == version)
-        else {
+        let enabled = self.feature(crate::extensions::Feature::Notebooks);
+        let Some(doc) = self.documents.by_id_mut(id) else {
             return;
         };
+        if !doc.finish_notebook_parse(request) || !enabled {
+            return;
+        }
         match result {
             Ok(book) => {
                 doc.install_notebook(

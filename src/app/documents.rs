@@ -9,6 +9,7 @@ mod edit;
 mod lifecycle;
 mod view;
 pub(super) use edit::Edit;
+pub(super) use view::NotebookParse;
 use view::Representation;
 
 /// Source-only projection for keyboard interpretation; preview policy stays with documents.
@@ -67,6 +68,9 @@ pub struct Document {
     encrypted_source: bool,
     /// Original notebook codec; ordinary text saves must never publish its internal JSON.
     notebook_codec: Option<String>,
+    /// Only the latest explicitly requested source-to-cells transition may replace this view.
+    notebook_parse: Option<NotebookParse>,
+    notebook_parse_sequence: u64,
     /// Cached dirty state, including structured notebook or binary edits.
     modified: bool,
     /// Source identity for worker results; acknowledging a save does not advance it.
@@ -253,6 +257,7 @@ impl Document {
     /// Complete one accepted source mutation, including programmatic edits and undo.
     /// Save acknowledgements retain this version so later edits cannot be overwritten.
     fn source_changed(&mut self) {
+        self.cancel_notebook_parse();
         self.edit_version = self.edit_version.wrapping_add(1);
         self.modified = self.path.is_none() || self.text != self.saved_text;
         self.lines = self.text.bytes().filter(|b| *b == b'\n').count() + 1;
@@ -380,6 +385,8 @@ impl Document {
             recovery: None,
             encrypted_source: false,
             notebook_codec: None,
+            notebook_parse: None,
+            notebook_parse_sequence: 0,
             modified: true,
             edit_version: 0,
             last_cursor: usize::MAX,
@@ -431,6 +438,7 @@ impl Document {
         images: &Arc<markdown::Images>,
         shutdowns: &notebook_view::Shutdowns,
     ) {
+        self.cancel_notebook_parse();
         let same_codec = self.notebook_codec == response.notebook_codec;
         self.notebook_codec = response.notebook_codec.take();
         // A host read selects exactly one representation. Reloading a paged/image
@@ -476,6 +484,7 @@ impl Document {
 
     /// Cancel source/preview acknowledgements without disposing notebook cleanup owners.
     pub(super) fn invalidate_context(&mut self, include_pdf: bool) {
+        self.cancel_notebook_parse();
         self.content.saving = false;
         self.invalidate_previews(include_pdf);
     }

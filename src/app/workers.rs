@@ -473,9 +473,16 @@ impl EditorApp {
             }
             WorkspaceEvent::NotebookParsed {
                 id,
-                version,
+                request,
                 result,
-            } => self.notebook_parsed(id, version, result, ctx),
+            } => self.submit_editor_operation(
+                editor_operations::Operation::NotebookParsed {
+                    document: id,
+                    request,
+                    result: Box::new(result),
+                },
+                ctx,
+            ),
             WorkspaceEvent::Session { job, result } => self.handle_session(job, result, ctx),
             WorkspaceEvent::PdfPage {
                 target,

@@ -1,5 +1,67 @@
 use super::*;
 
+#[test]
+fn dirty_ssh_documents_do_not_block_local_copies_or_moves_with_matching_paths() {
+    for mode in [copy::Mode::Copy, copy::Mode::Move] {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let destination = root.path().join("destination");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::create_dir(&destination).unwrap();
+        let file = source.join("note.txt");
+        let target = destination.join("note.txt");
+        std::fs::write(&file, "local file contents").unwrap();
+        let (mut app, ctx) = app(); // The project is on SSH; both browsers below are local.
+        app.transfer_location(Side::Right, Location::Local);
+        for (side, path) in [(Side::Left, &source), (Side::Right, &destination)] {
+            app.transfers.panes[side].browser.loaded(
+                files::local(&files::Request::List {
+                    path: path.to_string_lossy().into(),
+                })
+                .unwrap(),
+            );
+        }
+        app.new_file();
+        let remote_path = if mode == copy::Mode::Move {
+            &file
+        } else {
+            &target
+        };
+        app.documents[0].fixture_content().path = Some(remote_path.to_string_lossy().into());
+        app.documents[0].set_source("unsaved remote edit".into());
+        assert!(app.queue_files(
+            Intent {
+                from: Endpoint::local(),
+                target: Side::Right,
+                paths: vec![file.to_string_lossy().into()],
+                directory: destination.to_string_lossy().into(),
+                mode,
+            },
+            &ctx
+        ));
+        let until = Instant::now() + Duration::from_secs(5);
+        while app.transfers.running.is_some() {
+            app.transfer_tick(&ctx);
+            assert!(Instant::now() < until, "Local transfer did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let finished = app.transfers.history.front().unwrap();
+        assert!(
+            !finished.failed,
+            "Unrelated SSH document blocked a local transfer: {}",
+            finished.result
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "local file contents"
+        );
+        assert_eq!(file.exists(), mode == copy::Mode::Copy);
+        assert_eq!(app.documents[0].path.as_deref(), remote_path.to_str());
+        assert_eq!(app.documents[0].text, "unsaved remote edit");
+        assert!(app.documents[0].dirty());
+    }
+}
+
 fn app() -> (EditorApp, egui::Context) {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());

@@ -49,6 +49,12 @@ pub(super) enum Operation {
         viewport: egui::ViewportId,
         response: Box<Response>,
     },
+    /// Source parsing changes presentation only after earlier native input is committed.
+    NotebookParsed {
+        document: u64,
+        request: documents::NotebookParse,
+        result: Box<Result<crate::notebook::Notebook, String>>,
+    },
     /// Transfer the existing buffer to another tab group without copying its state.
     Move {
         document: u64,
@@ -129,16 +135,25 @@ impl EditorApp {
     }
 
     /// Queue while native input is being collected or replayed; otherwise execute immediately.
-    /// Saturation reports an error and clears the pending-read marker for a rejected open
-    /// completion.
+    /// Saturation reports an error and releases the rejected read or parse intent.
     pub(super) fn submit_editor_operation(&mut self, operation: Operation, ctx: &egui::Context) {
         if self.editor_operations.collecting() || self.editor_input_pending(ctx) {
             if let Err(operation) = self
                 .editor_operations
                 .push(self.workers.generation(), operation)
             {
-                if let Operation::Opened { path, .. } = operation {
-                    self.documents.finish_open(&path);
+                match operation {
+                    Operation::Opened { path, .. } => {
+                        self.documents.finish_open(&path);
+                    }
+                    Operation::NotebookParsed {
+                        document, request, ..
+                    } => {
+                        if let Some(doc) = self.documents.by_id_mut(document) {
+                            doc.finish_notebook_parse(request);
+                        }
+                    }
+                    _ => {}
                 }
                 self.notify(
                     "Wait for queued editor operations before submitting another action.",
@@ -171,6 +186,13 @@ impl EditorApp {
 
     fn execute_editor_operation(&mut self, operation: Operation, ctx: &egui::Context) {
         match operation {
+            Operation::NotebookParsed {
+                document,
+                request,
+                result,
+            } => {
+                self.notebook_parsed(document, request, *result, ctx);
+            }
             Operation::Select { document, position } => {
                 if let Some(position) = position {
                     let Some(doc) = self
@@ -274,5 +296,55 @@ impl EditorApp {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejecting_a_parse_completion_releases_only_its_request() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        app.new_notebook();
+        app.toggle_notebook_source(&ctx);
+        let document = app.documents[0].id;
+        let (request, text) = app.documents[0].begin_notebook_parse().unwrap();
+        app.begin_editor_frame();
+        for _ in 0..MAX_PENDING {
+            app.submit_editor_operation(
+                Operation::Select {
+                    document,
+                    position: None,
+                },
+                &ctx,
+            );
+        }
+        app.submit_editor_operation(
+            Operation::NotebookParsed {
+                document,
+                request,
+                result: Box::new(Ok(crate::notebook::Notebook::parse(&text).unwrap())),
+            },
+            &ctx,
+        );
+        let (current, _) = app.documents[0]
+            .begin_notebook_parse()
+            .expect("Queue rejection left parsing blocked");
+        assert_ne!(request, current);
+        // Even a second rejected duplicate cannot consume a newly requested parse.
+        app.submit_editor_operation(
+            Operation::NotebookParsed {
+                document,
+                request,
+                result: Box::new(Err("Old result".into())),
+            },
+            &ctx,
+        );
+        assert!(app.documents[0].begin_notebook_parse().is_none());
+        app.finish_editor_frame(&ctx);
+        assert!(app.documents[0].notebook().unwrap().source_mode());
     }
 }
