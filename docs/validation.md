@@ -74,6 +74,25 @@ for nested Unix sockets. Invalid explicit overrides fail rather than falling bac
 Fixtures replacing HOME create it with private permissions; do not change the
 process-wide umask inside parallel Rust tests.
 
+Agent protocol, history and background-controller tests share their provider
+setup in `tests/support/agent.rs`. Keep its provider match exhaustive when adding
+a backend. Direct stdio peers do not perform inference; native managed-agent
+fixtures start the deterministic HTTP peer under the real model-runtime service
+and release it through ordinary attachment and dependency leases. They need no
+account, model download or GPU. Keep startup failures, advertised model choices,
+reattachment and final-agent cleanup covered alongside successful prompts.
+
+When changing provider setup, run all three suites with both serial and parallel
+libtest execution. Preserve each run's result; a later pass does not erase a
+failure:
+
+```sh
+RUST_TEST_THREADS=1 python3 scripts/rust_tests.py --locked --profile ci -p rode \
+  --test agents --test history --test background_agents --no-fail-fast
+RUST_TEST_THREADS=4 python3 scripts/rust_tests.py --locked --profile ci -p rode \
+  --test agents --test history --test background_agents --no-fail-fast
+```
+
 Native-host cases need a matching `RODE_HOST_HELPER`. Full validation publishes a
 stripped private helper snapshot automatically. For standalone work, build with
 `cargo xtask build-helper` and select its reported path. Unstripped debug binaries

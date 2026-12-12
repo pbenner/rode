@@ -1,6 +1,8 @@
 //! Codex/ACP protocol, cancellation, sandbox scope and owned subprocess cleanup using
 //! deterministic peers.
 
+#[path = "support/agent.rs"]
+mod agent_peer;
 #[path = "support/native.rs"]
 mod native_peer;
 
@@ -40,18 +42,13 @@ fn launch(root: &Path, program: &Path, provider: Provider, isolated: bool) -> La
     )
     .unwrap();
     Launch {
-        config: Config {
-            provider,
-            codex: program.to_string_lossy().into(),
-            acp_program: program.to_string_lossy().into(),
-            claude_program: program.to_string_lossy().into(),
-            ..Default::default()
-        },
+        config: agent_peer::config(provider, program),
         plan,
         remote: None,
         python: "auto".into(),
     }
 }
+#[track_caller]
 fn wait(chat: &mut Chat, check: impl Fn(&Chat) -> bool) {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
@@ -72,8 +69,11 @@ fn wait(chat: &mut Chat, check: impl Fn(&Chat) -> bool) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+#[track_caller]
 fn submit(chat: &mut Chat, launch: Launch, text: &str) {
-    chat.submit(launch, text.into(), Arc::new(|| {})).unwrap();
+    let provider = launch.config.provider;
+    chat.submit(launch, text.into(), Arc::new(|| {}))
+        .unwrap_or_else(|error| panic!("{provider:?} fixture submission: {error:#}"));
 }
 fn log(root: &Path) -> Vec<Value> {
     fs::read_to_string(root.join("agent-rpc.jsonl"))
@@ -733,18 +733,30 @@ fn cancelling_pending_acp_settings_never_submits_the_queued_prompt() {
 
 #[test]
 fn idle_acp_model_changes_refresh_capabilities_without_a_prompt_or_completed_turn() {
+    fn model_choices(chat: &Chat) -> Vec<String> {
+        chat.controls
+            .iter()
+            .find(|control| control.id == "model")
+            .unwrap()
+            .options
+            .iter()
+            .map(|option| option.id.clone())
+            .collect()
+    }
     for provider in [Provider::Claude, Provider::Acp] {
         let (_temp, root, program) = fixture();
         let launch = launch(&root, &program, provider, false);
         let mut chat = Chat::default();
         submit(&mut chat, launch.clone(), "first");
         wait(&mut chat, |c| c.completed == 1);
+        let choices = model_choices(&chat);
         let mut next = launch.config;
         next.acp_options_mut()
             .insert("model".into(), json!("fixture-deep"));
         chat.configure_idle(&next).unwrap();
         wait(&mut chat, |c| !c.busy);
         assert_eq!(chat.completed, 1);
+        assert_eq!(model_choices(&chat), choices);
         let effort = chat.controls.iter().find(|c| c.id == "effort").unwrap();
         assert!(effort.accepts(&json!("high")));
         assert_eq!(

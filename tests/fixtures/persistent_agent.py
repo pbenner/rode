@@ -293,10 +293,24 @@ for line in sys.stdin:
             if method == "thread/resume" and (root / "no-resume").exists()
             else "native-thread"
         )
-        reply(
-            message,
-            dict(sessionId=identity) if acp else dict(thread=dict(id=identity)),
-        )
+        result = dict(sessionId=identity) if acp else dict(thread=dict(id=identity))
+        if acp and "--managed-model" in sys.argv:
+            # Match a managed ACP adapter's advertised host-resolved model.
+            # No inference is needed for these controller/lifetime scenarios.
+            assert os.environ["ANTHROPIC_BASE_URL"].startswith("http://127.0.0.1:")
+            assert os.environ["ANTHROPIC_API_KEY"]
+            model = os.environ["ANTHROPIC_MODEL"]
+            result["configOptions"] = [
+                dict(
+                    id="model",
+                    name="Model",
+                    category="model",
+                    type="select",
+                    currentValue=model,
+                    options=[dict(value=model, name=model)],
+                )
+            ]
+        reply(message, result)
     elif method == "thread/read":
         reply(
             message,
