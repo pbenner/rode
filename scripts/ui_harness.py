@@ -1311,7 +1311,7 @@ def focus_window(window, timeout=20):
 
 
 def screenshot(window, name, *, timeout=10):
-    """Bound capture of the owning window; callers establish scenario readiness."""
+    """Bound lossless capture of the owning window; callers establish readiness."""
     subprocess.run(
         [
             "import",
@@ -1319,6 +1319,8 @@ def screenshot(window, name, *, timeout=10):
             os.environ["DISPLAY"],
             "-window",
             hex(window),
+            "-define",
+            "png:compression-level=1",
             str(ARTIFACTS / name),
         ],
         check=True,
