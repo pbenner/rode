@@ -230,7 +230,8 @@ fn browser_buttons(ui: &mut egui::Ui, url: &str) {
     });
 }
 
-pub(super) fn buttons(
+/// Account choices live in settings, independently of conversation state.
+pub(super) fn settings(
     ui: &mut egui::Ui,
     provider: Provider,
     enabled: bool,
@@ -242,6 +243,8 @@ pub(super) fn buttons(
         _ => return None,
     };
     let mut action = None;
+    ui.separator();
+    ui.label("Account");
     ui.horizontal_wrapped(|ui| {
         let button = ui.add_enabled(enabled, crate::keyboard::Button::new(label));
         ui_probe::button(ui, "agent-sign-in", &button);
@@ -267,11 +270,16 @@ pub(super) fn buttons(
             }
         }
     });
-    ui.weak(if provider == Provider::Codex {
-        "Sign in with ChatGPT to use your subscription. Already signed in or using an API key? Send your message as usual."
-    } else {
-        "Already signed in or using an API key? Send your message as usual."
-    });
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(
+                "Sign in on this project host. Start a new chat after changing credentials.",
+            )
+            .weak(),
+        )
+        .wrap(),
+    );
+    ui.separator();
     action
 }
 
@@ -530,7 +538,7 @@ mod tests {
                     },
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
-                            action = buttons(ui, provider, enabled, remote);
+                            action = settings(ui, provider, enabled, remote);
                         });
                     },
                 );

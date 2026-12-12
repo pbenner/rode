@@ -54,10 +54,18 @@ def run(provider, executable):
                     ui.edit("agent-local-model", "fixture-local-model")
                 ui.click("agent-settings")
                 ui.absent(executable)
+                ui.absent("agent-sign-in")
                 ui.edit("agent-composer", "markdown-tables")
                 ui.press("agent-composer", "Return")
                 ui.control(body)
                 ui.control("agent-idle")
+                ui.absent("agent-sign-in")
+                if provider in ("Codex", "Claude"):
+                    ui.click("agent-settings")
+                    ui.scroll_to_control("agent-sign-in", over="agent-settings-panel")
+                    ui.control("agent-sign-in")
+                    ui.click("agent-settings")
+                    ui.absent("agent-sign-in")
                 for width in (1380, 900, 640, 1380):
                     ui.resize(width, 900)
                     # A previous size's successful copy must not satisfy this one.

@@ -44,6 +44,10 @@ for line in sys.stdin:
         ui.edit("agent-codex-executable", str(program))
         ui.click("agent-settings")
         ui.absent("agent-codex-executable")
+        ui.absent("agent-sign-in")
+        ui.absent("agent-sign-in-api-key")
+        ui.click("agent-settings")
+        ui.scroll_to_control("agent-sign-in-api-key", over="agent-settings-panel")
         ui.control("agent-sign-in")
         ui.click("agent-sign-in-api-key")
         ui.control("agent-api-key")
@@ -70,6 +74,9 @@ for line in sys.stdin:
             assert secret not in path.read_text(), f"Key leaked into {path.name}"
         ui.click("agent-login-close")
         ui.control("agent-composer")
+        ui.click("agent-settings")
+        ui.absent("agent-sign-in")
+        ui.absent("agent-sign-in-api-key")
         assert (project / "login-methods").read_text().splitlines() == [
             "initialize",
             "initialized",

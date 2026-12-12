@@ -270,7 +270,7 @@ impl Agents {
                             ui.label(palette.tag("Agent must provide its own file and command tools."));
                             if claude {
                                 if !agents.config.model_server.is_empty() { ui.small("Inference uses the selected managed server. Agent tools stay on the project host. Start and manage servers in Model servers."); }
-                                else { ui.add(egui::Label::new("Use Install Claude Code and Sign in to Claude Code in Chat, or choose an existing ACP adapter. Claude uses your project-host login or ANTHROPIC_API_KEY.").wrap()); }
+                                else { ui.add(egui::Label::new("Use Install Claude Code in Chat, then sign in here, or choose an existing ACP adapter. Claude uses your project-host login or ANTHROPIC_API_KEY.").wrap()); }
                                 let setup = ui.hyperlink_to("Claude adapter setup", "https://github.com/agentclientprotocol/claude-agent-acp");
                                 crate::keyboard::target(ui, "Claude adapter setup", &setup);
                             }
@@ -282,7 +282,7 @@ impl Agents {
                             }
                         } else {
                             ui.label("Codex executable (auto: discover)");
-                            let executable = ui.add(crate::keyboard::named("Codex executable", crate::text_edit::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex and Sign in with ChatGPT in Chat, or choose an installed executable. SSH projects use Codex and credentials on that host.");
+                            let executable = ui.add(crate::keyboard::named("Codex executable", crate::text_edit::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex in Chat and sign in from Settings, or choose an installed executable. SSH projects use Codex and credentials on that host.");
                             ui_probe::button(ui, "agent-codex-executable", &executable);
                             ui_probe::value(ui, "agent-codex-executable-value", &executable, &agents.config.codex);
                             if agents.config.provider == Provider::Codex {
@@ -291,6 +291,13 @@ impl Agents {
                             }
                         }
                     });
+                    if runtime_available == Some(true) {
+                        sign_in = authentication::settings(ui, agents.config.provider,
+                            !offline && !modal && !installing && !agents.chat.busy
+                                && !agents.chat.stopping() && !agents.chat.queue_pending()
+                                && agents.queue.next().is_none() && !agents.queue.waiting_for_reply()
+                                && !agents.authentication.pending(), remote.is_some());
+                    }
                     ui.label(RichText::new("Agent settings are saved for this project; display preferences apply to all projects. Model and Access controls are below. Executable/provider changes start a new conversation. Use the agent's login or environment for credentials.").small().color(palette.muted));
                 });
                 });
@@ -347,17 +354,6 @@ impl Agents {
                     });
                 });
             }
-            // Keep account recovery outside the scrolling transcript: backend
-            // diagnostics must not push the action offscreen.
-            if runtime_available == Some(true)
-                && (agents.chat.messages.is_empty() || agents.chat.recoverable()
-                    || (!agents.chat.busy && !agents.chat.last_turn_succeeded)) {
-                sign_in = authentication::buttons(ui, agents.config.provider,
-                    !offline && !modal && !installing && !agents.chat.busy
-                        && !agents.chat.stopping() && !agents.chat.queue_pending()
-                        && agents.queue.next().is_none() && !agents.queue.waiting_for_reply()
-                        && !agents.authentication.pending(), remote.is_some());
-            }
             let transcript_height = ui.available_height().max(1.);
             egui::ScrollArea::vertical().id_salt("agent-transcript").stick_to_bottom(true).auto_shrink([false,false]).max_height(transcript_height).show(ui,|ui| {
                 let setup = runtime_kind.filter(|_| runtime_available != Some(true) || agents.runtime.installing());
@@ -371,9 +367,9 @@ impl Agents {
                     ui.label(RichText::new("Work on this project with an agent").strong());
                     ui.add(egui::Label::new("Ask a question, request a change, or investigate an issue. The agent works in the folder above.").wrap());
                     if agents.config.provider == Provider::Local { ui.add(egui::Label::new("Select a ready model server above, or enter a compatible Responses endpoint and model ID.").wrap()); }
-                    else if agents.config.provider == Provider::Codex { ui.add(egui::Label::new("Use Sign in with ChatGPT if needed, then send a message.").wrap()); }
+                    else if agents.config.provider == Provider::Codex { ui.add(egui::Label::new("Sign-in options are in Settings if needed.").wrap()); }
                     else if agents.config.provider == Provider::ClaudeLocal { ui.add(egui::Label::new("Select a ready model server above. Claude Code provides the tools; the selected server runs inference.").wrap()); }
-                    else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Use Sign in to Claude Code if needed, then send a message. Model, effort and permission choices come from Claude.").wrap()); }
+                    else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Sign-in options are in Settings if needed. Model, effort and permission choices come from Claude.").wrap()); }
                     else { ui.add(egui::Label::new("Install and authenticate your agent on this host before sending a message.").wrap()); }
                 }
                 transcript::show(ui, &agents.chat.messages, agents.chat.busy, agents.show_completed_tools, palette);

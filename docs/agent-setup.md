@@ -11,18 +11,19 @@ software or starts an agent. Settings still accept custom executable paths.
 Clicking Install selects automatic discovery for that provider.
 
 Installation and authentication are separate. Once the executable is available,
-Chat shows **Sign in with ChatGPT** or **Sign in to Claude Code**. The action opens a
-temporary login terminal in Chat on the current project host. Follow the provider's
-prompts and open or copy its browser URL. **Cancel sign-in** ends only this login;
-your project terminal and conversation are retained. RODE does not read tokens
+open Chat's **Settings** and choose **Sign in with ChatGPT** or **Sign in to Claude
+Code**. The action opens a temporary login terminal in Chat on the current project
+host. Follow the provider's prompts and open or copy its browser URL.
+**Cancel sign-in** ends only this login; your project terminal and conversation
+are retained. RODE does not read tokens
 into its preferences or transcript, and never resends a failed message automatically.
 When the command finishes, check its output, return to Chat and retry or choose
 **Recover agent**. A finished command alone is not proof of successful authentication.
 
 Existing accounts and API-key configurations can be used without clicking Sign in.
-Authentication errors keep the sign-in action above the transcript so diagnostic
-output cannot scroll it out of view. Custom executables must support their provider's
-normal login arguments; other ACP providers retain their own setup procedure.
+After an authentication error, open **Settings** to sign in again. Custom
+executables must support their provider's normal login arguments; other ACP
+providers retain their own setup procedure.
 
 ## Codex
 
@@ -135,9 +136,10 @@ own coding tools, on the captured project host. Codex is not required.
    **Install Claude Code** in the middle of Chat. The pinned native release is
    `claude-agent-acp` 0.115.0, including its adjacent Claude Code executable.
    Linux x86-64 and ARM64 hosts with glibc are supported; no Node.js or npm is needed.
-2. Click **Sign in to Claude Code** in Chat. It invokes the adapter's adjacent
-   Claude CLI through `--cli auth login` on the project host. Complete its browser
-   or pasted-code prompts, or supply `ANTHROPIC_API_KEY` through that host's environment.
+2. Open Chat's **Settings** and click **Sign in to Claude Code**. It invokes the
+   adapter's adjacent Claude CLI through `--cli auth login` on the project host.
+   Complete its browser or pasted-code prompts, or supply `ANTHROPIC_API_KEY`
+   through that host's environment.
    Installation does not sign in, store credentials or start a conversation.
 3. Send a message. Model and Permissions options come from that session.
 
