@@ -24,6 +24,38 @@ pub(crate) struct Session {
     _lease: Lease,
 }
 
+impl Session {
+    /// Use the CLI's complete authorization URL, including its OAuth query. The
+    /// terminal parser rejoins soft-wrapped lines; never reconstruct an issuer URL.
+    pub fn browser_url(&self) -> Option<String> {
+        login_url(
+            &self.terminal.recent_contents(1024),
+            self._lease.launch.config.provider,
+        )
+    }
+}
+
+fn login_url(output: &str, provider: Provider) -> Option<String> {
+    // Login retries can leave an expired URL in scrollback. Offer the newest one.
+    output.split_whitespace().rev().find_map(|word| {
+        let url = word.trim_matches(['\'', '"', '`', '<', '>']);
+        if url.len() > 8192 {
+            return None;
+        }
+        let uri = url.parse::<ureq::http::Uri>().ok()?;
+        let host = uri.host()?;
+        let allowed = match provider {
+            Provider::Codex => matches!(host, "auth.openai.com" | "chatgpt.com"),
+            Provider::Claude => matches!(
+                host,
+                "claude.ai" | "console.anthropic.com" | "platform.claude.com"
+            ),
+            _ => false,
+        };
+        (allowed && uri.scheme_str() == Some("https") && uri.path() != "/").then(|| url.to_owned())
+    })
+}
+
 struct Lease {
     launch: Launch,
     identity: Option<(String, String)>,

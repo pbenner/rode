@@ -4,6 +4,78 @@ use super::*;
 use std::collections::BTreeMap;
 
 #[test]
+fn fresh_and_restored_chats_allow_sending_without_model_discovery_or_login_checks() {
+    for provider in Provider::ALL {
+        for restored in [false, true] {
+            let mut agents = Agents::load(None);
+            agents.config.provider = provider;
+            agents.draft = "Continue working on this project".into();
+            if restored {
+                agents.chat =
+                    Chat::test_style_view(agent::Personality::Default, agent::Personality::Default);
+                agents.chat.fixture_mut().status = "Ready · restored conversation".into();
+            }
+            assert!(
+                agents.send_blocker(false, false).is_none(),
+                "{provider:?}, restored={restored}"
+            );
+            assert!(
+                agents
+                    .send_blocker(true, false)
+                    .unwrap()
+                    .contains("Reconnect")
+            );
+            assert!(agents.send_blocker(false, true).unwrap().contains("dialog"));
+        }
+    }
+}
+
+#[test]
+fn blocked_drafts_have_actionable_reasons_and_are_never_discarded() {
+    let mut agents = Agents::load(None);
+    agents.draft = "Keep this draft".into();
+    agents.history_open = true;
+    assert!(
+        agents
+            .send_blocker(false, false)
+            .unwrap()
+            .contains("History")
+    );
+    agents.history_open = false;
+    agents.attaching = true;
+    assert!(
+        agents
+            .send_blocker(false, false)
+            .unwrap()
+            .contains("reattach")
+    );
+    agents.attaching = false;
+    agents.files.pending = true;
+    assert!(
+        agents
+            .send_blocker(false, false)
+            .unwrap()
+            .contains("attachments")
+    );
+    agents.files.pending = false;
+    assert_eq!(agents.draft, "Keep this draft");
+    agents.draft = "x".repeat(agent::PROMPT_LIMIT + 1);
+    assert!(
+        agents
+            .send_blocker(false, false)
+            .unwrap()
+            .contains("32 KiB")
+    );
+    agents.draft.clear();
+    assert!(
+        agents
+            .send_blocker(false, false)
+            .unwrap()
+            .contains("Write a message")
+    );
+}
+
+#[test]
 fn chat_surfaces_follow_transparency_without_fading_their_foreground() {
     for theme in [
         theme::Theme::carbon(),

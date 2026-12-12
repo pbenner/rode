@@ -423,3 +423,26 @@ fn output_view_keeps_late_error_bytes_without_input_or_process_ownership() {
         "The output view must never signal the old process"
     );
 }
+
+#[test]
+fn recent_output_rejoins_wrapped_scrollback_and_preserves_the_viewport() {
+    let url = format!(
+        "https://auth.openai.com/oauth/authorize?state={}&client_id=fixture",
+        "a".repeat(150)
+    );
+    let mut parser = vt100::Parser::new(3, 25, 100);
+    parser.process(
+        format!("{url}\r\nComplete login in the browser\r\nWaiting for sign-in\r\n").as_bytes(),
+    );
+    assert!(!parser.screen().contents().contains("https://"));
+    for scroll in [0, 2] {
+        parser.screen_mut().set_scrollback(scroll);
+        let visible = parser.screen().contents();
+        let output = super::recent_contents(parser.screen_mut(), 100);
+        assert!(output.contains(&url));
+        assert_eq!(parser.screen().scrollback(), scroll);
+        assert_eq!(parser.screen().contents(), visible);
+        assert!(!super::recent_contents(parser.screen_mut(), 1).contains(&url));
+        assert_eq!(parser.screen().scrollback(), scroll);
+    }
+}

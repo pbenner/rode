@@ -23,6 +23,7 @@ from ui_harness import (
     decode_ron_string,
     display,
     fixture_directory,
+    fixture_environment,
     focus_window,
     key,
     read_json_lines,
@@ -159,8 +160,8 @@ with fixture_directory(prefix="rode-agent-history-ui-") as base:
 
     save_history()
     state_path = base / "ui-state.json"
-    env = dict(
-        os.environ,
+    env = fixture_environment(
+        base,
         XDG_CONFIG_HOME=str(base / "config"),
         XDG_DATA_HOME=str(base / "data"),
         RODE_SESSION_DIR=str(base / "runtime"),
@@ -341,6 +342,20 @@ with fixture_directory(prefix="rode-agent-history-ui-") as base:
                 "Selecting the open chat tried to acquire a second writer"
             )
             screenshot(window, "returned-to-open-chat.png")
+            replace_control("agent-composer", "Continue the restored conversation")
+            control("agent-send")
+            click_control("agent-send")
+            wait(
+                lambda: any(
+                    c.get("method") == "turn/start" and c["params"]["threadId"] == "saved-3"
+                    for c in calls()
+                ),
+                "The restored chat could not send a follow-up",
+            )
+            control("agent-idle")
+            assert not any(c.get("method") == "thread/start" for c in calls()), (
+                "Sending after restore started a new conversation"
+            )
             history["refresh_error"] = True
             save_history()
             refresh_history("agent-history")

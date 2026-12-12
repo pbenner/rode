@@ -442,14 +442,7 @@ impl EditorApp {
             self.agents.discover_models(&environment, ctx);
         }
         if actions.send {
-            if self.agents.runtime.installing() {
-                self.notify(
-                    "Wait for Codex installation to finish or cancel it before sending.",
-                    false,
-                );
-            } else {
-                self.send_agent(ctx);
-            }
+            self.send_agent(ctx);
         }
         if actions.undo {
             if self.documents.iter().any(|document| document.dirty()) {

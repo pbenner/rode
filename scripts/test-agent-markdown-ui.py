@@ -46,7 +46,7 @@ def run(provider, executable):
                 if provider != "Codex":
                     ui.click("agent-provider-menu")
                     ui.click("agent-provider-" + provider)
-                if provider in ("Codex", "Claude"):
+                if provider in ("Codex", "Claude", "Local"):
                     ui.click("agent-settings")
                 ui.edit(executable, "./agent.py")
                 if provider == "Local":
@@ -56,7 +56,7 @@ def run(provider, executable):
                 ui.absent(executable)
                 ui.edit("agent-composer", "markdown-tables")
                 ui.press("agent-composer", "Return")
-                ui.control(copy_button)
+                ui.control(body)
                 ui.control("agent-idle")
                 for width in (1380, 900, 640, 1380):
                     ui.resize(width, 900)

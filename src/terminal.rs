@@ -132,6 +132,15 @@ impl Terminal {
             .unwrap_or_default()
     }
 
+    /// Read bounded recent output, including scrollback and soft-wrapped lines,
+    /// without changing the displayed viewport or its selection.
+    pub(crate) fn recent_contents(&self, max_rows: usize) -> String {
+        self.parser
+            .lock()
+            .map(|mut parser| recent_contents(parser.screen_mut(), max_rows))
+            .unwrap_or_default()
+    }
+
     /// Copy selected text, falling back to the visible screen when no range is selected.
     pub fn copy_contents(&self) -> String {
         self.parser
@@ -267,3 +276,33 @@ pub fn ansi_color(color: vt100::Color, default: Color32, ansi: &[Color32; 16]) -
 
 #[cfg(test)]
 mod lifecycle_tests;
+
+fn recent_contents(screen: &mut vt100::Screen, max_rows: usize) -> String {
+    let original = screen.scrollback();
+    let (rows, cols) = screen.size();
+    screen.set_scrollback(usize::MAX);
+    let history = screen
+        .scrollback()
+        .min(max_rows.saturating_sub(rows.into()));
+    let mut output = String::new();
+    for offset in (1..=history).rev() {
+        screen.set_scrollback(offset);
+        output.push_str(&screen.rows(0, cols).next().unwrap_or_default());
+        if !screen.row_wrapped(0) {
+            output.push('\n');
+        }
+    }
+    screen.set_scrollback(0);
+    for (row, text) in screen
+        .rows(0, cols)
+        .enumerate()
+        .skip(usize::from(rows).saturating_sub(max_rows))
+    {
+        output.push_str(&text);
+        if !screen.row_wrapped(row as u16) {
+            output.push('\n');
+        }
+    }
+    screen.set_scrollback(original);
+    output
+}

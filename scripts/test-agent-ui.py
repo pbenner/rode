@@ -275,7 +275,7 @@ def select_provider(preferences, provider):
         lambda: agent_preferences(preferences).get("provider") == provider,
         f"Provider {provider!r} was not selected",
     )
-    if provider in {"codex", "claude"}:
+    if provider in {"codex", "claude", "local"}:
         click_control("agent-settings")
     field = {
         "codex": "agent-codex-executable",

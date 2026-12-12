@@ -31,6 +31,49 @@ fn wait(mut ready: impl FnMut() -> bool) {
 }
 
 #[test]
+fn browser_login_preserves_complete_oauth_urls_across_terminal_wrapping() {
+    let url = format!(
+        "https://auth.openai.com/oauth/authorize?response_type=code&client_id=fixture&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid%20profile&code_challenge={}&state=fixture-state",
+        "a".repeat(128)
+    );
+    for columns in [30, 80, 160] {
+        let mut parser = vt100::Parser::new(30, columns, 0);
+        parser.process(format!("Starting local login server on http://localhost:1455.\r\nOpen this URL to authenticate:\r\n{url}\r\n").as_bytes());
+        assert_eq!(
+            login_url(&parser.screen().contents(), Provider::Codex).as_deref(),
+            Some(url.as_str())
+        );
+    }
+    let device = "https://auth.openai.com/codex/device";
+    assert_eq!(
+        login_url(
+            &format!("Open `{device}` and enter the code"),
+            Provider::Codex
+        )
+        .as_deref(),
+        Some(device)
+    );
+    let claude = "https://claude.ai/oauth/authorize?client_id=fixture&state=keep-all";
+    assert_eq!(login_url(claude, Provider::Claude).as_deref(), Some(claude));
+    for invalid in [
+        "https://openai.com",
+        "https://auth.openai.com/",
+        "http://auth.openai.com/authorize",
+        "https://auth.openai.com.attacker.test/authorize",
+        "https://localhost:1455/auth/callback",
+    ] {
+        assert!(login_url(invalid, Provider::Codex).is_none(), "{invalid}");
+    }
+    assert!(login_url(claude, Provider::Codex).is_none());
+
+    let retried = format!("{url}\r\nThe login expired.\r\n{url}&retry=latest\r\n");
+    assert_eq!(
+        login_url(&retried, Provider::Codex),
+        Some(format!("{url}&retry=latest"))
+    );
+}
+
+#[test]
 fn login_arguments_are_literal_and_never_execute_substitutions() {
     let root = tempfile::tempdir().unwrap();
     let marker = root.path().join("unexpected");

@@ -24,6 +24,57 @@ pub(super) struct Effects {
 }
 
 impl Agents {
+    /// One admission decision for the button, keyboard shortcut and controller.
+    /// Every held draft has an explanation instead of a silently disabled Send.
+    pub(super) fn send_blocker(
+        &self,
+        offline: bool,
+        modal: bool,
+    ) -> Option<std::borrow::Cow<'static, str>> {
+        let reason = if offline {
+            "Reconnect the project host before sending."
+        } else if modal {
+            "Close the open dialog before sending."
+        } else if self.runtime.installing() {
+            "Wait for the agent installation to finish, or cancel it."
+        } else if self.authentication.open {
+            "Finish or cancel sign-in, then return to Chat."
+        } else if self.authentication.pending() {
+            "Closing sign-in on the project host. Wait for cleanup to finish."
+        } else if self.chat.stopping() {
+            "Wait for the agent to stop before starting a new chat."
+        } else if self.chat.recoverable() {
+            "Choose Recover agent or New chat before sending."
+        } else if let Some(status) = self.chat.response_style_status(self.config.personality) {
+            return Some(status.message().into());
+        } else if !self.queue.can_push() {
+            "The prompt queue is full. Wait for a prompt to finish or remove a queued prompt."
+        } else if !self.chat.queue_capacity() {
+            "Wait for agent changes to be acknowledged, or choose New chat if the connection has ended."
+        } else if self.history_open {
+            "Select a conversation or close History before sending."
+        } else if self.attaching {
+            "Wait for the agent session to reattach."
+        } else if self
+            .prompt_reader
+            .as_ref()
+            .is_some_and(|reader| reader.anchoring())
+        {
+            "Loading earlier prompts. Edit the message to cancel recall and send."
+        } else if self.files.pending {
+            "Wait for the attachments to finish loading."
+        } else if self.draft.trim().is_empty() && self.files.files.is_empty() {
+            "Write a message or attach a file before sending."
+        } else if self.draft.len() > agent::PROMPT_LIMIT {
+            "This message exceeds 32 KiB. Shorten it or attach the text as a file."
+        } else if self.config.provider.is_acp() && !self.argument_error.is_empty() {
+            "Correct the argument list in Agent settings before sending."
+        } else {
+            return None;
+        };
+        Some(reason.into())
+    }
+
     pub(in crate::app) fn login_open(&self) -> bool {
         self.authentication.open
     }
@@ -158,19 +209,8 @@ impl Agents {
 
     /// Submit or queue the current draft; failures preserve the draft and open its settings.
     pub(super) fn send(&mut self, environment: &Environment, ctx: &egui::Context) {
-        if let Some(status) = self.chat.response_style_status(self.config.personality) {
-            self.chat.notice(&status.message());
-            return;
-        }
-        if self.files.pending
-            || self.authentication.open
-            || self.authentication.pending()
-            || self.attaching
-            || self
-                .prompt_reader
-                .as_ref()
-                .is_some_and(|reader| reader.anchoring())
-        {
+        if let Some(reason) = self.send_blocker(false, false) {
+            self.chat.notice(&reason);
             return;
         }
         let text = self.draft.clone();

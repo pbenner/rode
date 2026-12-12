@@ -11,7 +11,7 @@ software or starts an agent. Settings still accept custom executable paths.
 Clicking Install selects automatic discovery for that provider.
 
 Installation and authentication are separate. Once the executable is available,
-Chat shows **Sign in to Codex** or **Sign in to Claude Code**. The action opens a
+Chat shows **Sign in with ChatGPT** or **Sign in to Claude Code**. The action opens a
 temporary login terminal in Chat on the current project host. Follow the provider's
 prompts and open or copy its browser URL. **Cancel sign-in** ends only this login;
 your project terminal and conversation are retained. RODE does not read tokens
@@ -30,7 +30,7 @@ Use the chat panel's **Install Codex** action or an existing Codex installation.
 Leave **Codex executable** set to `auto` for managed discovery, or enter a custom
 executable on the project host.
 
-For a local project, **Sign in to Codex** uses browser login. **Use device code**
+For a local project, **Sign in with ChatGPT** uses browser login. **Use device code**
 provides an alternative when a local browser callback is unsuitable. Device-code
 authentication may need enabling in your ChatGPT account or workspace security
 settings; see [Codex authentication](https://developers.openai.com/codex/auth).
@@ -66,7 +66,7 @@ custom overrides when you intend to use the managed installer.
 
 Model discovery, Send or History may deploy an already prepared, verified runtime
 over the existing SSH connection. The remote cache is
-`~/.cache/rode/codex/VERSION/ARCH/RUNTIME_SHA256/`. **Sign in to Codex** deploys the
+`~/.cache/rode/codex/VERSION/ARCH/RUNTIME_SHA256/`. **Sign in with ChatGPT** deploys the
 same runtime when needed and runs `login --device-auth` on the SSH host. Use the
 displayed URL and code in your desktop browser. You can also run the cached
 `codex login --device-auth` there yourself.
@@ -188,6 +188,18 @@ ACP adapter. vLLM and Ollama launch, authentication, streaming and lifecycle are
 local/Slurm peer fixtures; these checks do not measure model coding quality.
 
 ## Authentication inside a sandbox
+
+**Sign in with ChatGPT** uses your ChatGPT account and subscription through Codex's
+browser login. In the sign-in view, use **Open sign-in in browser** or
+**Copy sign-in link** if the CLI cannot open your desktop browser. These use the
+complete authorization URL printed by Codex, including its callback and state.
+For SSH projects, use the displayed device link and code in your desktop browser.
+An API key is a separate, optional login method.
+
+If **Send** is disabled, hover it to see the reason. A nonempty draft also shows
+the reason beside the send controls when there is room. For example, an ended
+connection needs recovery or a new chat; loading attachments or pending settings
+need their acknowledgement. Your draft is retained.
 
 Login uses the captured project sandbox and environment. It never silently adds
 grants or switches to normal mode. Network access must be enabled for the login;

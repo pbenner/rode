@@ -16,17 +16,17 @@ impl State {
         self.reset();
         self.open = true;
         self.focus_terminal = true;
-        let provider = if launch.config.provider == Provider::Claude {
-            "Claude Code"
+        let action = if launch.config.provider == Provider::Claude {
+            "Sign in to Claude Code"
         } else {
-            "Codex"
+            "Sign in with ChatGPT"
         };
         let host = launch
             .remote
             .as_ref()
             .map(|remote| remote.profile.endpoint())
             .unwrap_or_else(|| "this computer".into());
-        self.title = format!("Sign in to {provider} · {host} · {}", launch.plan.label());
+        self.title = format!("{action} · {host} · {}", launch.plan.label());
         match Job::start(launch, device_code, ctx) {
             Ok(job) => self.job = Some(job),
             Err(error) => self.error = format!("{error:#}"),
@@ -83,6 +83,11 @@ impl State {
         }
         if let Some(job) = &mut self.job {
             if let Some(session) = &mut job.session {
+                if session.terminal.is_alive()
+                    && let Some(url) = session.browser_url()
+                {
+                    browser_buttons(ui, &url);
+                }
                 if self.focus_terminal
                     && ui.is_enabled()
                     && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
@@ -120,23 +125,35 @@ impl State {
     }
 }
 
+fn browser_buttons(ui: &mut egui::Ui, url: &str) {
+    ui.horizontal_wrapped(|ui| {
+        let open = crate::keyboard::button(ui, "Open sign-in in browser");
+        ui_probe::button(ui, "agent-login-browser", &open);
+        if open.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+        let copy = crate::keyboard::button(ui, "Copy sign-in link");
+        ui_probe::button(ui, "agent-login-copy-link", &copy);
+        if copy.clicked() {
+            ui.ctx().copy_text(url.to_owned());
+        }
+    });
+}
+
 pub(super) fn buttons(
     ui: &mut egui::Ui,
     provider: Provider,
     enabled: bool,
     remote: bool,
 ) -> Option<bool> {
-    let name = match provider {
-        Provider::Codex => "Codex",
-        Provider::Claude => "Claude Code",
+    let label = match provider {
+        Provider::Codex => "Sign in with ChatGPT",
+        Provider::Claude => "Sign in to Claude Code",
         _ => return None,
     };
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
-        let button = ui.add_enabled(
-            enabled,
-            crate::keyboard::Button::new(format!("Sign in to {name}")),
-        );
+        let button = ui.add_enabled(enabled, crate::keyboard::Button::new(label));
         ui_probe::button(ui, "agent-sign-in", &button);
         if button.clicked() {
             action = Some(remote && provider == Provider::Codex);
@@ -149,13 +166,66 @@ pub(super) fn buttons(
             }
         }
     });
-    ui.weak("Already signed in or using an API key? Send your message as usual.");
+    ui.weak(if provider == Provider::Codex {
+        "Sign in with ChatGPT to use your subscription. Already signed in or using an API key? Send your message as usual."
+    } else {
+        "Already signed in or using an API key? Send your message as usual."
+    });
     action
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_actions_use_the_complete_authorization_url() {
+        let url = "https://auth.openai.com/oauth/authorize?client_id=fixture&redirect_uri=http%3A%2F%2Flocalhost%3A1455&state=keep-all";
+        let ctx = egui::Context::default();
+        let frame = |events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| browser_buttons(ui, url));
+                },
+            )
+        };
+        frame(vec![]);
+        for label in ["Open sign-in in browser", "Copy sign-in link"] {
+            let point = layout::tests::button_frame(&frame(vec![]), label)
+                .0
+                .center();
+            let mut observed = false;
+            for pressed in [true, false] {
+                let output = frame(vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+                observed |= output
+                    .platform_output
+                    .commands
+                    .iter()
+                    .any(|command| match command {
+                        egui::OutputCommand::OpenUrl(open) => {
+                            label == "Open sign-in in browser" && open.url == url
+                        }
+                        egui::OutputCommand::CopyText(text) => {
+                            label == "Copy sign-in link" && text == url
+                        }
+                        _ => false,
+                    });
+            }
+            assert!(observed, "{label}");
+        }
+    }
 
     #[test]
     fn login_and_pending_cleanup_preserve_drafts_and_block_queue_dispatch() {
@@ -181,13 +251,25 @@ mod tests {
                     .authentication
                     .retired
                     .push(Arc::new(AtomicBool::new(false)));
+                assert!(
+                    agents
+                        .send_blocker(false, false)
+                        .unwrap()
+                        .contains("Closing sign-in")
+                );
             }
             agents.send(&environment, &ctx);
             agents.dispatch_queue(&environment, true, &ctx);
             assert_eq!(agents.draft, "Keep this draft");
             assert_eq!(agents.queue.next(), Some("Keep this queued prompt"));
             assert!(!agents.chat.busy && !agents.chat.connected());
-            assert!(agents.chat.messages.is_empty());
+            assert!(
+                agents
+                    .chat
+                    .messages
+                    .iter()
+                    .all(|message| message.role == Role::Notice)
+            );
             agents.queue.sent();
             assert!(
                 agents.queue.is_empty(),
@@ -269,9 +351,9 @@ mod tests {
     #[test]
     fn sign_in_controls_choose_remote_device_auth_and_obey_busy_barriers() {
         for (provider, remote, name, device) in [
-            (Provider::Codex, false, "Sign in to Codex", false),
+            (Provider::Codex, false, "Sign in with ChatGPT", false),
             (Provider::Codex, false, "Use device code", true),
-            (Provider::Codex, true, "Sign in to Codex", true),
+            (Provider::Codex, true, "Sign in with ChatGPT", true),
             (Provider::Claude, false, "Sign in to Claude Code", false),
             (Provider::Claude, true, "Sign in to Claude Code", false),
         ] {

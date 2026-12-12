@@ -282,7 +282,7 @@ impl Agents {
                             }
                         } else {
                             ui.label("Codex executable (auto: discover)");
-                            let executable = ui.add(crate::keyboard::named("Codex executable", crate::text_edit::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex and Sign in to Codex in Chat, or choose an installed executable. SSH projects use Codex and credentials on that host.");
+                            let executable = ui.add(crate::keyboard::named("Codex executable", crate::text_edit::TextEdit::singleline(&mut agents.config.codex).desired_width(f32::INFINITY).hint_text("auto, or /path/to/codex").char_limit(4096))).on_hover_text("Use Install Codex and Sign in with ChatGPT in Chat, or choose an installed executable. SSH projects use Codex and credentials on that host.");
                             ui_probe::button(ui, "agent-codex-executable", &executable);
                             ui_probe::value(ui, "agent-codex-executable-value", &executable, &agents.config.codex);
                             if agents.config.provider == Provider::Codex {
@@ -371,7 +371,7 @@ impl Agents {
                     ui.label(RichText::new("Work on this project with an agent").strong());
                     ui.add(egui::Label::new("Ask a question, request a change, or investigate an issue. The agent works in the folder above.").wrap());
                     if agents.config.provider == Provider::Local { ui.add(egui::Label::new("Select a ready model server above, or enter a compatible Responses endpoint and model ID.").wrap()); }
-                    else if agents.config.provider == Provider::Codex { ui.add(egui::Label::new("Use Sign in to Codex if needed, then send a message.").wrap()); }
+                    else if agents.config.provider == Provider::Codex { ui.add(egui::Label::new("Use Sign in with ChatGPT if needed, then send a message.").wrap()); }
                     else if agents.config.provider == Provider::ClaudeLocal { ui.add(egui::Label::new("Select a ready model server above. Claude Code provides the tools; the selected server runs inference.").wrap()); }
                     else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Use Sign in to Claude Code if needed, then send a message. Model, effort and permission choices come from Claude.").wrap()); }
                     else { ui.add(egui::Label::new("Install and authenticate your agent on this host before sending a message.").wrap()); }
@@ -464,25 +464,12 @@ impl Agents {
                     });
                 }
                 footer::Group::Actions => {
-                            let enabled = !offline
-                                && !modal
-                                && !installing
-                                && !agents.chat.stopping()
-                                && !agents.chat.recoverable()
-                                && agents.chat.response_style_status(agents.config.personality).is_none()
-                                && agents.queue.can_push()
-                                && agents.chat.queue_capacity()
-                                && !agents.history_open
-                                && !agents.attaching
-                                && !agents.prompt_reader.as_ref().is_some_and(|reader| reader.anchoring())
-                                && !agents.files.pending
-                                && (!agents.draft.trim().is_empty() || !agents.files.files.is_empty())
-                                && agents.draft.len() <= agent::PROMPT_LIMIT
-                                && (!agents.config.provider.is_acp()
-                                    || agents.argument_error.is_empty());
+                            let blocker = agents.send_blocker(offline, modal);
+                            let enabled = blocker.is_none();
                             let send_button = ui
                                 .add_enabled(enabled, crate::keyboard::Button::new(if agents.chat.busy || agents.queue.waiting_for_reply() || !agents.queue.is_empty() { "Queue" } else { "Send" }))
-                                .on_hover_text("Enter sends when idle or queues a follow-up while working.\nShift+Enter inserts a new line.");
+                                .on_hover_text("Enter sends when idle or queues a follow-up while working.\nShift+Enter inserts a new line.")
+                                .on_disabled_hover_text(blocker.as_deref().unwrap_or_default());
                             ui_probe::button(ui, "agent-send", &send_button);
                             if send_button.clicked()
                                 || (shortcut && enabled)
@@ -523,9 +510,11 @@ impl Agents {
                             if attach_button.clicked() { attach = true; }
                             if ui.available_width() > 100. {
                                 let hint = ui.add(
-                                    egui::Label::new(palette.tag(if agents.composer.waiting_older() { "Loading earlier prompts…" } else { "Enter · Shift+Enter" })).truncate(),
+                                    egui::Label::new(palette.tag(if !agents.draft.trim().is_empty() && blocker.is_some() {
+                                        blocker.as_deref().unwrap()
+                                    } else if agents.composer.waiting_older() { "Loading earlier prompts…" } else { "Enter · Shift+Enter" })).truncate(),
                                 )
-                                .on_hover_text("Enter to send; Shift+Enter for a new line. At the start of the message, Up/Down recalls sent messages; Down returns to your draft.");
+                                .on_hover_text(blocker.as_deref().unwrap_or("Enter to send; Shift+Enter for a new line. At the start of the message, Up/Down recalls sent messages; Down returns to your draft."));
                                 ui_probe::button(ui, if agents.composer.waiting_older() { "agent-prompt-recall-loading" } else { "agent-prompt-recall-ready" }, &hint);
                             }
                 }
