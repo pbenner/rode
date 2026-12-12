@@ -231,7 +231,7 @@ impl Agents {
                     manage_models |= manage.clicked();
                     if agents.config.provider == Provider::Local && agents.config.model_server.is_empty() {
                         ui.label("API base URL");
-                        let url = ui.add(crate::keyboard::named("Local model server URL", crate::text_edit::TextEdit::singleline(&mut agents.config.local_url).desired_width(f32::INFINITY).char_limit(2048)));
+                        let url = ui.add(crate::keyboard::named("Model server URL", crate::text_edit::TextEdit::singleline(&mut agents.config.local_url).desired_width(f32::INFINITY).char_limit(2048)));
                         ui_probe::button(ui, "agent-local-url", &url);
                         ui.label("Model ID");
                         let model = ui.add(crate::keyboard::named("Installed model name", crate::text_edit::TextEdit::singleline(&mut agents.config.local_model).desired_width(f32::INFINITY).hint_text("Model served by this endpoint").char_limit(256)));

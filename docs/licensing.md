@@ -215,5 +215,5 @@ The explicit **Install Claude Code** action downloads the pinned upstream native
 ACP adapter and adjacent Claude Code executable. RODE packages carry only the
 release metadata and notice snapshots under `packaging/claude-licenses/`.
 The adapter is Apache-2.0; Claude Code has separate Anthropic terms. See
-[agent setup](agent-setup.md#claude-code-anthropic) for provenance, installation
+[agent setup](agent-setup.md#claude-code) for provenance, installation
 paths and authentication. The verified runtime carries both LICENSE and NOTICE.

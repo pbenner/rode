@@ -21,7 +21,7 @@ Launch without a path to prepare the current working directory in Normal mode an
 - [Share folders live](shared-folders.md) between this computer and an SSH project, and retain their settings in project bookmarks.
 - Bookmark local or remote projects in the Connections sidebar’s [Saved projects](extensions.md#project-bookmarks) list.
 - Optionally isolate project access with configurable [bubblewrap or Landlock policies](sandbox.md).
-- Use [agent chat](agents.md) with Codex, Claude Code / Anthropic, local models through Ollama, and compatible ACP agents inside the project sandbox.
+- Use [agent chat](agents.md) with Codex, Claude Code, model servers through Ollama, and compatible ACP agents inside the project sandbox.
 
 [Get started](getting-started.md) · [Connect over SSH](remote.md) · [Keyboard shortcuts](editing.md)
 

@@ -230,7 +230,7 @@ impl Registry {
             (
                 Feature::Agents,
                 "Agent chat",
-                "Codex, ACP and local-model chat on the project host.",
+                "Codex, ACP and model-server chat on the project host.",
                 "Process starts on Send",
             ),
             (

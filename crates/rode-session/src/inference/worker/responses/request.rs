@@ -25,7 +25,7 @@ fn content(value: &Value, images: bool) -> Result<Value> {
                 );
                 result.push(json!({"type":"image_url", "image_url":{"url":url}}));
             }
-            kind => anyhow::bail!("Unsupported local-model content: {kind}"),
+            kind => anyhow::bail!("Unsupported model content: {kind}"),
         }
     }
     if result.iter().all(|p| p["type"] == "text") {
@@ -62,9 +62,9 @@ fn add_tools(
         }
         ensure!(
             matches!(kind, "function" | "custom"),
-            "Unsupported local-model tool: {kind}"
+            "Unsupported model tool: {kind}"
         );
-        ensure!(tools.len() < MAX_TOOLS, "Too many local-model tools");
+        ensure!(tools.len() < MAX_TOOLS, "Too many model tools");
         ensure!(
             !tools
                 .iter()
@@ -204,7 +204,7 @@ pub(super) fn translate(
             // Reasoning is not executable conversation history. The caller retains
             // it; Chat Completions models receive the user/assistant/tool exchange.
             "reasoning" => {}
-            kind => anyhow::bail!("Unsupported local-model input item: {kind}"),
+            kind => anyhow::bail!("Unsupported model input item: {kind}"),
         }
     }
     // Chat templates usually accept a single initial system message.

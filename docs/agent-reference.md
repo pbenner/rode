@@ -47,7 +47,7 @@ stored tool definitions. ACP providers cannot use this mode.
 
 ## Model connection with offline tools
 
-For Codex and **Codex · local model**, the trusted controller can contact its
+For Codex and **Codex · model server**, the trusted controller can contact its
 model while agent-requested commands keep the project's offline network policy:
 
 1. Enable a project sandbox, turn off **Allow network access**, and apply it.

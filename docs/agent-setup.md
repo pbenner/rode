@@ -91,13 +91,13 @@ version/architecture directory containing the executable, manifest and notices.
 See [packaging](packaging.md#optional-codex-runtime) for distribution layout and
 [configuration](configuration.md) for shared settings.
 
-## Local models
+## Model server connections
 
 Codex remains the coding agent; a separately managed model server supplies inference.
 
 1. Install/start Ollama on the host reachable from your project and explicitly
    install a tool-capable model that fits its hardware.
-2. Select **Codex · local model** in RODE.
+2. Select **Codex · model server** in RODE.
 3. In the visible **Model server** selector below the agent selector, choose
    **Custom endpoint**. Set **API base URL** to `http://127.0.0.1:11434/v1` for
    the usual Ollama endpoint and enter the exact installed model name.
@@ -115,9 +115,9 @@ The server needs network access even over loopback. Use the normal project
 network policy or Codex's [Model connection only](agent-reference.md#model-connection-with-offline-tools)
 mode. Model-server installation and model downloads are explicit user actions.
 
-## Claude Code / Anthropic
+## Claude Code
 
-Select **Claude Code · Anthropic**. RODE uses the Claude ACP adapter, with Claude's
+Select **Claude Code**. RODE uses the Claude ACP adapter, with Claude's
 own coding tools, on the captured project host. Codex is not required.
 
 1. Leave **Claude executable** set to `auto`. If no adapter is found, click
@@ -163,23 +163,24 @@ file-only and model-only-network modes are unavailable for ACP providers.
 [vLLM](https://docs.vllm.ai/en/latest/serving/integrations/claude_code/),
 [Ollama](https://docs.ollama.com/api/anthropic-compatibility) or
 [Colibri](https://github.com/JustVugg/colibri) supplies inference through its
-Messages or Chat Completions endpoint while **Claude Code · local model** or
-**Codex · local model** supplies coding tools.
+Messages or Chat Completions endpoint while **Claude Code · model server** or
+**Codex · model server** supplies coding tools.
 In **Project tools → Model servers**, use **Start model server…**, choose the
 engine and model profile, then select **Project host** or a Slurm allocation. See
 [model server setup](model-servers.md) for shared paths and GPU requirements.
 
-Once the server shows **Ready**, choose either local-model agent and select the
-server directly in Chat. **Manage model servers…** opens the server manager;
+Once the server shows **Ready**, choose **Codex · model server** or
+**Claude Code · model server** and select the server directly in Chat.
+**Manage model servers…** opens the server manager;
 these controls remain visible with Agent settings closed. Start a new chat.
 RODE configures the endpoint, private API key, model and token limits on the
 project host. Install the selected Codex or Claude runtime as usual; no agent
 wrapper or API key entry is needed. The agent and its tools stay
 on the project host even when inference runs on a compute node.
 
-**Claude Code · Anthropic** retains the ordinary provider login. Existing saved
-Claude configurations with a managed server open as **Claude Code · local model**.
-Local Claude requires a ready managed server and does not fall back to Anthropic.
+**Claude Code** retains the ordinary provider login. Existing saved
+Claude configurations with a managed server open as **Claude Code · model server**.
+This connection requires a ready managed server and does not fall back to Anthropic.
 Codex can also use its explicit custom endpoint. Small models
 can have limited coding ability or insufficient context for Claude's tool prompt.
 Colibri was checked with Qwen3-4B Q4_K_M on an H100 and the native 0.115.0 Claude

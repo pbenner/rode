@@ -77,7 +77,7 @@ or stopped managed server is never replaced automatically with a cloud provider.
 4. Check the destination on **Start on…**, then click it. Profiles are saved per
    host/project. RODE checks that the engine and selected model are ready;
    startup errors and recent diagnostics appear in the server card's log.
-5. In Chat, select **Claude Code · local model** or **Codex · local model**.
+5. In Chat, select **Claude Code · model server** or **Codex · model server**.
    Choose the ready server in the visible **Model server** selector and start a
    new conversation. **Manage model servers…** opens the server manager directly;
    opening Agent settings is unnecessary.

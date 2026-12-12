@@ -191,7 +191,7 @@ fn serve(
                 request,
                 status,
                 &format!(
-                    "{} rejected the local-model request: {}",
+                    "{} rejected the model request: {}",
                     profile.backend.label(),
                     diagnostic.replace(key, "[redacted]")
                 ),

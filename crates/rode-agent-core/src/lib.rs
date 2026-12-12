@@ -52,7 +52,7 @@ pub enum Provider {
     Local,
     /// Anthropic Claude Code through its installed Claude Agent SDK ACP adapter.
     Claude,
-    /// Claude Code's ACP tools using a selected managed local model server.
+    /// Claude Code's ACP tools using a selected managed model server.
     ClaudeLocal,
     /// An installed Agent Client Protocol v1 executable.
     Acp,
@@ -147,9 +147,9 @@ impl Provider {
     pub fn label(self) -> &'static str {
         match self {
             Self::Codex => "Codex",
-            Self::Local => "Codex · local model",
-            Self::Claude => "Claude Code · Anthropic",
-            Self::ClaudeLocal => "Claude Code · local model",
+            Self::Local => "Codex · model server",
+            Self::Claude => "Claude Code",
+            Self::ClaudeLocal => "Claude Code · model server",
             Self::Acp => "Other agent · ACP",
         }
     }
@@ -322,7 +322,7 @@ impl Config {
     pub fn arguments(&self, require_model: bool) -> Result<Vec<String>> {
         ensure!(
             self.provider != Provider::ClaudeLocal || !self.model_server.is_empty(),
-            "Select a ready model server in Chat before using Claude Code · local model."
+            "Select a ready model server in Chat before using Claude Code · model server."
         );
         ensure!(
             self.model_server.len() <= 128
@@ -334,7 +334,7 @@ impl Config {
         );
         ensure!(
             self.network != network::Network::ModelOnly || !self.provider.is_acp(),
-            "Model connection only is supported by Codex and Codex local models. This ACP provider cannot enforce offline tools."
+            "Model connection only is supported by Codex and Codex · model server. This ACP provider cannot enforce offline tools."
         );
         ensure!(
             !self.files_only() || !self.provider.is_acp(),
@@ -426,7 +426,7 @@ impl Config {
                 ("model_provider", Value::String("rode_local".into())),
                 (
                     "model_providers.rode_local.name",
-                    Value::String("Local model".into()),
+                    Value::String("Model server".into()),
                 ),
                 (
                     "model_providers.rode_local.base_url",
