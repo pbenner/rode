@@ -125,7 +125,8 @@ impl EditorApp {
     fn slurm_allocation_form(&mut self, ui: &mut egui::Ui) {
         let palette = self.themes.active().palette;
         if !self.slurm.error.is_empty() {
-            ui.colored_label(palette.error, &self.slurm.error);
+            let error = ui.colored_label(palette.error, &self.slurm.error);
+            ui_probe::button(ui, "slurm-scheduler-error", &error);
         }
         layout::section(ui, "Resources", palette, |ui| {
             let draft = &mut self.slurm.draft;

@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(Path(__file__).resolve().parent.parent / "target/slurm-ui")
-from ui_fixture import project_ui
+from ui_fixture import capture_failure, project_ui
 from ui_harness import (
     ARTIFACTS,
     BINARY,
@@ -188,12 +188,12 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             text("2")
             key("Return")
             ui.click("slurm-create")
-            ui.wait(
-                lambda: any(info.get("allocation") for info in rpc("list")),
+            ui.absent("slurm-create")
+            info = ui.wait(
+                lambda: next((i for i in rpc("list") if i.get("allocation")), None),
                 "Allocation form did not create an owner",
                 timeout=18,
             )
-            info = next(info for info in rpc("list") if info.get("allocation"))
             assert not info["persistent"]
             assert info["mode"] == "NORMAL MODE", info
             assert any(i["id"] == original["id"] and i["alive"] for i in rpc("list"))
@@ -414,14 +414,18 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             (state / "cancelled").unlink(missing_ok=True)
             (state / "queue-error").touch()
             ui.click("slurm-new")
+            # Opening the form refreshes the scheduler. Await its rendered
+            # error so the form has finished resizing before locating Create.
+            ui.control("slurm-scheduler-error")
             ui.click("slurm-create")
-            ui.wait(
-                lambda: any(i.get("allocation") and i["id"] != info["id"] for i in rpc("list")),
+            ui.absent("slurm-create")
+            unavailable = ui.wait(
+                lambda: next(
+                    (i for i in rpc("list") if i.get("allocation") and i["id"] != info["id"]),
+                    None,
+                ),
                 "No allocation owner during scheduler outage",
                 timeout=18,
-            )
-            unavailable = next(
-                i for i in rpc("list") if i.get("allocation") and i["id"] != info["id"]
             )
             cancel = "slurm-owner-cancel:" + unavailable["id"]
             ui.control(cancel)
@@ -454,8 +458,14 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
                 "Slurm queue overview and partial failure handling, shared allocations, shell steps, scheduler environment, persistence and confirmed cancellation passed."
             )
         except Exception:
-            if process and process.poll() is None and window:
-                screenshot(window, "failure.png")
+            if process:
+                capture_failure(
+                    "native",
+                    process,
+                    window,
+                    files=((environment["RODE_UI_TEST_STATE"], ".json"), (log.name, ".log")),
+                    observations=(("sessions", lambda: rpc("list")),),
+                )
             raise
         finally:
             if process and process.poll() is None:
