@@ -9,6 +9,7 @@ mod controller;
 mod history;
 pub(super) mod identity;
 mod jobs;
+mod repository;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -145,6 +146,7 @@ impl EditorApp {
                 ui.spinner();
             }
         });
+        self.git_repository_ui(ui, ctx);
         if !self.workbench.git.git_error.is_empty() {
             ui.colored_label(palette.error, &self.workbench.git.git_error);
             if self.workbench.git.git_tab != GitTab::Settings
@@ -197,15 +199,6 @@ impl EditorApp {
                 .monospace()
                 .color(palette.accent),
         );
-        ui.add(
-            egui::Label::new(
-                RichText::new(&self.workbench.git.git_root)
-                    .small()
-                    .color(palette.muted),
-            )
-            .wrap(),
-        )
-        .on_hover_text(&self.workbench.git.git_root);
         ui.horizontal_wrapped(|ui| {
             for (tab, label) in [
                 (GitTab::Changes, "Changes"),

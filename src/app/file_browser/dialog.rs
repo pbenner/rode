@@ -2,14 +2,17 @@
 use super::*;
 
 impl EditorApp {
-    /// Render the shared open/save/hex/attachment picker and dispatch its explicit accepted path.
+    /// Render the shared file/folder picker and dispatch its explicit accepted path.
     pub(in crate::app) fn file_dialog(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
         let top = ui.cursor().top();
         let save = is_save_dialog(&self.dialog);
+        let repository = self.dialog == Dialog::GitRepository;
         if self.file_browser.needs_load {
             self.file_browser.needs_load = false;
-            let directory = if self.dialog == Dialog::BackgroundImage {
+            let directory = if repository {
+                self.git_repository_start()
+            } else if self.dialog == Dialog::BackgroundImage {
                 self.background_image_directory()
             } else if is_save_dialog(&self.dialog) && self.dialog_input.starts_with('/') {
                 parent(&self.dialog_input)
@@ -102,9 +105,12 @@ impl EditorApp {
                 Dialog::NotebookImage(_) => "Save image",
                 Dialog::HexOpen => "Open as hex / inspect binary",
                 Dialog::BackgroundImage => "Choose background image",
+                Dialog::GitRepository => "Choose Git repository folder",
                 _ => "Open file",
             },
-            if self.dialog == Dialog::BackgroundImage {
+            if repository {
+                "Open the repository folder, then choose Use this folder. Choose the project folder or one of its subfolders."
+            } else if self.dialog == Dialog::BackgroundImage {
                 "Local raster image, up to 32 MiB. It stays on this computer, including during SSH work."
             } else if matches!(self.dialog, Dialog::NotebookImage(_)) {
                 "Save the full-resolution original. Existing files are kept."
@@ -115,17 +121,21 @@ impl EditorApp {
             },
             palette,
         );
-        let path_id = egui::Id::new("file-dialog-path");
+        let path_id = egui::Id::new(if repository {
+            "file-dialog-location"
+        } else {
+            "file-dialog-path"
+        });
         if self.dialog_focus || ui.memory(|memory| memory.focused().is_none()) {
             ui.memory_mut(|memory| memory.request_focus(path_id));
             self.dialog_focus = false;
         }
-        let keys = if ctx.memory(|m| m.has_focus(path_id)) {
+        let keys = if !repository && ctx.memory(|m| m.has_focus(path_id)) {
             navigation::List::keys(ctx)
         } else {
             (0, false)
         };
-        if !save {
+        if !save && !repository {
             self.file_picker_filename(ui, false);
         }
         // Reserve the filename and actions before measuring the scrolling body.
@@ -181,6 +191,9 @@ impl EditorApp {
                 } else {
                     self.file_browser
                         .rows(&self.explorer_state.directories, &self.documents);
+                }
+                if repository {
+                    self.file_browser.rows.retain(|entry| entry.dir);
                 }
                 let query = format!(
                     "{}:{}:{}",
@@ -287,11 +300,22 @@ impl EditorApp {
                     Dialog::HexOpen => "Open as hex",
                     Dialog::BackgroundImage => "Use image",
                     Dialog::AgentAttachLocal | Dialog::AgentAttachHost => "Attach",
+                    Dialog::GitRepository => "Use this folder",
                     _ => "Open",
                 };
-                let submit = palette.primary(ui, label);
+                let ready = !repository
+                    || (self.git_repository_ready()
+                        && !self.file_browser.loading
+                        && self.file_browser.error.is_none()
+                        && self.file_browser.location == self.file_browser.directory
+                        && self.git_repository_directory(&self.file_browser.directory));
+                let submit = ui
+                    .add_enabled_ui(ready, |ui| palette.primary(ui, label))
+                    .inner;
                 ui_probe::button(ui, "file-dialog-submit", &submit);
-                if submit.clicked() || keys.1 {
+                if ready && repository && submit.clicked() {
+                    open = Some(self.file_browser.directory.clone());
+                } else if ready && (submit.clicked() || keys.1) {
                     let selected = self
                         .file_browser
                         .rows
@@ -334,6 +358,8 @@ impl EditorApp {
         );
         if let Some(path) = browse {
             self.picker_directory(path, ctx);
+        } else if let Some(path) = open.as_ref().filter(|_| repository) {
+            self.select_git_repository(path.clone(), ctx);
         } else if let Some(path) = open.filter(|_| is_file_dialog(&self.dialog)) {
             let dialog = std::mem::replace(&mut self.dialog, Dialog::None);
             match dialog {
@@ -408,6 +434,7 @@ impl EditorApp {
                 crate::keyboard::named(
                     "Folder path",
                     crate::text_edit::TextEdit::singleline(&mut self.file_browser.location)
+                        .id(egui::Id::new("file-dialog-location"))
                         .vertical_align(Align::Center)
                         .desired_width(f32::INFINITY)
                         .hint_text("Folder path"),

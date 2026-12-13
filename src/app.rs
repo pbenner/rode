@@ -164,6 +164,7 @@ enum Dialog {
     Connect,
     Folder,
     Open,
+    GitRepository,
     BackgroundSettings,
     BackgroundImage,
     AgentAttachLocal,

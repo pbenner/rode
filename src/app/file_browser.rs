@@ -427,11 +427,12 @@ pub(super) fn rows_with_options(
     action
 }
 
-/// Identify file/hex/save/attachment dialogs that share the asynchronous bounded picker.
+/// Identify file and repository dialogs sharing the asynchronous bounded picker.
 pub(super) fn is_file_dialog(dialog: &Dialog) -> bool {
     matches!(
         dialog,
         Dialog::Open
+            | Dialog::GitRepository
             | Dialog::BackgroundImage
             | Dialog::HexOpen
             | Dialog::Save(_)

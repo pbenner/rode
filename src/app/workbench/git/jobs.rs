@@ -36,12 +36,11 @@ impl EditorApp {
     ) -> Result<(), Admission> {
         let ready = self.project_ready();
         let dirty = self.documents.iter().any(Document::dirty);
+        let root = self.git_request_root().ok_or_else(|| {
+            self.workbench.git.git_error = Admission::Directory.message().into();
+            Admission::Directory
+        })?;
         self.workbench.git.admit(&operation, ready, dirty)?;
-        let root = if self.workbench.git.git_root.is_empty() {
-            self.root()
-        } else {
-            self.workbench.git.git_root.clone()
-        };
         operation.begin_auth(&mut self.workbench.git.auth, &credentials);
         let (request, job) = operation.into_request(root, credentials);
         self.dispatch_tool(request, ToolJob::Git(job), ctx);
@@ -62,7 +61,9 @@ impl EditorApp {
 
     /// Discover the repository root first, then refresh bounded NUL-delimited status metadata.
     pub(in crate::app) fn refresh_git(&mut self, ctx: &egui::Context) {
-        if !self.feature(crate::extensions::Feature::Git) {
+        if !self.feature(crate::extensions::Feature::Git)
+            || self.dialog == crate::app::Dialog::GitRepository
+        {
             return;
         }
         if self.workbench.git.git_root.is_empty() {
@@ -222,7 +223,14 @@ impl EditorApp {
         match job {
             GitJob::Identity(_) => unreachable!(),
             GitJob::Root => {
-                self.workbench.git.git_root = output.stdout.trim_end_matches('\n').into();
+                let root = output.stdout.trim_end_matches('\n');
+                if !self.workbench.prefs.git_directory.is_empty()
+                    && !self.git_repository_directory(root)
+                {
+                    self.workbench.git.git_error = "This folder resolves to a repository outside the project. Choose a repository inside the project, or use the project folder.".into();
+                    return;
+                }
+                self.workbench.git.git_root = root.into();
                 self.refresh_git(ctx);
             }
             GitJob::Status => {

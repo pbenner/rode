@@ -39,6 +39,8 @@ pub(super) struct Preferences {
     sandbox: sandbox::Options,
     /// User-operated Git defaults to normal host permissions.
     git_sandbox: bool,
+    /// Repository discovery starts here, relative to the project; empty uses the project folder.
+    git_directory: String,
     /// Default for explicitly opened terminals; existing shells retain their policy.
     terminal_sandbox: bool,
     slurm_queue: String,
@@ -61,6 +63,7 @@ mod execution_preferences_tests {
     fn removed_allocation_mode_is_ignored_without_changing_terminal_preferences() {
         let old: Preferences = serde_json::from_str("{}").unwrap();
         assert!(!old.git_sandbox);
+        assert!(old.git_directory.is_empty());
         assert!(old.terminal_sandbox);
         let restored: Preferences = serde_json::from_str(
             r#"{"git_sandbox":true,"terminal_sandbox":false,"slurm_sandbox":true}"#,
@@ -111,6 +114,7 @@ impl Default for Preferences {
             monitor_chart: Default::default(),
             sandbox: Default::default(),
             git_sandbox: false,
+            git_directory: String::new(),
             terminal_sandbox: true,
             slurm_queue: "squeue".into(),
             slurm_info: "sinfo".into(),

@@ -15,6 +15,11 @@ on the project host, including over SSH. **Git sandbox: off / on** selects ordin
 host permissions or the project policy. These user-operated actions default to
 outside the sandbox; agent Git commands keep the agent's policy.
 
+If the repository is in a project subfolder, use **Repository → Choose folder…**.
+Open that folder in the browser, then click **Use this folder**. The choice is
+saved for this project and host. **Use project folder** restores the default.
+The editor and other project tools keep their current project folder.
+
 ### Changes and commits
 
 Save edited buffers before staging. **Diff** shows working-tree changes; **Staged

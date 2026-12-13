@@ -147,6 +147,7 @@ pub(super) enum Admission {
     Busy,
     NotReady,
     Dirty,
+    Directory,
 }
 impl Admission {
     pub(super) fn message(&self) -> &'static str {
@@ -154,6 +155,7 @@ impl Admission {
             Self::Busy => "Wait for the current Git request to finish.",
             Self::NotReady => "Wait for the project host and sandbox to be ready.",
             Self::Dirty => "Save or close modified editor buffers before this Git operation.",
+            Self::Directory => "Choose a Git repository folder inside this project.",
         }
     }
 }

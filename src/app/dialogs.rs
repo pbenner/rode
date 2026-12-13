@@ -200,6 +200,7 @@ impl EditorApp {
             Dialog::TerminalExit => self.terminal_exit_dialog(ui, ctx),
             Dialog::BackgroundSettings => self.background_image_dialog(ui, ctx),
             Dialog::Open
+            | Dialog::GitRepository
             | Dialog::BackgroundImage
             | Dialog::HexOpen
             | Dialog::Save(_)
