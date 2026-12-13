@@ -1,15 +1,26 @@
 //! PTY process ownership, terminal registry operations and acknowledged reaping.
 use crate::server::Server;
 use crate::*;
+use std::sync::{Condvar, MutexGuard};
 mod attachment;
 mod client;
 pub use client::attach;
 pub(crate) use client::attach_stream;
 const MAX_SESSIONS: usize = 32;
 const MAX_CLIENTS: usize = 8;
+const MAX_PENDING_FRAMES: usize = 128;
+const MAX_PENDING_BYTES: usize = MAX_PENDING_FRAMES * 8192;
 
+#[derive(Clone)]
+struct Output {
+    kind: u8,
+    bytes: Arc<[u8]>,
+}
 struct Viewer {
-    send: mpsc::SyncSender<(u8, Vec<u8>)>,
+    pending: VecDeque<Output>,
+    pending_bytes: usize,
+    /// Last lifetime flag handed to the writer; current policy belongs to State.
+    reported_persistence: bool,
     rows: u16,
     cols: u16,
     close: UnixStream,
@@ -19,9 +30,11 @@ struct State {
     parser: vt100::Parser,
     viewers: HashMap<u64, Viewer>,
     created: Instant,
+    output_stopped: bool,
 }
 pub(crate) struct Session {
     state: Mutex<State>,
+    output_changed: Condvar,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     input: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
     stopped: Arc<AtomicBool>,
@@ -43,15 +56,74 @@ impl Session {
         );
         Ok(())
     }
-    fn broadcast(state: &mut State, kind: u8, data: &[u8]) {
-        state.viewers.retain(|_, viewer| {
-            if viewer.send.try_send((kind, data.to_vec())).is_err() {
-                let _ = viewer.close.shutdown(std::net::Shutdown::Both);
-                false
-            } else {
-                true
+    /// Apply PTY backpressure before changing the parser or publishing another
+    /// event. Waiting releases the state lock, keeping List, End and detach
+    /// responsive. A resize can add one bounded screen beyond the byte budget.
+    fn output_state(&self) -> MutexGuard<'_, State> {
+        let mut state = self.state.lock().unwrap();
+        while !state.output_stopped
+            && state.viewers.values().any(|viewer| {
+                viewer.pending.len() >= MAX_PENDING_FRAMES
+                    || viewer.pending_bytes >= MAX_PENDING_BYTES
+            })
+        {
+            state = self.output_changed.wait(state).unwrap();
+        }
+        state
+    }
+    fn broadcast(&self, state: &mut State, kind: u8, data: &[u8]) {
+        if !state.viewers.is_empty() {
+            let output = Output {
+                kind,
+                bytes: Arc::from(data),
+            };
+            for viewer in state.viewers.values_mut() {
+                viewer.pending_bytes += data.len();
+                viewer.pending.push_back(output.clone());
             }
-        });
+            self.output_changed.notify_all();
+        }
+    }
+    fn next_output(&self, viewer: u64) -> Option<Output> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            let persistent = state.info.persistent;
+            let pending = state.viewers.get_mut(&viewer)?;
+            if pending.reported_persistence != persistent {
+                pending.reported_persistence = persistent;
+                return Some(Output {
+                    kind: b'P',
+                    bytes: Arc::from([u8::from(persistent)]),
+                });
+            }
+            if let Some(output) = pending.pending.pop_front() {
+                pending.pending_bytes -= output.bytes.len();
+                self.output_changed.notify_all();
+                return Some(output);
+            }
+            if !state.info.alive {
+                return None;
+            }
+            state = self.output_changed.wait(state).unwrap();
+        }
+    }
+    fn remove_viewer(&self, viewer: u64) {
+        if let Some(viewer) = self.state.lock().unwrap().viewers.remove(&viewer) {
+            let _ = viewer.close.shutdown(std::net::Shutdown::Both);
+        }
+        self.output_changed.notify_all();
+    }
+    /// Policy changes must not wait behind terminal output. Each writer reports
+    /// the latest flag without filling its bounded byte queue with notifications.
+    fn set_persistence(&self, persistent: bool) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        ensure!(
+            !self.stopped.load(Ordering::Acquire),
+            "Terminal session has ended"
+        );
+        state.info.persistent = persistent;
+        self.output_changed.notify_all();
+        Ok(())
     }
     fn close_pty(&self) {
         self.stopped.store(true, Ordering::Release);
@@ -64,7 +136,13 @@ impl Session {
     /// the namespace monitor; other sessions receive the usual hangup. Closing
     /// the PTY early can interrupt salloc while it releases its reservation.
     /// The caller retains the state lock through signalling, excluding the reaper.
-    fn request_stop(self: &Arc<Self>, state: &State) {
+    fn request_stop(self: &Arc<Self>, state: &mut State) {
+        if state.info.alive {
+            // Explicit stop cancels a blocked producer. Natural shell exit
+            // still drains its tail through the ordinary output queue.
+            state.output_stopped = true;
+            self.output_changed.notify_all();
+        }
         if state.info.alive && !self.stopped.swap(true, Ordering::AcqRel) {
             #[cfg(target_os = "linux")]
             if state.info.allocation.is_some()
@@ -91,8 +169,8 @@ impl Session {
         }
     }
     fn resize(&self) {
-        let mut state = self.state.lock().unwrap();
-        if state.viewers.is_empty() {
+        let mut state = self.output_state();
+        if state.viewers.is_empty() || state.output_stopped {
             return;
         }
         let rows = state
@@ -113,11 +191,9 @@ impl Session {
             state.parser.screen_mut().set_size(rows, cols);
             let mut size = rows.to_be_bytes().to_vec();
             size.extend(cols.to_be_bytes());
-            Self::broadcast(&mut state, b'S', &size);
+            self.broadcast(&mut state, b'S', &size);
             let snapshot = state.parser.screen().state_formatted();
-            for chunk in snapshot.chunks(8192) {
-                Self::broadcast(&mut state, b'O', chunk);
-            }
+            self.broadcast(&mut state, b'O', &snapshot);
             if let Some(master) = self.master.lock().unwrap().as_ref() {
                 let _ = master.resize(PtySize {
                     rows,
@@ -136,7 +212,7 @@ impl Server {
             return;
         };
         {
-            let state = session.state.lock().unwrap();
+            let mut state = session.state.lock().unwrap();
             if state.info.persistent
                 || !state.viewers.is_empty()
                 || (startup_timeout && state.created.elapsed() < Duration::from_secs(30))
@@ -145,7 +221,7 @@ impl Server {
             }
             // Prevent racing Attach and repeated hangups. Keep the record and
             // daemon alive until the supervisor has reaped the allocator.
-            session.request_stop(&state);
+            session.request_stop(&mut state);
         }
     }
     fn find(&self, id: &str, policy: &str) -> Result<Arc<Session>> {
@@ -358,7 +434,9 @@ impl Server {
                         parser: vt100::Parser::new(24, 100, 1000),
                         viewers: HashMap::new(),
                         created: Instant::now(),
+                        output_stopped: false,
                     }),
+                    output_changed: Condvar::new(),
                     master: Mutex::new(Some(pair.master)),
                     input: Mutex::new(Some(input)),
                     stopped,
@@ -377,9 +455,11 @@ impl Server {
                     let (drained_tx, drained_rx) = mpsc::sync_channel(1);
                     std::thread::spawn(move || {
                         terminal_output::read(reader, stop_read, |data| {
-                            let mut state = read_session.state.lock().unwrap();
-                            state.parser.process(data);
-                            Session::broadcast(&mut state, b'O', data);
+                            let mut state = read_session.output_state();
+                            if !state.output_stopped {
+                                state.parser.process(data);
+                                read_session.broadcast(&mut state, b'O', data);
+                            }
                         });
                         let _ = drained_tx.send(());
                     });
@@ -407,7 +487,7 @@ impl Server {
                     let mut state = session.state.lock().unwrap();
                     state.info.alive = false;
                     state.info.exit_code = status.ok().map(|s| s.exit_code());
-                    Session::broadcast(&mut state, b'X', b"\r\n[terminal session ended]\r\n");
+                    session.broadcast(&mut state, b'X', b"\r\n[terminal session ended]\r\n");
                     *server.last_exit.lock().unwrap() = Instant::now();
                     // Attached views own their final output. The daemon only
                     // retains live sessions, releasing this slot even while
@@ -478,15 +558,7 @@ impl Server {
     }
     pub(crate) fn set_persistence(&self, id: &str, policy: &str, persistent: bool) -> Result<Info> {
         let session = self.find(id, policy)?;
-        {
-            let mut state = session.state.lock().unwrap();
-            ensure!(
-                !session.stopped.load(Ordering::Acquire),
-                "Terminal session has ended"
-            );
-            state.info.persistent = persistent;
-            Session::broadcast(&mut state, b'P', &[u8::from(persistent)]);
-        }
+        session.set_persistence(persistent)?;
         let info = session.info();
         self.end_unattached(id, false);
         Ok(info)
@@ -500,8 +572,8 @@ impl Server {
             session.check(policy)?;
             session
         };
-        let state = session.state.lock().unwrap();
-        session.request_stop(&state);
+        let mut state = session.state.lock().unwrap();
+        session.request_stop(&mut state);
         Ok(())
     }
 }

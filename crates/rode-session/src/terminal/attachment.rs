@@ -1,6 +1,15 @@
 //! Shared PTY views, bounded replay and attachment release.
 use super::*;
 
+struct Replay {
+    info: Info,
+    size: [u8; 4],
+    bytes: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests;
+
 impl Server {
     pub(crate) fn attach_terminal(
         &self,
@@ -10,52 +19,15 @@ impl Server {
     ) -> Result<()> {
         let session = self.find(id, policy)?;
         let viewer = self.next_viewer.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::sync_channel(128);
-        {
-            let mut state = session.state.lock().unwrap();
-            ensure!(
-                !session.stopped.load(Ordering::Acquire) || !state.info.alive,
-                "Terminal session is closing"
-            );
-            ensure!(
-                state.viewers.len() < MAX_CLIENTS,
-                "At most 8 clients can share a terminal"
-            );
-            send_json(&mut stream, &Response::Session(state.info.clone()))?;
-            frame(&mut stream, b'P', &[u8::from(state.info.persistent)])?;
-            let (rows, cols) = state.parser.screen().size();
-            let mut size = rows.to_be_bytes().to_vec();
-            size.extend(cols.to_be_bytes());
-            frame(&mut stream, b'S', &size)?;
-            let replay = snapshot(&mut state);
-            for bytes in replay.chunks(8192) {
-                frame(&mut stream, b'O', bytes)?;
-            }
-            if !state.info.alive {
-                frame(&mut stream, b'X', b"\r\n[terminal session ended]\r\n")?;
-                return Ok(());
-            }
-            let (rows, cols) = state.parser.screen().size();
-            state.viewers.insert(
-                viewer,
-                Viewer {
-                    send: tx,
-                    rows,
-                    cols,
-                    close: stream.try_clone()?,
-                },
-            );
-        }
-        let mut writer = stream.try_clone()?;
+        let writer = stream.try_clone()?;
+        let replay = session.add_viewer(viewer, &stream)?;
+        let writing = session.clone();
         std::thread::spawn(move || {
-            while let Ok((kind, bytes)) = rx.recv() {
-                if frame(&mut writer, kind, &bytes).is_err() {
-                    break;
-                }
-            }
-            let _ = writer.shutdown(std::net::Shutdown::Both);
+            let _ = writing.write_viewer(writer, viewer, replay);
+            // Release capacity even if the command reader is waiting to
+            // resize, and wake both blocked producers and this view's reader.
+            writing.remove_viewer(viewer);
         });
-        stream.set_read_timeout(None)?;
         while let Ok((kind, bytes)) = read_frame(&mut stream) {
             match kind {
                 b'I' => {
@@ -79,9 +51,74 @@ impl Server {
                 _ => break,
             }
         }
-        session.state.lock().unwrap().viewers.remove(&viewer);
+        session.remove_viewer(viewer);
         session.resize();
         self.end_unattached(id, false);
+        Ok(())
+    }
+}
+
+impl Session {
+    /// Capture replay and register live delivery atomically. Socket writes run
+    /// after releasing the state lock, so replay cannot stall service control.
+    fn add_viewer(&self, viewer: u64, stream: &UnixStream) -> Result<Replay> {
+        // Authentication deadlines must not terminate an established terminal
+        // when a slow desktop or SSH channel applies output backpressure.
+        stream.set_read_timeout(None)?;
+        stream.set_write_timeout(None)?;
+        let mut state = self.state.lock().unwrap();
+        ensure!(
+            !self.stopped.load(Ordering::Acquire) || !state.info.alive,
+            "Terminal session is closing"
+        );
+        ensure!(
+            state.viewers.len() < MAX_CLIENTS,
+            "At most 8 clients can share a terminal"
+        );
+        let info = state.info.clone();
+        let bytes = snapshot(&mut state);
+        let (rows, cols) = state.parser.screen().size();
+        let mut size = [0; 4];
+        size[..2].copy_from_slice(&rows.to_be_bytes());
+        size[2..].copy_from_slice(&cols.to_be_bytes());
+        state.viewers.insert(
+            viewer,
+            Viewer {
+                pending: VecDeque::new(),
+                pending_bytes: 0,
+                reported_persistence: info.persistent,
+                rows,
+                cols,
+                close: stream.try_clone()?,
+            },
+        );
+        Ok(Replay { info, size, bytes })
+    }
+
+    fn write_viewer(&self, mut stream: UnixStream, viewer: u64, replay: Replay) -> Result<()> {
+        send_json(&mut stream, &Response::Session(replay.info.clone()))?;
+        frame(&mut stream, b'P', &[u8::from(replay.info.persistent)])?;
+        // The size belongs to the replay snapshot, not to a later resize.
+        frame(&mut stream, b'S', &replay.size)?;
+        for bytes in replay.bytes.chunks(8192) {
+            frame(&mut stream, b'O', bytes)?;
+        }
+        if !replay.info.alive {
+            frame(&mut stream, b'X', b"\r\n[terminal session ended]\r\n")?;
+            return Ok(());
+        }
+        while let Some(output) = self.next_output(viewer) {
+            if output.kind == b'O' {
+                for bytes in output.bytes.chunks(8192) {
+                    frame(&mut stream, output.kind, bytes)?;
+                }
+            } else {
+                frame(&mut stream, output.kind, &output.bytes)?;
+            }
+            if output.kind == b'X' {
+                break;
+            }
+        }
         Ok(())
     }
 }

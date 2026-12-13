@@ -1428,6 +1428,28 @@ fn ending_one_native_terminal_does_not_end_another() {
 }
 
 #[test]
+fn large_terminal_listings_keep_the_attachment_and_accept_further_commands() {
+    for persistent in [false, true] {
+        let mut fixture = Fixture::new();
+        fixture.standalone = true;
+        let info = fixture.create_with_persistence(&fixture.plan(), persistent);
+        let terminal = fixture.attach(&info);
+        terminal.send(b"python3 -c 'import sys; sys.stdout.write(\"./.tmp/pytest-of-user/test-123/application/.git/objects/pack/file\\n\" * 32768)'; printf 'FIND_%s\\n' COMPLETE\n".to_vec()).unwrap();
+        wait(|| !terminal.is_alive() || terminal.contents().contains("FIND_COMPLETE"));
+        assert!(terminal.is_alive(), "A large listing detached the terminal");
+        terminal
+            .send(b"printf 'STILL_%s\\n' INTERACTIVE\n".to_vec())
+            .unwrap();
+        wait(|| terminal.contents().contains("STILL_INTERACTIVE"));
+        let infos = fixture.direct_list();
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].id, info.id);
+        assert_eq!(infos[0].clients, 1);
+        assert_eq!(infos[0].persistent, persistent);
+    }
+}
+
+#[test]
 fn natural_exit_drains_tail_output_and_removes_the_session_automatically() {
     let mut fixture = Fixture::new();
     let info = fixture.create(&fixture.plan());

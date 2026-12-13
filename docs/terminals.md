@@ -99,6 +99,7 @@ and return tunnels retain it. List polling and completed tabs do not. Jobs remai
 in host memory, not a durable terminal-log store.
 
 There are up to 32 live terminal sessions, eight attached views per session and
-16 terminal views per window. Scrollback is bounded to 1,000 rows. A slow viewer
-can be disconnected instead of blocking the job; save important output through
-your program/shell when a durable log is needed.
+16 terminal views per window. Scrollback is bounded to 1,000 rows. If a viewer
+falls behind, bounded buffering pauses terminal output until it catches up;
+large listings do not disconnect the view. Save important output through your
+program/shell when a durable log is needed.
