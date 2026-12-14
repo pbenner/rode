@@ -228,7 +228,7 @@ pub struct Chat {
     next_id: u64,
     calls: HashMap<u64, Call>,
     pending: Option<(String, Vec<Attachment>)>,
-    image_support: bool,
+    attachment_limits: attachment::Advertised,
     cancelling: bool,
     deadline: Option<Instant>,
     last_stderr: String,
@@ -256,6 +256,7 @@ impl Chat {
     /// Copy the bounded presentation state, never process handles or credentials.
     pub fn view(&self) -> crate::service::ChatView {
         crate::service::ChatView {
+            attachment_limits: self.attachment_limits,
             conversation: self.conversation_id().unwrap_or_default().into(),
             recoverable: self.recoverable(),
             messages: self.messages.clone(),
@@ -276,6 +277,7 @@ impl Chat {
     /// Update a remote view without creating a process. Preserve drafts only for
     /// unchanged, unanswered questions; IDs can be reused by a refreshed form.
     pub fn apply_view(&mut self, mut view: crate::service::ChatView) {
+        self.attachment_limits = view.attachment_limits;
         super::personality::clean_history(&mut view.messages);
         self.input_history = super::input_history::History::from_texts(
             view.input_history.take().unwrap_or_default().into_iter(),
@@ -342,6 +344,7 @@ impl Chat {
         self.messages = restored.messages;
         self.input_history = restored.input_history;
         self.controls = restored.controls;
+        self.attachment_limits = restored.attachment_limits;
         self.next_id = restored.next_id;
         self.session = Some(restored.session);
         self.response_style_context = true;
@@ -394,6 +397,49 @@ impl Chat {
         self.config.same_process(config)
     }
 
+    fn advertised_attachments(&self, config: &Config) -> attachment::Advertised {
+        let mut advertised = if self.controls_match(config) {
+            self.attachment_limits
+        } else {
+            attachment::Advertised::default()
+        };
+        if self.config.model() != config.model()
+            || (config.provider.is_acp() && self.config.acp_options() != config.acp_options())
+        {
+            advertised = attachment::Advertised {
+                images: advertised.images,
+                ..Default::default()
+            };
+        }
+        advertised
+    }
+
+    /// Resolve only metadata belonging to this executable and selected model.
+    pub fn attachment_policy(&self, config: &Config) -> attachment::Policy {
+        let mut advertised = self.advertised_attachments(config);
+        if !config.provider.is_acp()
+            && self.controls_match(config)
+            && let Some(images) = self
+                .models
+                .iter()
+                .find(|model| {
+                    if config.model().is_empty() {
+                        model.default
+                    } else {
+                        model.value.id == config.model()
+                    }
+                })
+                .and_then(|model| model.images)
+        {
+            advertised.images = Some(advertised.images.unwrap_or(true) && images);
+        }
+        attachment::Policy::new(config.provider).with_advertised(advertised)
+    }
+
+    fn update_attachment_config(&mut self, config: &Config) {
+        self.attachment_limits = self.advertised_attachments(config);
+    }
+
     /// Apply advertised ACP choices to an idle session without submitting a prompt.
     /// New processes are still started only by an explicit chat message.
     pub fn configure_idle(&mut self, config: &Config) -> Result<()> {
@@ -404,6 +450,7 @@ impl Chat {
         {
             return Ok(());
         }
+        self.update_attachment_config(config);
         self.config = config.clone();
         self.settings_attempts = 0;
         self.busy = true;
@@ -445,7 +492,8 @@ impl Chat {
             self.prompts.is_empty(),
             "Answer or dismiss the pending agent question first."
         );
-        attachment::validate(&text, &attachments)?;
+        self.attachment_policy(&launch.config)
+            .validate(&text, &attachments)?;
         let reset_defaults = (self.config.model() != launch.config.model()
             && launch.config.model().is_empty())
             || (self.config.reasoning_effort != launch.config.reasoning_effort
@@ -459,6 +507,7 @@ impl Chat {
                 && matches!(launch.config.access, Access::ReadOnly | Access::FilesOnly));
         self.external = launch.plan.active && !self.read_only;
         self.network = launch.plan.prefix.iter().any(|arg| arg == "--share-net");
+        self.update_attachment_config(&launch.config);
         self.config = launch.config.clone();
         if self.session.is_none() {
             self.start_session(launch, wake)?;
@@ -641,6 +690,7 @@ impl Chat {
         self.cancelling = false;
         self.last_stderr.clear();
         self.models.clear();
+        self.attachment_limits = Default::default();
         self.controls.clear();
         self.model_pages.clear();
         self.response_style_context = false;
@@ -712,14 +762,8 @@ impl Chat {
                 }
             }
         }
-        if self.config.provider.is_acp() && !self.image_support {
-            ensure!(
-                !self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|(_, files)| files.iter().any(Attachment::is_image)),
-                "This ACP agent does not advertise image input support. Remove the image or choose another agent."
-            );
+        if let Some((text, files)) = &self.pending {
+            self.attachment_policy(&self.config).validate(text, files)?;
         }
         let Some((text, attachments)) = self.pending.take() else {
             self.busy = false;

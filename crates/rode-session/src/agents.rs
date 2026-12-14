@@ -139,7 +139,8 @@ impl Store {
         spec.config.arguments(spec.text.is_some())?;
         spec.plan.controller_prefix(spec.config.network)?;
         if let Some(text) = &spec.text {
-            rode_agent_core::attachment::validate(text, &spec.attachments)?;
+            rode_agent_core::attachment::Policy::new(spec.config.provider)
+                .validate(text, &spec.attachments)?;
         }
         let mut jobs = self.jobs.lock().unwrap();
         if let Some(job) = jobs.get(&spec.id) {
@@ -730,7 +731,7 @@ fn forward_command(stream: &mut UnixStream, action: &Action) -> Result<()> {
     if matches!(action, Action::Heartbeat) {
         return Ok(());
     }
-    send_json(stream, action)
+    framing::AGENT.send_json(stream, action)
 }
 
 #[cfg(test)]

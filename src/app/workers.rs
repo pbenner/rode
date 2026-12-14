@@ -274,7 +274,7 @@ impl EditorApp {
                     Ok(response)
                 })
                 .and_then(|mut response| {
-                    if matches!(&job, Job::AgentAttachment { .. }) {
+                    if let Job::AgentAttachment { policy, .. } = &job {
                         let encoded = response
                             .binary
                             .take()
@@ -286,6 +286,7 @@ impl EditorApp {
                                     &encoded,
                                     &image_budget,
                                     &pdf_cancel,
+                                    *policy,
                                 )
                             }))
                             .map_err(|_| {

@@ -87,9 +87,7 @@ impl Chat {
                         result["protocolVersion"].as_u64() == Some(1),
                         "Agent does not support ACP v1."
                     );
-                    self.image_support = result["agentCapabilities"]["promptCapabilities"]["image"]
-                        .as_bool()
-                        .unwrap_or(false);
+                    self.attachment_limits = attachment::Advertised::acp_initialize(result);
                     if let Some(id) = self.resume_id().map(str::to_owned) {
                         ensure!(
                             result["agentCapabilities"]["loadSession"].as_bool() == Some(true),

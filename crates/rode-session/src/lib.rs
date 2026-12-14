@@ -79,7 +79,7 @@ pub use control::{Launcher, connect_control, request};
 pub use entry::{cli, helper_main};
 mod server;
 mod terminal;
-use framing::{MAX_FRAME, frame, read_frame, recv_json, send_json};
+use framing::{frame, read_frame, recv_json, send_json};
 pub use protocol::{Info, PROTOCOL, Request, Response};
 pub use runtime_directory::directory;
 use runtime_directory::{private_directory, private_listener, runtime_path};

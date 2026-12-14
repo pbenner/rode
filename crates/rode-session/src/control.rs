@@ -6,7 +6,7 @@
 #[cfg(target_os = "linux")]
 use crate::{control_auth, runtime_directory::control_address};
 use crate::{
-    framing::{recv_json, send_json},
+    framing::{recv_json, send_json, send_request},
     protocol::{PROTOCOL, Request, Response},
     runtime_directory::{directory, private_directory_at, runtime_path},
 };
@@ -299,6 +299,6 @@ pub(super) fn request_once(request: &Request, launcher: &Launcher, dir: &Path) -
             }
         }
     };
-    send_json(&mut stream, request)?;
+    send_request(&mut stream, request)?;
     recv_json::<_, Response>(&mut stream)?.checked()
 }

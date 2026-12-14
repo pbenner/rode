@@ -149,6 +149,7 @@ impl Agents {
         let mut history_action = history::Action::default();
         let mut undo_last = false;
         let remote = environment.remote.clone();
+        self.files.policy = self.chat.attachment_policy(&self.config);
         let agents = self;
         let installing = agents.runtime.installing();
         let runtime_kind = match agents.config.provider {
@@ -500,8 +501,8 @@ impl Agents {
                                 }
                                 agents.queue.clear();
                             }
-                            let attach_button = ui.add_enabled(!offline && !modal && !agents.history_open && !agents.files.pending && agents.files.files.len() < rode_agent_core::attachment::MAX_ATTACHMENTS,
-                                crate::keyboard::Button::new("Attach…")).on_hover_text("Attach images, PDF text, or UTF-8 documents. You can also paste an image or copied files into the prompt with Ctrl+V (Cmd+V on macOS). Files stay with this message, including when queued.");
+                            let attach_button = ui.add_enabled(!offline && !modal && !agents.history_open && !agents.files.pending && agents.files.files.len() < agents.files.policy.files().maximum,
+                                crate::keyboard::Button::new("Attach…")).on_hover_text(format!("Attach images, PDF text, or UTF-8 documents, or paste copied files. Files stay with this message, including when queued.\n\n{}", agents.files.policy.describe()));
                             ui_probe::button(ui, "agent-attach", &attach_button);
                             if attach_button.clicked() { attach = true; }
                             if ui.available_width() > 100. {

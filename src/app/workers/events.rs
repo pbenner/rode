@@ -35,6 +35,7 @@ pub(in crate::app) enum Job {
     AgentAttachment {
         token: u64,
         local: bool,
+        policy: rode_agent_core::attachment::Policy,
     },
     List(String, u64),
     Explorer(explorer::Change),

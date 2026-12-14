@@ -146,7 +146,7 @@ impl Store {
             }
             let _ = writer.shutdown(std::net::Shutdown::Both);
         });
-        while let Ok(action) = recv_json::<_, Action>(&mut stream) {
+        while let Ok(action) = framing::AGENT.recv_json::<Action>(&mut stream) {
             let shared = job.shared.lock().unwrap();
             if !owns(&shared, &lease) {
                 break;

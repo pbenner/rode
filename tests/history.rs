@@ -934,6 +934,30 @@ fn restored_input_history_survives_tool_replay_and_later_submissions() {
 }
 
 #[test]
+fn restored_acp_sessions_keep_their_negotiated_attachment_capabilities() {
+    for provider in [Provider::Claude, Provider::Acp] {
+        for images in [false, true] {
+            let (_temp, mut launch) = fixture(provider, false);
+            if images {
+                launch
+                    .config
+                    .acp_arguments_mut()
+                    .push("--image-input".into());
+            }
+            let config = launch.config.clone();
+            let mut browser = Browser::open(launch, Arc::new(|| {})).unwrap();
+            wait(&mut browser);
+            browser.resume("saved-1").unwrap();
+            wait(&mut browser);
+            let mut chat = Chat::default();
+            chat.restore(browser.take_restored().unwrap());
+            assert_eq!(chat.view().attachment_limits.images, Some(images));
+            assert_eq!(chat.attachment_policy(&config).image().maximum > 0, images);
+        }
+    }
+}
+
+#[test]
 fn both_protocols_hide_saved_personality_instructions_in_previews_and_recalled_prompts() {
     for provider in [Provider::Codex, Provider::Claude, Provider::Acp] {
         for hint in [

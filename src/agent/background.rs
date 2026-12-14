@@ -80,7 +80,8 @@ impl Client {
         }
         .controller_prefix(launch.config.network)?;
         if let Some(text) = &text {
-            rode_agent_core::attachment::validate(text, &attachments)?;
+            rode_agent_core::attachment::Policy::new(launch.config.provider)
+                .validate(text, &attachments)?;
         }
         let id = rode_session::new_id()?;
         let mut client = Self::pending(launch.clone(), id.clone(), persistent, wake.clone());
@@ -283,7 +284,7 @@ impl Client {
                 remote: self.launch.remote.clone(),
                 python: "off".into(),
                 python_program: false,
-                line_limit: 4 * 1024 * 1024,
+                line_limit: rode_agent_core::LINE_LIMIT,
                 native_debug: false,
             },
             serde_json::to_value(Command::Heartbeat)?,

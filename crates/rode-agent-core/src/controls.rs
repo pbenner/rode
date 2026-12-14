@@ -52,6 +52,9 @@ pub struct Model {
     pub efforts: Vec<OptionValue>,
     /// Whether the backend marks this model as its default.
     pub default: bool,
+    /// Image input reported by inputModalities; omitted metadata remains unknown.
+    #[serde(default)]
+    pub images: Option<bool>,
 }
 /// Decode one bounded model-list page, excluding hidden/invalid entries.
 pub(crate) fn models(result: &Value) -> Vec<Model> {
@@ -87,6 +90,9 @@ pub(crate) fn models(result: &Value) -> Vec<Model> {
                 },
                 efforts,
                 default: m["isDefault"] == true,
+                images: m["inputModalities"]
+                    .as_array()
+                    .map(|modes| modes.iter().any(|mode| mode == "image")),
             })
         })
         .collect()

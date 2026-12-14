@@ -15,7 +15,8 @@ struct Text {
 }
 impl Text {
     fn push(&mut self, value: &str) {
-        if self.value.len().saturating_add(value.len()) > rode_agent_core::attachment::CONTENT_LIMIT
+        if self.value.len().saturating_add(value.len())
+            > rode_agent_core::attachment::DOCUMENT_LIMIT
         {
             self.overflow = true;
         } else if !self.overflow {

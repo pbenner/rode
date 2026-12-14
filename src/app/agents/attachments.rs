@@ -12,6 +12,7 @@ pub(in crate::app) struct State {
     pub files: Vec<Attachment>,
     pub pending: bool,
     pub error: String,
+    pub(super) policy: attachment::Policy,
     token: u64,
 }
 impl State {
@@ -44,7 +45,7 @@ impl State {
             Ok(incoming) => {
                 let mut files = self.files.clone();
                 files.extend(incoming);
-                match attachment::validate("", &files) {
+                match self.policy.validate("", &files) {
                     Ok(()) => self.files = files,
                     Err(error) => self.error = error.to_string(),
                 }
@@ -158,10 +159,16 @@ impl EditorApp {
         if !self.feature(crate::extensions::Feature::Agents) || self.agents.files.pending {
             return;
         }
+        let policy = self.agents.chat.attachment_policy(&self.agents.config);
+        self.agents.files.policy = policy;
         let token = self.agents.files.begin();
         self.dispatch(
             Request::ReadAttachment { path },
-            Job::AgentAttachment { token, local },
+            Job::AgentAttachment {
+                token,
+                local,
+                policy,
+            },
             ctx,
         );
     }
@@ -173,6 +180,7 @@ pub(in crate::app) fn prepare(
     encoded: &str,
     budget: &Arc<crate::images::Budget>,
     cancel: &AtomicBool,
+    policy: attachment::Policy,
 ) -> anyhow::Result<Attachment> {
     anyhow::ensure!(!cancel.load(Ordering::Acquire), "Attachment cancelled.");
     anyhow::ensure!(
@@ -201,11 +209,11 @@ pub(in crate::app) fn prepare(
                 .collect(),
         )
         .context("Invalid image pixels")?;
-        return prepare_image(name, image);
+        return prepare_image(name, image, policy);
     } else {
         anyhow::ensure!(
-            bytes.len() <= attachment::CONTENT_LIMIT,
-            "Text documents are limited to 1 MiB."
+            bytes.len() <= attachment::DOCUMENT_LIMIT,
+            "RODE document memory limit: text documents are limited to 8 MiB."
         );
         let text = String::from_utf8(bytes)
             .context("Unsupported document: attach a UTF-8 text file, PDF, or raster image.")?;
@@ -220,7 +228,7 @@ pub(in crate::app) fn prepare(
             text: text.trim_start_matches('\u{feff}').into(),
         }
     };
-    attachment::validate("", std::slice::from_ref(&file))?;
+    policy.validate("", std::slice::from_ref(&file))?;
     Ok(file)
 }
 
@@ -228,7 +236,9 @@ pub(in crate::app) fn prepare(
 pub(super) fn prepare_image(
     name: String,
     mut image: image::RgbaImage,
+    policy: attachment::Policy,
 ) -> anyhow::Result<Attachment> {
+    policy.check_image(0)?;
     if image.width().max(image.height()) > 2048 {
         image = image::DynamicImage::ImageRgba8(image)
             .thumbnail(2048, 2048)
@@ -240,20 +250,19 @@ pub(super) fn prepare_image(
         image::DynamicImage::ImageRgba8(image.clone())
             .write_to(&mut buffer, image::ImageFormat::Png)?;
         let mut mime_type = "image/png";
-        if opaque && buffer.get_ref().len().div_ceil(3) * 4 > attachment::CONTENT_LIMIT {
+        if opaque && buffer.get_ref().len().div_ceil(3) * 4 > policy.image().maximum {
             buffer = std::io::Cursor::new(Vec::new());
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buffer, 88)
                 .encode_image(&image::DynamicImage::ImageRgba8(image.clone()).into_rgb8())?;
             mime_type = "image/jpeg";
         }
         let data = STANDARD.encode(buffer.into_inner());
-        if data.len() <= attachment::CONTENT_LIMIT {
+        if data.len() <= policy.image().maximum {
             break (mime_type.to_owned(), data);
         }
-        anyhow::ensure!(
-            image.width().max(image.height()) > 256,
-            "Image cannot fit the attachment limit."
-        );
+        if image.width().max(image.height()) <= 256 {
+            policy.check_image(data.len())?;
+        }
         let side = (image.width().max(image.height()) * 3 / 4).max(256);
         image = image::DynamicImage::ImageRgba8(image)
             .thumbnail(side, side)
@@ -264,13 +273,94 @@ pub(super) fn prepare_image(
         mime_type,
         data,
     };
-    attachment::validate("", std::slice::from_ref(&file))?;
+    policy.validate("", std::slice::from_ref(&file))?;
     Ok(file)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prepare(
+        path: &str,
+        encoded: &str,
+        budget: &Arc<crate::images::Budget>,
+        cancel: &AtomicBool,
+    ) -> anyhow::Result<Attachment> {
+        super::prepare(path, encoded, budget, cancel, attachment::Policy::default())
+    }
+    fn prepare_image(name: String, image: image::RgbaImage) -> anyhow::Result<Attachment> {
+        super::prepare_image(name, image, attachment::Policy::default())
+    }
+
+    #[test]
+    fn preparation_and_atomic_completion_use_the_same_advertised_policy() {
+        let policy =
+            attachment::Policy::new(Provider::Claude).with_advertised(attachment::Advertised {
+                document_bytes: Some(4),
+                ..Default::default()
+            });
+        let error = super::prepare(
+            "notes.txt",
+            &STANDARD.encode("large"),
+            &Arc::new(crate::images::Budget::default()),
+            &AtomicBool::new(false),
+            policy,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("backend-advertised"));
+        let mut files = State {
+            policy,
+            ..Default::default()
+        };
+        let token = files.begin();
+        files.finish_many(
+            token,
+            Ok(vec![Attachment::Document {
+                name: "notes.txt".into(),
+                text: "large".into(),
+            }]),
+        );
+        assert!(files.files.is_empty());
+        assert!(files.error.contains("backend-advertised"));
+        assert!(policy.describe().contains("backend-advertised"));
+    }
+
+    #[test]
+    fn preparation_keeps_large_documents_and_image_detail_above_the_old_limit() {
+        let budget = Arc::new(crate::images::Budget::default());
+        let text = "Full document λ\n".repeat(100_000);
+        let file = prepare(
+            "large.txt",
+            &STANDARD.encode(&text),
+            &budget,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(
+            file,
+            Attachment::Document {
+                name: "large.txt".into(),
+                text
+            }
+        );
+
+        let image = image::RgbaImage::from_fn(768, 768, |x, y| {
+            let mut noise = x.wrapping_add(y * 768).wrapping_add(1);
+            noise = (noise ^ (noise >> 16)).wrapping_mul(0x7feb352d);
+            noise = (noise ^ (noise >> 15)).wrapping_mul(0x846ca68b);
+            image::Rgba(noise.to_le_bytes())
+        });
+        let Attachment::Image { data, .. } = prepare_image("detailed.png".into(), image).unwrap()
+        else {
+            panic!("Expected an image")
+        };
+        assert!(data.len() > 1024 * 1024);
+        assert!(data.len() <= attachment::IMAGE_LIMIT);
+        let image = image::load_from_memory(&STANDARD.decode(data).unwrap()).unwrap();
+        assert_eq!((image.width(), image.height()), (768, 768));
+    }
+
     #[test]
     fn snapshots_text_and_images_and_rejects_binary_or_cancelled_files() {
         let budget = Arc::new(crate::images::Budget::default());

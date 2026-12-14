@@ -57,7 +57,8 @@ with fixture_directory(prefix="rode-attach-ui-") as base:
         + chunk(b"IEND", b"")
     )
     document = base / "notes.md"
-    snapshot = "Native document snapshot λ\n" * 15000 + "COMPLETE-END"
+    snapshot = "Native document snapshot λ\n" * 200000 + "COMPLETE-END"
+    assert len(snapshot.encode()) > 4 * 1024 * 1024
     document.write_text(snapshot)
     queued = base / "queued.txt"
     queued.write_text("Queued snapshot")

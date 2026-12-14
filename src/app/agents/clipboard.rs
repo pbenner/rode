@@ -244,11 +244,12 @@ impl State {
                 let budget = budget.clone();
                 let ctx = ctx.clone();
                 let viewport = raw.viewport_id;
-                let available = attachment::MAX_ATTACHMENTS.saturating_sub(files.files.len());
+                let policy = files.policy;
+                let existing_files = files.files.len();
                 ctx.request_repaint_of(viewport);
                 std::thread::spawn(move || {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        read(fallback, available, &budget, &cancel)
+                        read(fallback, existing_files, &budget, &cancel, policy)
                     }))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("Clipboard conversion failed.")))
                     .map_err(|error| format!("Cannot paste attachment: {error:#}"));
@@ -292,9 +293,10 @@ fn paste_release(event: &egui::Event) -> bool {
 /// text stays text; clipboard files always belong to the desktop, even over SSH.
 fn read(
     fallback: Option<String>,
-    available: usize,
+    existing_files: usize,
     budget: &Arc<crate::images::Budget>,
     cancel: &AtomicBool,
+    policy: attachment::Policy,
 ) -> Result<Contents> {
     ensure!(!cancel.load(Ordering::Acquire), "Paste cancelled.");
     let mut clipboard = match arboard::Clipboard::new() {
@@ -306,10 +308,7 @@ fn read(
         && !paths.is_empty()
     {
         let _io = budget.io.lock().unwrap_or_else(|error| error.into_inner());
-        ensure!(
-            paths.len() <= available,
-            "Attach at most 8 files per message. Remove a file and paste again."
-        );
+        policy.check_files(existing_files.saturating_add(paths.len()))?;
         let files = paths
             .into_iter()
             .map(|path| {
@@ -328,20 +327,18 @@ fn read(
                     &response.binary.context("Missing attachment contents")?,
                     budget,
                     cancel,
+                    policy,
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        attachment::validate("", &files)?;
+        policy.validate("", &files)?;
         return Ok(Contents::Files(files));
     }
     match clipboard.get_image() {
         Ok(image) => {
             ensure!(!cancel.load(Ordering::Acquire), "Paste cancelled.");
             let _io = budget.io.lock().unwrap_or_else(|error| error.into_inner());
-            ensure!(
-                available > 0,
-                "Attach at most 8 files per message. Remove a file and paste again."
-            );
+            policy.check_files(existing_files.saturating_add(1))?;
             let bytes = image
                 .width
                 .checked_mul(image.height)
@@ -366,6 +363,7 @@ fn read(
             Ok(Contents::Files(vec![attachments::prepare_image(
                 "clipboard.png".into(),
                 rgba,
+                policy,
             )?]))
         }
         Err(arboard::Error::ContentNotAvailable) => {

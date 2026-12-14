@@ -487,13 +487,18 @@ impl Write for PipeWriter<'_> {
 pub fn workspace_request() -> Result<()> {
     let mut bytes = vec![];
     std::io::stdin()
-        .take(4 * 1024 * 1024 + 1)
+        .take(crate::framing::AGENT.limit() as u64 + 1)
         .read_to_end(&mut bytes)?;
     ensure!(
-        bytes.len() <= 4 * 1024 * 1024,
-        "Workspace request exceeds 4 MiB"
+        bytes.len() < crate::framing::AGENT.limit(),
+        "Workspace request exceeds 16 MiB"
     );
-    let operation = serde_json::from_slice(&bytes)?;
+    let operation: crate::workspace::Operation = serde_json::from_slice(&bytes)?;
+    let agent_creation = matches!(&operation, crate::workspace::Operation::Agents { request, .. } if matches!(request.as_ref(), crate::Request::CreateAgent { .. }));
+    ensure!(
+        agent_creation || bytes.len() <= crate::framing::MAX_FRAME,
+        "Non-agent workspace request exceeds 4 MiB"
+    );
     let reply = crate::workspace::local(
         &operation,
         crate::Launcher {

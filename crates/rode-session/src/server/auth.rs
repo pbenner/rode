@@ -71,6 +71,6 @@ pub(super) fn authenticate(
     // Established attachments have their own controller/view limits. They must
     // not occupy the budget reserved for clients still proving their authority.
     drop(admission);
-    let request: Request = recv_json(&mut stream)?;
+    let request = framing::recv_request(&mut stream)?;
     Ok(Authenticated { stream, request })
 }

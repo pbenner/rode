@@ -289,7 +289,7 @@ impl Renderer {
             bail!("Invalid PDF text response")
         };
         ensure!(
-            bytes <= rode_agent_core::attachment::CONTENT_LIMIT,
+            bytes <= rode_agent_core::attachment::DOCUMENT_LIMIT,
             "PDF text exceeds the attachment limit."
         );
         let mut text = vec![0; bytes];

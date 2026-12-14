@@ -104,10 +104,9 @@ pub fn cli(args: &[String]) -> Result<()> {
         Some("request") => {
             let mut bytes = vec![];
             std::io::stdin()
-                .take(MAX_FRAME as u64 + 1)
+                .take(framing::AGENT.limit() as u64 + 1)
                 .read_to_end(&mut bytes)?;
-            ensure!(bytes.len() < MAX_FRAME, "Session request exceeds 4 MiB");
-            let request = serde_json::from_slice(&bytes)?;
+            let request = framing::decode_request(&bytes)?;
             let launcher = Launcher {
                 executable: current_executable()?,
                 prefix: vec![],

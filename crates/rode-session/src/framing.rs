@@ -1,7 +1,8 @@
 //! Bounded framing shared by service control, terminal streams and runtimes.
 //!
 //! A big-endian u32 counts the kind byte and payload; the length prefix itself
-//! is excluded. Control/terminal frames allow 4 MiB, runtime frames 16 MiB.
+//! is excluded. Control/terminal frames allow 4 MiB; runtime and agent input
+//! frames allow 16 MiB. Large agent creation requests require authentication.
 //! Incoming lengths are checked before allocating their payload; outgoing sizes
 //! are checked before writing a prefix. Raw terminal frames may have an empty
 //! payload, while JSON messages must use kind `J` and valid JSON.
@@ -15,6 +16,12 @@ pub(super) const MAX_FRAME: usize = 4 * 1024 * 1024;
 const CONTROL: Codec = Codec {
     limit: MAX_FRAME,
     name: "session",
+};
+/// Captured user attachments need a larger budget than ordinary service control.
+/// Only authenticated agent creation and attachment commands use this codec.
+pub(super) const AGENT: Codec = Codec {
+    limit: rode_agent_core::LINE_LIMIT,
+    name: "agent",
 };
 /// Runtime envelopes carry notebook/debugger state with a separate byte budget.
 pub(super) const RUNTIME: Codec = Codec {
@@ -90,14 +97,44 @@ pub(super) fn read_frame(input: &mut impl Read) -> Result<(u8, Vec<u8>)> {
     CONTROL.read_frame(input)
 }
 
-/// Encode a control or agent message, which shares the terminal frame budget.
+/// Encode an ordinary control message under the terminal frame budget.
 pub(super) fn send_json(out: &mut impl Write, value: &impl Serialize) -> Result<()> {
     CONTROL.send_json(out, value)
 }
 
-/// Decode a control or agent message, rejecting terminal-only frame kinds.
+/// Decode an ordinary control message, rejecting terminal-only frame kinds.
 pub(super) fn recv_json<R: Read, T: DeserializeOwned>(input: &mut R) -> Result<T> {
     CONTROL.recv_json(input)
+}
+
+/// Only agent creation can carry a large attachment list on a control socket.
+pub(super) fn send_request(out: &mut impl Write, request: &crate::Request) -> Result<()> {
+    if matches!(request, crate::Request::CreateAgent { .. }) {
+        AGENT.send_json(out, request)
+    } else {
+        send_json(out, request)
+    }
+}
+
+/// Admit the larger creation budget only after the control handshake succeeds.
+pub(super) fn recv_request(input: &mut impl Read) -> Result<crate::Request> {
+    let (kind, bytes) = AGENT.read_frame(input)?;
+    ensure!(kind == b'J', "Expected a session JSON message");
+    decode_request(&bytes)
+}
+
+/// Share request admission with the installed helper's stdin entry point.
+pub(super) fn decode_request(bytes: &[u8]) -> Result<crate::Request> {
+    ensure!(
+        bytes.len() < AGENT.limit(),
+        "Session request exceeds 16 MiB"
+    );
+    let request = serde_json::from_slice(bytes)?;
+    ensure!(
+        matches!(request, crate::Request::CreateAgent { .. }) || bytes.len() < MAX_FRAME,
+        "Non-agent session request exceeds 4 MiB"
+    );
+    Ok(request)
 }
 
 #[cfg(test)]
@@ -176,5 +213,23 @@ mod tests {
         );
         let header = ((RUNTIME.limit() + 1) as u32).to_be_bytes();
         assert!(RUNTIME.recv_json::<String>(&mut header.as_slice()).is_err());
+    }
+
+    #[test]
+    fn agent_payloads_have_a_separate_budget_and_large_ordinary_requests_are_rejected() {
+        let value = serde_json::json!({"action":"list", "ignored":"x".repeat(MAX_FRAME)});
+        let mut bytes = vec![];
+        AGENT.send_json(&mut bytes, &value).unwrap();
+        assert!(recv_json::<_, serde_json::Value>(&mut bytes.as_slice()).is_err());
+        assert_eq!(
+            AGENT
+                .recv_json::<serde_json::Value>(&mut bytes.as_slice())
+                .unwrap(),
+            value
+        );
+        assert!(recv_request(&mut bytes.as_slice()).is_err());
+        let header = ((AGENT.limit() + 1) as u32).to_be_bytes();
+        assert!(AGENT.recv_json::<String>(&mut header.as_slice()).is_err());
+        assert!(decode_request(&vec![b' '; AGENT.limit()]).is_err());
     }
 }

@@ -33,7 +33,7 @@ pub const AUTO_CLAUDE: &str = "@rode/claude";
 /// Installed Claude Agent SDK adapter, using ACP v1 over stdio.
 pub const CLAUDE_ACP: &str = "claude-agent-acp";
 /// Maximum outgoing agent JSON line, including submitted images and newline.
-pub const LINE_LIMIT: usize = 4 * 1024 * 1024;
+pub const LINE_LIMIT: usize = 16 * 1024 * 1024;
 /// Maximum incoming agent JSON line, including its newline. Tool results and
 /// replayed turns can be much larger than an individual submitted prompt.
 /// History connections retain this same budget when transferred into a chat.

@@ -144,7 +144,9 @@ impl Chat {
         attachments: Vec<Attachment>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<()> {
-        attachment::validate(&text, &attachments)?;
+        self.inner
+            .attachment_policy(&launch.config)
+            .validate(&text, &attachments)?;
         if !self.managed {
             return self
                 .inner

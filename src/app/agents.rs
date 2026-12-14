@@ -254,6 +254,7 @@ impl EditorApp {
     /// Rich paste is scoped to the visible, focused chat owner and the desktop
     /// clipboard, independently of the project's SSH transport or sandbox policy.
     pub(super) fn agent_clipboard_input(&mut self, ctx: &egui::Context) {
+        self.agents.files.policy = self.agents.chat.attachment_policy(&self.agents.config);
         let owner = if ctx.embed_viewports() {
             egui::ViewportId::ROOT
         } else {

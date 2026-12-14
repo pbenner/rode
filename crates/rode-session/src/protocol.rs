@@ -8,9 +8,9 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Required service protocol, including managed Codex endpoints and local Claude.
-/// Older services cannot resolve the captured model server for both agent modes.
-pub const PROTOCOL: u32 = 37;
+/// Required service protocol, including 16 MiB agent creation and prompt frames.
+/// Older services reject attachments that exceed the ordinary control budget.
+pub const PROTOCOL: u32 = 38;
 
 /// Host-service metadata for one terminal; no live PTY handle is transferred to clients.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -130,13 +130,24 @@ replaced by the next prompt. Ending/replacing the conversation discards them.
 | Item | Limit or behavior |
 | --- | --- |
 | Typed prompt | 32 KiB |
-| Attachments per message | Eight files, 2 MiB serialized total |
+| Attachments per message | Eight files, 12 MiB serialized total, including JSON escaping |
 | Attachment read | 32 MiB per file |
-| Extracted document text | 1 MiB; oversized documents are rejected |
-| Images | Normalized PNG/JPEG, longest side at most 2048 pixels and encoded size at most 1 MiB |
+| Extracted document text | 8 MiB per file, including PDF text; oversized documents are rejected |
+| Images | Normalized PNG/JPEG, longest side at most 2048 pixels; default encoded budget 5 MB (5,000,000 bytes), RODE ceiling 8 MiB |
 | Displayed history | 128 messages / 512 KiB; Codex replay also limits recent turns |
-| Incoming/outgoing agent lines | 32 MiB / 4 MiB, including newline |
+| Incoming/outgoing agent lines | 32 MiB / 16 MiB, including newline |
 | Displayed tool output | Explicitly shortened to 16 KiB |
+
+RODE combines its transport and memory ceilings with the selected backend's
+capabilities. The **Attach…** tooltip shows effective limits and their sources;
+rejections identify a RODE ceiling, a backend-advertised limit or a compatibility
+default. The selected model's context window still applies separately.
+
+Codex model metadata and ACP initialization report content support. Current
+bundled backends do not advertise attachment byte limits, so RODE uses reviewed
+compatibility defaults for unknown sizes. Backend updates require a compatibility
+review in the tests. Future protocol adapters can supply numeric limits through
+the same policy without changing the composer, clipboard or host admission.
 
 Large protocol records are decoded completely or rejected; identifiers, permissions
 and executable arguments are never silently truncated. Stderr is retained as a

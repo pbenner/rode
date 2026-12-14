@@ -85,6 +85,7 @@ pub struct Restored {
     pub(crate) messages: VecDeque<Message>,
     pub(crate) input_history: super::input_history::History,
     pub(crate) controls: Vec<controls::Control>,
+    pub(crate) attachment_limits: super::attachment::Advertised,
     pub(crate) next_id: u64,
     pub(crate) limited: bool,
 }
@@ -133,6 +134,7 @@ pub struct Browser {
     replay: VecDeque<Message>,
     input_history: super::input_history::History,
     replay_controls: Vec<controls::Control>,
+    attachment_limits: super::attachment::Advertised,
     replay_serial: u64,
     limited: bool,
     deadline: Instant,
@@ -185,6 +187,7 @@ impl Browser {
             replay: VecDeque::new(),
             input_history: Default::default(),
             replay_controls: vec![],
+            attachment_limits: Default::default(),
             replay_serial: 0,
             limited: false,
             deadline: Instant::now() + Duration::from_secs(420),
@@ -459,6 +462,7 @@ impl Browser {
                         "Agent does not support ACP v1"
                     );
                     self.can_resume = result["agentCapabilities"]["loadSession"] == true;
+                    self.attachment_limits = super::attachment::Advertised::acp_initialize(result);
                     self.can_delete =
                         result["agentCapabilities"]["sessionCapabilities"]["delete"].is_object();
                     if !result["agentCapabilities"]["sessionCapabilities"]["list"].is_object() {
@@ -698,6 +702,7 @@ impl Browser {
             messages: std::mem::take(&mut self.replay),
             input_history: std::mem::take(&mut self.input_history),
             controls,
+            attachment_limits: self.attachment_limits,
             next_id: self.next_id,
             limited: self.limited,
         });

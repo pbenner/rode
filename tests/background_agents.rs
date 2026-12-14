@@ -2128,46 +2128,63 @@ fn automatic_queue_configuration_cannot_change_the_captured_backend() {
 #[test]
 fn native_agent_creation_and_follow_ups_preserve_large_document_snapshots() {
     use rode_agent_core::attachment::Attachment;
-    let fixture = Fixture::new();
-    let document = Attachment::Document {
-        name: "large.txt".into(),
-        text: "complete document contents\n".repeat(14000),
-    };
-    let info =
-        fixture.create_with_attachments(Provider::Codex, false, "first", vec![document.clone()]);
+    for provider in [Provider::Codex, Provider::Claude] {
+        let fixture = Fixture::new();
+        fs::write(fixture.root.join("record-inputs"), "").unwrap();
+        let text = "complete document contents λ\n".repeat(180_000);
+        assert!(text.len() > 4 * 1024 * 1024);
+        let document = Attachment::Document {
+            name: "large.txt".into(),
+            text: text.clone(),
+        };
+        let info =
+            fixture.create_with_attachments(provider, false, "first", vec![document.clone()]);
 
-    fs::write(fixture.root.join("continue"), "").unwrap();
-    let mut view = fixture.attach(&info);
-    let state = view.until(|s| s.chat.completed == 1 && !s.chat.busy);
-    assert!(
-        state
-            .chat
-            .messages
-            .iter()
-            .any(|m| m.text.contains("Attachments: large.txt"))
-    );
-    assert!(
-        !state
-            .chat
-            .messages
-            .iter()
-            .any(|m| m.text.contains("complete document contents"))
-    );
-    view.send(Action::Submit {
-        text: "follow up".into(),
-        attachments: vec![document],
-        config: Box::new(state.chat.config),
-    });
-    let state = view.until(|s| s.chat.completed == 2 && !s.chat.busy);
-    assert!(
-        state
-            .chat
-            .messages
-            .iter()
-            .any(|m| m.text == "follow up\n\nAttachments: large.txt")
-    );
-    view.send(Action::End);
-    view.until(|s| !s.info.alive);
+        fs::write(fixture.root.join("continue"), "").unwrap();
+        let mut view = fixture.attach(&info);
+        let state = view.until(|s| s.chat.completed == 1 && !s.chat.busy);
+        assert!(
+            state
+                .chat
+                .messages
+                .iter()
+                .any(|m| m.text.contains("Attachments: large.txt"))
+        );
+        assert!(
+            !state
+                .chat
+                .messages
+                .iter()
+                .any(|m| m.text.contains("complete document contents"))
+        );
+        view.send(Action::Submit {
+            text: "follow up".into(),
+            attachments: vec![document],
+            config: Box::new(state.chat.config),
+        });
+        let state = view.until(|s| s.chat.completed == 2 && !s.chat.busy);
+        assert!(
+            state
+                .chat
+                .messages
+                .iter()
+                .any(|m| m.text == "follow up\n\nAttachments: large.txt")
+        );
+        let inputs = fs::read_to_string(fixture.root.join("recorded-inputs.jsonl")).unwrap();
+        let inputs: Vec<serde_json::Value> = inputs
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(inputs.len(), 2);
+        for input in inputs {
+            assert_eq!(
+                input[1]["text"],
+                format!("Attached document: large.txt\n\n{text}")
+            );
+        }
+        view.send(Action::End);
+        view.until(|s| !s.info.alive);
+    }
 }
 
 #[test]

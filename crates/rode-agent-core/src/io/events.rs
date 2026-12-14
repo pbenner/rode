@@ -9,7 +9,7 @@ use std::{
 };
 
 const ITEMS: usize = 16;
-const BYTES: usize = crate::LINE_LIMIT;
+const BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 struct State {

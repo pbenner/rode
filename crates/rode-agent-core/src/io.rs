@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn large_replies_preserve_fields_and_message_boundaries_without_widening_input() {
         use serde_json::json;
-        let large = json!({"id":7,"result":{"text":"界".repeat(2 * 1024 * 1024)}});
+        let large = json!({"id":7,"result":{"text":"界".repeat(crate::LINE_LIMIT / 3 + 1024)}});
         let mut bytes = serde_json::to_vec(&large).unwrap();
         assert!(bytes.len() > crate::LINE_LIMIT);
         bytes.extend_from_slice(b"\n{\"id\":8,\"result\":true}\n");

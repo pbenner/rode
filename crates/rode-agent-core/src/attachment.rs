@@ -4,13 +4,18 @@ use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+mod limits;
+pub use limits::{Advertised, Bound, Policy, Source};
 
 /// Maximum number of files submitted with one prompt.
 pub const MAX_ATTACHMENTS: usize = 8;
-/// Maximum encoded image or document content per attachment.
-pub const CONTENT_LIMIT: usize = 1024 * 1024;
+/// Maximum UTF-8 document content per attachment, before JSON escaping.
+pub const DOCUMENT_LIMIT: usize = 8 * 1024 * 1024;
+/// RODE's maximum base64 image content; provider policy may impose a lower bound.
+pub const IMAGE_LIMIT: usize = 8 * 1024 * 1024;
 /// Maximum serialized attachment list, leaving room for prompt/configuration in transport frames.
-pub const TOTAL_LIMIT: usize = 2 * 1024 * 1024;
+pub const TOTAL_LIMIT: usize = 12 * 1024 * 1024;
+const _: () = assert!(TOTAL_LIMIT + crate::PROMPT_LIMIT + 64 * 1024 < crate::LINE_LIMIT);
 
 /// Immutable file contents captured when the user attaches a file.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -57,8 +62,8 @@ impl Attachment {
                 mime_type, data, ..
             } => {
                 ensure!(
-                    data.len() <= CONTENT_LIMIT,
-                    "Attached image exceeds 1 MiB of encoded data"
+                    data.len() <= IMAGE_LIMIT,
+                    "RODE image memory limit: encoded image data exceeds 8 MiB"
                 );
                 let bytes = STANDARD.decode(data)?;
                 ensure!(
@@ -71,8 +76,8 @@ impl Attachment {
                 );
             }
             Self::Document { text, .. } => ensure!(
-                !text.trim().is_empty() && text.len() <= CONTENT_LIMIT && !text.contains('\0'),
-                "Attached documents must contain 1 byte–1 MiB of text"
+                !text.trim().is_empty() && text.len() <= DOCUMENT_LIMIT && !text.contains('\0'),
+                "RODE document memory limit: text must contain 1 byte–8 MiB, without NUL bytes"
             ),
         }
         Ok(())
@@ -101,28 +106,33 @@ impl Attachment {
     }
 }
 
-/// Validate a complete submission before accepting it or starting a process.
+/// Validate content and RODE ceilings, independently of provider policy.
 pub fn validate(text: &str, attachments: &[Attachment]) -> Result<()> {
+    validated_size(text, attachments).map(|_| ())
+}
+
+fn validated_size(text: &str, attachments: &[Attachment]) -> Result<usize> {
     ensure!(
         !text.trim().is_empty() || !attachments.is_empty(),
         "Enter a message or attach a file."
     );
     ensure!(
         text.len() <= crate::PROMPT_LIMIT,
-        "Agent messages are limited to 32 KiB."
+        "RODE prompt limit: agent messages are limited to 32 KiB."
     );
     ensure!(
         attachments.len() <= MAX_ATTACHMENTS,
-        "Attach at most 8 files per message."
+        "RODE attachment count limit: attach at most 8 files per message."
     );
     for attachment in attachments {
         attachment.validate()?;
     }
+    let bytes = serde_json::to_vec(attachments)?.len();
     ensure!(
-        serde_json::to_vec(attachments)?.len() <= TOTAL_LIMIT,
-        "Attachments exceed 2 MiB per message. Remove a file or send it separately."
+        bytes <= TOTAL_LIMIT,
+        "RODE transport limit: attachments exceed 12 MiB per message. Remove a file or send it separately."
     );
-    Ok(())
+    Ok(bytes)
 }
 
 /// Human-readable submission summary, excluding document contents and image payloads.
@@ -148,6 +158,54 @@ pub fn summary(text: &str, attachments: &[Attachment]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn larger_documents_and_images_keep_complete_protocol_payloads() {
+        let text = "quoted \" Unicode λ\\\n".repeat(100_000);
+        assert!(text.len() > 1024 * 1024);
+        let document = Attachment::Document {
+            name: "large.txt".into(),
+            text: text.clone(),
+        };
+        validate("Inspect", std::slice::from_ref(&document)).unwrap();
+        for acp in [false, true] {
+            assert_eq!(
+                document.blocks(acp)[0]["text"],
+                format!("Attached document: large.txt\n\n{text}")
+            );
+        }
+
+        let mut bytes = vec![0; IMAGE_LIMIT / 4 * 3];
+        bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        let mut image = Attachment::Image {
+            name: "large.png".into(),
+            mime_type: "image/png".into(),
+            data: STANDARD.encode(&bytes),
+        };
+        validate("", std::slice::from_ref(&image)).unwrap();
+        if let Attachment::Image { data, .. } = &mut image {
+            assert_eq!(data.len(), IMAGE_LIMIT);
+            bytes.push(0);
+            *data = STANDARD.encode(bytes);
+        }
+        assert!(validate("", &[image]).is_err());
+    }
+
+    #[test]
+    fn document_and_aggregate_budgets_include_escaping_without_expanding_transport_limits() {
+        let document = Attachment::Document {
+            name: "boundary.txt".into(),
+            text: "a".repeat(DOCUMENT_LIMIT),
+        };
+        validate("", std::slice::from_ref(&document)).unwrap();
+        assert!(validate("", &[document.clone(), document]).is_err());
+        let escaped = Attachment::Document {
+            name: "escaped.txt".into(),
+            text: "\"".repeat(TOTAL_LIMIT / 2),
+        };
+        assert!(validate("", &[escaped]).is_err());
+    }
+
     #[test]
     fn rejects_invalid_or_oversized_payloads_and_keeps_transcripts_small() {
         let doc = Attachment::Document {
@@ -166,12 +224,12 @@ mod tests {
         );
         let doc = Attachment::Document {
             name: "large.txt".into(),
-            text: "a".repeat(CONTENT_LIMIT + 1),
+            text: "a".repeat(DOCUMENT_LIMIT + 1),
         };
         assert!(validate("", &[doc]).is_err());
         let doc = Attachment::Document {
             name: "escaped.txt".into(),
-            text: "\n".repeat(CONTENT_LIMIT),
+            text: "\n".repeat(DOCUMENT_LIMIT),
         };
         assert!(validate("", &[doc]).is_err());
         let image = Attachment::Image {

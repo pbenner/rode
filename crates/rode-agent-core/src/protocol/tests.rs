@@ -2,6 +2,85 @@
 use super::*;
 
 #[test]
+fn attachment_capabilities_follow_the_conversation_and_selected_process() {
+    let config = Config {
+        provider: Provider::Claude,
+        ..Default::default()
+    };
+    let mut chat = Chat {
+        config: config.clone(),
+        attachment_limits: attachment::Advertised {
+            images: Some(false),
+            document_bytes: Some(4096),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(chat.attachment_policy(&config).document().maximum, 4096);
+    assert_eq!(chat.attachment_policy(&config).image().maximum, 0);
+    let mut reattached = Chat::default();
+    reattached.apply_view(chat.view());
+    assert_eq!(
+        reattached.attachment_policy(&config),
+        chat.attachment_policy(&config)
+    );
+
+    let changed = Config {
+        provider: Provider::Codex,
+        ..config.clone()
+    };
+    assert_eq!(chat.attachment_policy(&changed).image().maximum, 5_000_000);
+    let changed = Config {
+        model: "another-model".into(),
+        ..config.clone()
+    };
+    assert_eq!(
+        chat.attachment_policy(&changed).document().maximum,
+        attachment::DOCUMENT_LIMIT
+    );
+    let mut changed = config.clone();
+    changed
+        .acp_options_mut()
+        .insert("model".into(), json!("another-model"));
+    assert_eq!(
+        chat.attachment_policy(&changed).document().maximum,
+        attachment::DOCUMENT_LIMIT
+    );
+    assert_eq!(chat.attachment_policy(&changed).image().maximum, 0);
+    chat.disconnect();
+    assert_eq!(chat.attachment_policy(&config).image().maximum, 5_000_000);
+}
+
+#[test]
+fn codex_image_support_comes_from_the_selected_models_advertised_modalities() {
+    let mut chat = Chat {
+        models: controls::models(&json!({"data":[
+            {"model":"text-only", "isDefault":true, "inputModalities":["text"]},
+            {"model":"vision", "inputModalities":["text","image"]},
+            {"model":"unknown"}
+        ]})),
+        ..Default::default()
+    };
+    let config = Config::default();
+    assert_eq!(chat.attachment_policy(&config).image().maximum, 0);
+    let vision = Config {
+        model: "vision".into(),
+        ..config.clone()
+    };
+    assert_eq!(chat.attachment_policy(&vision).image().maximum, 5_000_000);
+    let unknown = Config {
+        model: "unknown".into(),
+        ..config
+    };
+    assert_eq!(
+        chat.attachment_policy(&unknown).image().source,
+        attachment::Source::Compatibility
+    );
+    chat.models.clear();
+    assert_eq!(chat.attachment_policy(&unknown).image().maximum, 5_000_000);
+}
+
+#[test]
 fn acp_message_ids_keep_markdown_replies_separate_and_chunks_contiguous() {
     for provider in [Provider::Claude, Provider::Acp] {
         for (example, start, expected) in [

@@ -840,6 +840,7 @@ mod tests {
                         description: String::new(),
                     },
                     default: index == 0,
+                    images: None,
                     efforts: ["low", "medium", "high", "xhigh", "max", "ultra"]
                         .into_iter()
                         .map(|id| OptionValue {
