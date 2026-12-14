@@ -36,9 +36,11 @@ placing private state in the editable project tree.
 
 Reads return content revisions; replacement/deletion requires the matching
 revision, and creation never overwrites an existing file. Files are limited to
-1 MiB; searches scan at most 1,000 entries and 8 MiB. The project sandbox's hidden
-and read-only subpaths also apply. This mode still starts trusted helpers and the
-configured Codex runtime; it does not configure an organization-wide IT policy.
+1 MiB; searches scan at most 1,000 entries and 8 MiB. Encoded file-tool replies
+retain a separate 4 MiB budget, independent of user attachments. The project
+sandbox's hidden and read-only subpaths also apply. This mode still starts trusted
+helpers and the configured Codex runtime; it does not configure an
+organization-wide IT policy.
 
 Entering/leaving starts a fresh conversation. Live sessions can persist and
 reattach with their original restrictions. Saved-history browsing is available,

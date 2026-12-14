@@ -10,6 +10,11 @@ use std::sync::{
     mpsc,
 };
 
+/// Encoded file-tool replies retain their own budget when user attachments grow.
+/// This includes space for the JSON-RPC envelope, reserved by the reply writer.
+pub(crate) const REPLY_LIMIT: usize = 4 * 1024 * 1024;
+const _: () = assert!(REPLY_LIMIT <= crate::LINE_LIMIT);
+
 /// Client response or thread-start continuation belonging to a single process.
 pub(crate) enum Target {
     Verify(Value),

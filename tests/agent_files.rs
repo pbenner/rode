@@ -617,6 +617,8 @@ fn read_only_projects_keep_file_tools_read_only_and_acp_cannot_claim_this_mode()
 #[test]
 fn an_oversized_encoded_file_returns_a_tool_error_without_disconnecting() {
     let temporary = tempfile::tempdir().unwrap();
+    // Double JSON escaping exceeds the file-tool budget while still fitting
+    // the larger agent input frames used for explicit user attachments.
     fs::write(temporary.path().join("escaped.txt"), vec![1; 1024 * 1024]).unwrap();
     let launch = fixture(
         temporary.path(),
@@ -637,8 +639,14 @@ fn an_oversized_encoded_file_returns_a_tool_error_without_disconnecting() {
     assert!(
         chat.messages
             .iter()
-            .any(|m| m.text.contains("exceeds the protocol limit"))
+            .any(|m| m.text.contains("exceeds its 4 MiB result limit"))
     );
+    let calls = log(temporary.path());
+    let response = calls
+        .iter()
+        .find(|v| v["id"] == 100 && v.get("method").is_none())
+        .unwrap();
+    assert_eq!(response["result"]["success"], false);
 }
 
 // Separate process: Landlock is irreversible and must not affect test threads.

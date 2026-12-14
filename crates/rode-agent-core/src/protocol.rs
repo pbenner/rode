@@ -971,11 +971,12 @@ impl Chat {
             Ok(value) => (true, serde_json::to_string(&value)?),
             Err(error) => (false, format!("{error:#}")),
         };
-        // JSON-in-JSON escaping can make even a 1 MiB file exceed the transport
-        // limit. Reject the response as a tool error, keeping the chat connected.
-        if serde_json::to_vec(&text)?.len() > super::LINE_LIMIT - 8192 {
+        // JSON-in-JSON escaping can make even a 1 MiB file exceed the file-tool
+        // budget. Larger user attachment frames must not enlarge tool replies.
+        // Reject the response as a tool error, keeping the chat connected.
+        if serde_json::to_vec(&text)?.len() > super::file_only::REPLY_LIMIT - 8192 {
             success = false;
-            text = "File tool response exceeds the protocol limit; use a smaller file or narrower search".into();
+            text = "File tool response exceeds its 4 MiB result limit; use a smaller file or narrower search".into();
         }
         self.send(json!({"jsonrpc":"2.0","id":id,"result":{"success":success,"contentItems":[{"type":"inputText","text":text}]}}))?;
         self.serial += 1;
