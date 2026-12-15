@@ -21,6 +21,8 @@ fn attached_runtime_backpressure_does_not_inherit_handshake_deadlines() {
         cell.output_bytes = cell.outputs[0].bytes;
         let expected = cell.outputs[0].value.clone();
         let job = Arc::new(Job {
+            _helpers: vec![],
+            _runtime_images: vec![],
             model_profile: None,
             dependents: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             shared: Mutex::new(Shared {

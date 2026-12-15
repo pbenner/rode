@@ -45,6 +45,8 @@ impl Fixture {
         let (stop, control) = UnixStream::pair().unwrap();
         Self {
             session: Arc::new(Session {
+                _helpers: vec![],
+                _runtime_images: vec![],
                 state: Mutex::new(State {
                     info: Info {
                         id: new_id().unwrap(),

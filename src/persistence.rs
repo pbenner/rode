@@ -28,19 +28,14 @@ pub(crate) use rode_host_core::locking::open_regular;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Condvar, Mutex},
     thread::JoinHandle,
 };
 
 /// Maximum serialized configuration size in bytes.
 pub const LIMIT: usize = 8 * 1024 * 1024;
 type Values = BTreeMap<String, String>;
-static SERIAL: AtomicU64 = AtomicU64::new(0);
 
 pub use rode_host_core::persistence::{read, replace, transaction};
 
@@ -596,7 +591,7 @@ impl Drop for Preferences {
 
 /// eframe's writer is isolated per process, but still restores the last GUI layout.
 pub struct NativeState {
-    directory: PathBuf,
+    _directory: rode_host_core::temporary::Directory,
     /// Private eframe persistence path; never substitute the shared preferences path.
     pub path: PathBuf,
 }
@@ -604,26 +599,13 @@ impl NativeState {
     /// Seed a private, owner-only GUI snapshot from persisted layout state. Dropping the guard
     /// removes only its own directory.
     pub fn new(preferences: &Preferences) -> Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
-        let directory = std::env::temp_dir().join(format!(
-            "rode-state-{}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos(),
-            SERIAL.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::DirBuilder::new().mode(0o700).create(&directory)?;
+        let directory =
+            rode_host_core::temporary::Directory::new(rode_host_core::temporary::Kind::State)?;
         let state = Self {
-            path: directory.join("app.ron"),
-            directory,
+            path: directory.path().join("app.ron"),
+            _directory: directory,
         };
         replace(&state.path, preferences.gui_snapshot()?.as_bytes(), false)?;
         Ok(state)
-    }
-}
-impl Drop for NativeState {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.directory);
     }
 }

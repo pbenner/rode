@@ -87,6 +87,7 @@ pub fn serve() -> Result<()> {
     let discovery = private_listener(&socket)?;
     #[cfg(not(target_os = "linux"))]
     let listener = discovery.try_clone()?;
+    crate::service_log::install(&runtime)?;
     let server = Arc::new(Server {
         #[cfg(target_os = "linux")]
         control_auth,

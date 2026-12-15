@@ -78,6 +78,7 @@ pub mod tunnels;
 pub use control::{Launcher, connect_control, request};
 pub use entry::{cli, helper_main};
 mod server;
+mod service_log;
 mod terminal;
 use framing::{frame, read_frame, recv_json, send_json};
 pub use protocol::{Info, PROTOCOL, Request, Response};

@@ -32,6 +32,8 @@ struct Shared {
 }
 /// Controller worker ownership and bounded input queue, retained independently of any GUI socket.
 struct Job {
+    _helpers: Vec<rode_host_core::temporary::Directory>,
+    _runtime_images: Vec<rode_host_core::runtime_cache::retention::Lease>,
     shared: Mutex<Shared>,
     changed: Condvar,
     input: mpsc::SyncSender<Work>,
@@ -174,6 +176,26 @@ impl Store {
             created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         };
         let job = Arc::new(Job {
+            _runtime_images: rode_host_core::runtime_cache::retention::retain_all(
+                spec.plan
+                    .prefix
+                    .iter()
+                    .map(String::as_str)
+                    .chain(std::iter::once(spec.executable.as_str())),
+            )?,
+            _helpers: rode_host_core::temporary::retain_helpers(
+                spec.plan
+                    .prefix
+                    .iter()
+                    .map(String::as_str)
+                    .chain(std::iter::once(spec.executable.as_str()))
+                    .chain(
+                        spec.file_tool_plan
+                            .as_ref()
+                            .and_then(|plan| plan.get("native_helper"))
+                            .and_then(serde_json::Value::as_str),
+                    ),
+            )?,
             shared: Mutex::new(Shared {
                 state: State {
                     queue: Default::default(),

@@ -8,9 +8,9 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Required service protocol, including 16 MiB agent creation and prompt frames.
-/// Older services reject attachments that exceed the ordinary control budget.
-pub const PROTOCOL: u32 = 38;
+/// Required service protocol, including retained helper and runtime-cache leases.
+/// Older services cannot protect captured launch paths after desktop loss.
+pub const PROTOCOL: u32 = 39;
 
 /// Host-service metadata for one terminal; no live PTY handle is transferred to clients.
 #[derive(Clone, Debug, Serialize, Deserialize)]

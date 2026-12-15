@@ -318,7 +318,7 @@ pub fn execute(request: Request) -> Result<Saved> {
     };
     let root = Root::open(path, protected)?;
     let patch = normalize(path, patch)?;
-    let temporary = tempfile::tempdir()?;
+    let temporary = crate::temporary::Directory::new(crate::temporary::Kind::Undo)?;
     let repository = temporary.path().join("git");
     git(
         &root,

@@ -228,6 +228,12 @@ impl Store {
             None
         };
         let job = Arc::new(Job {
+            _runtime_images: rode_host_core::runtime_cache::retention::retain_all(
+                spec.prefix.iter().chain(&spec.argv).map(String::as_str),
+            )?,
+            _helpers: rode_host_core::temporary::retain_helpers(
+                spec.prefix.iter().chain(&spec.argv).map(String::as_str),
+            )?,
             model_profile: model_profile.clone(),
             dependents: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             shared: Mutex::new(Shared {

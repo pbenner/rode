@@ -13,6 +13,7 @@ use std::{
 
 /// Shared release metadata and immutable cache identity for desktop and host.
 pub mod pins;
+pub mod retention;
 use pins::{Kind, Notice, Target, valid_sha256, validate_version};
 
 #[derive(Deserialize)]
@@ -249,10 +250,19 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
             .to_string_lossy()
             .into_owned(),
     );
+    let existing = retention::retain(Path::new(reply.executable.as_ref().unwrap()))?;
     reply.cached = Some(cached(runtime_kind, &levels, target, &spec.notices)?);
     if spec.action == "probe" {
         return Ok(reply);
     }
+    for notice in &spec.notices {
+        notice_text(&spec, notice)?;
+    }
+    if reply.cached == Some(true) {
+        receive(target, runtime_kind, input, None)?;
+        return Ok(reply);
+    }
+    drop(existing);
     let parent = base
         .parent()
         .context("Missing agent runtime cache parent")?;
@@ -284,17 +294,77 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
     crate::locking::lock_with_timeout(&lock, std::time::Duration::from_secs(30), || {
         crate::command::CANCELLED.load(std::sync::atomic::Ordering::Acquire)
     })?;
-    let stage = tempfile::Builder::new()
-        .prefix(".incoming-")
-        .tempdir_in(&folder)?;
+    // Another installer may have completed while this request waited. Its
+    // running jobs use a separate lifetime lease, so this check stays usable.
+    if cached(runtime_kind, &levels, target, &spec.notices)? {
+        let _existing = retention::retain(Path::new(reply.executable.as_ref().unwrap()))?;
+        drop(lock);
+        receive(target, runtime_kind, input, None)?;
+        return Ok(reply);
+    }
+    let stage = crate::temporary::Directory::new_in(&folder, crate::temporary::Kind::RuntimeStage)?;
     let staged_runtime = stage.path().join("runtime");
     private_directory(&staged_runtime, true)?;
-    for (name, size, digest) in target.artifacts(runtime_kind) {
-        let mut output = OpenOptions::new()
+    receive(target, runtime_kind, input, Some(&staged_runtime))?;
+    for notice in &spec.notices {
+        let text = notice_text(&spec, notice)?;
+        let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o700)
-            .open(staged_runtime.join(name))?;
+            .mode(0o644)
+            .open(staged_runtime.join(&notice.file))?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    let publication = retention::publication(
+        &folder,
+        &key,
+        target
+            .artifacts(runtime_kind)
+            .iter()
+            .map(|(name, _, _)| (*name).to_owned())
+            .chain(spec.notices.iter().map(|notice| notice.file.clone()))
+            .collect(),
+    )?;
+    ensure!(!runtime.try_exists()?, "Unexpected runtime directory");
+    fs::rename(&staged_runtime, &runtime)?;
+    crate::locking::open_directory(&folder)?.sync_all()?;
+    drop(publication);
+    drop(lock);
+    let _ = retention::prune(&base);
+    Ok(reply)
+}
+
+fn notice_text<'a>(spec: &'a Specification, notice: &Notice) -> Result<&'a str> {
+    let text = spec
+        .notice_data
+        .get(&notice.file)
+        .context("Missing agent runtime notice content")?;
+    ensure!(
+        text.len() <= 1024 * 1024 && crate::files::digest(text.as_bytes()) == notice.sha256,
+        "agent runtime notice failed its SHA-256 check"
+    );
+    Ok(text)
+}
+
+/// Even an idempotent install must consume and verify its upload. Otherwise a
+/// concurrent cache hit closes the pipe while the sender is still writing.
+fn receive(
+    target: &Target,
+    kind: Kind,
+    input: &mut impl Read,
+    folder: Option<&Path>,
+) -> Result<()> {
+    for (name, size, digest) in target.artifacts(kind) {
+        let mut file = folder
+            .map(|folder| {
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o700)
+                    .open(folder.join(name))
+            })
+            .transpose()?;
         let mut hash = Sha256::new();
         let mut remaining = size;
         let mut buffer = [0; 64 * 1024];
@@ -306,44 +376,26 @@ fn run(spec: Specification, input: &mut impl Read) -> Result<Reply> {
             let capacity = remaining.min(buffer.len() as u64) as usize;
             let n = input.read(&mut buffer[..capacity])?;
             ensure!(n > 0, "Incomplete agent runtime transfer");
-            output.write_all(&buffer[..n])?;
+            if let Some(file) = &mut file {
+                file.write_all(&buffer[..n])?;
+            }
             hash.update(&buffer[..n]);
             remaining -= n as u64;
         }
-        output.sync_all()?;
         ensure!(
             format!("{:x}", hash.finalize()) == digest,
             "agent runtime transfer failed its pinned size/SHA-256 check: {name}"
         );
-        output.set_permissions(fs::Permissions::from_mode(0o755))?;
+        if let Some(file) = file {
+            file.sync_all()?;
+            file.set_permissions(fs::Permissions::from_mode(0o755))?;
+        }
     }
     ensure!(
         input.read(&mut [0])? == 0,
         "agent runtime transfer exceeds its pinned size"
     );
-    for notice in &spec.notices {
-        let text = spec
-            .notice_data
-            .get(&notice.file)
-            .context("Missing agent runtime notice content")?;
-        ensure!(
-            text.len() <= 1024 * 1024 && crate::files::digest(text.as_bytes()) == notice.sha256,
-            "agent runtime notice failed its SHA-256 check"
-        );
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o644)
-            .open(staged_runtime.join(&notice.file))?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-    }
-    if !cached(runtime_kind, &levels, target, &spec.notices)? {
-        ensure!(!runtime.try_exists()?, "Unexpected runtime directory");
-        fs::rename(&staged_runtime, &runtime)?;
-        crate::locking::open_directory(&folder)?.sync_all()?;
-    }
-    Ok(reply)
+    Ok(())
 }
 
 /// Metadata is a bounded stdin line; subsequent bytes are the pinned artifact stream.

@@ -175,6 +175,16 @@ fn defaults_and_old_preferences_select_bundled_codex_but_overrides_remain_litera
 fn streamed_cache_is_atomic_reusable_and_shared_between_concurrent_clients() {
     let (root, bytes, spec) = fixture();
     let cache = root.path().join("cache");
+    let barrier = std::sync::Barrier::new(3);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            let (bytes, spec, cache, barrier) = (bytes.clone(), &spec, &cache, &barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                call(cache, spec, bytes).checked().unwrap();
+            });
+        }
+    });
     let first = call(&cache, &spec, bytes.clone()).checked().unwrap();
     let executable = serde_json::from_str::<Value>(&first).unwrap()["executable"]
         .as_str()
@@ -209,6 +219,53 @@ fn streamed_cache_is_atomic_reusable_and_shared_between_concurrent_clients() {
     let output = call(&cache, &probe, vec![]);
     assert!(!output.success());
     assert!(output.stderr.contains("Unexpected runtime files"));
+}
+
+#[test]
+fn cached_uploads_are_fully_verified_without_waiting_for_running_jobs_or_installers() {
+    use std::os::fd::AsRawFd;
+    let (root, mut bytes, mut spec) = fixture();
+    // Exceed pipe capacity so returning before consuming the upload reliably
+    // breaks the sender, even when the artifact was already deployed.
+    bytes.resize(2 * 1024 * 1024, 0);
+    for arch in ["x86_64", "aarch64"] {
+        spec["targets"][arch] = json!({"size":bytes.len(),"sha256":files::digest(&bytes)});
+    }
+    let cache = root.path().join("cache");
+    let installed: Value =
+        serde_json::from_str(&call(&cache, &spec, bytes.clone()).checked().unwrap()).unwrap();
+    let executable = Path::new(installed["executable"].as_str().unwrap());
+    let live = rode_host_core::runtime_cache::retention::retain(executable)
+        .unwrap()
+        .unwrap();
+    let directory = executable.parent().unwrap();
+    let key = directory.file_name().unwrap().to_str().unwrap();
+    let architecture = directory.parent().unwrap();
+    let deployment = rode_host_core::locking::open_private(
+        &architecture.join(format!("{key}.lock")),
+        rode_host_core::locking::PrivateFile::Existing,
+    )
+    .unwrap();
+    assert_eq!(
+        unsafe { libc::flock(deployment.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0,
+        "A running job must not hold the deployment lock"
+    );
+    // Cache hits use only the lifetime lease, even with an installer present.
+    call(&cache, &spec, bytes.clone()).checked().unwrap();
+    for bad in [
+        bytes[..bytes.len() - 1].to_vec(),
+        [bytes.as_slice(), b"extra"].concat(),
+        vec![1; bytes.len()],
+    ] {
+        assert!(
+            !call(&cache, &spec, bad).success(),
+            "A cache hit accepted a corrupt upload"
+        );
+    }
+    assert_eq!(fs::read(executable).unwrap(), bytes);
+    drop(deployment);
+    drop(live);
 }
 
 #[test]

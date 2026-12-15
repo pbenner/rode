@@ -903,6 +903,12 @@ pub fn scratch_parent(root: &Path) -> Result<PathBuf> {
     Ok(root.to_owned())
 }
 
+/// Used by disposable-cache cleanup: never descend into a mounted filesystem.
+pub(crate) fn contains_mount(root: &Path) -> Result<bool> {
+    let table = mount_table("/proc/self/mountinfo")?;
+    Ok(mount_entries(&table).any(|entry| Path::new(&decode_mount(entry.point)).starts_with(root)))
+}
+
 #[cfg(test)]
 mod lock_tests;
 

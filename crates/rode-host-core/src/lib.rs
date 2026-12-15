@@ -28,5 +28,6 @@ pub mod sandbox;
 pub mod shared_folders;
 pub mod slurm;
 pub mod supervisor;
+pub mod temporary;
 pub mod transfer;
 pub mod vault;

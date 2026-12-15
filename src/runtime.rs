@@ -575,16 +575,13 @@ mod recovery_tests {
 
     #[test]
     fn shutdown_recovery_reuses_only_the_same_destination_and_keeps_captured_authority() {
-        let previous = ssh::Remote {
-            profile: ssh::Profile {
-                host: "original-host".into(),
-                user: "user".into(),
-                root: "/project".into(),
-                ..Default::default()
-            },
-            socket: "/old/socket".into(),
-            native: Arc::default(),
-        };
+        let previous = ssh::Remote::new(ssh::Profile {
+            host: "original-host".into(),
+            user: "user".into(),
+            root: "/project".into(),
+            ..Default::default()
+        })
+        .unwrap();
         let plan = sandbox::Plan {
             root: "/captured/root".into(),
             prefix: vec!["original-sandbox".into()],

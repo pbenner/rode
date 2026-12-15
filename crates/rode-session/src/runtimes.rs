@@ -39,6 +39,8 @@ struct Shared {
 /// Runtime worker ownership with separate stop, discard and completed flags:
 /// ending computation and removing retained discoverable state are different operations.
 struct Job {
+    _helpers: Vec<rode_host_core::temporary::Directory>,
+    _runtime_images: Vec<rode_host_core::runtime_cache::retention::Lease>,
     model_profile: Option<rode_runtime_core::inference::Profile>,
     dependents: Arc<std::sync::atomic::AtomicUsize>,
     shared: Mutex<Shared>,

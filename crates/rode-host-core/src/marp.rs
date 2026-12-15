@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::Read,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -158,22 +158,6 @@ pub fn file_url(path: &Path) -> String {
     }
     url
 }
-struct Scratch(PathBuf);
-impl Scratch {
-    fn new(root: &Path) -> Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
-        let path = crate::vault::scratch_parent(root)?
-            .join(format!(".rode-marp-{}", crate::command::new_id()?));
-        fs::DirBuilder::new().mode(0o700).create(&path)?;
-        Ok(Self(path))
-    }
-}
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Run a cancellable Marp conversion on the project host. Keeps scratch under the permitted
 /// temporary/encrypted context and publishes exports atomically with overwrite guards.
 pub fn run(invocation: &Invocation, cancel: &AtomicBool) -> Result<Reply> {
@@ -248,11 +232,14 @@ pub fn run(invocation: &Invocation, cancel: &AtomicBool) -> Result<Reply> {
     } else {
         settings.program.clone()
     };
-    let scratch = Scratch::new(&root)?;
+    let scratch = crate::temporary::Directory::new_in(
+        &crate::vault::scratch_parent(&root)?,
+        crate::temporary::Kind::Preview,
+    )?;
     let output_path = scratch
-        .0
+        .path()
         .join(format!("slides.{}", invocation.format.extension()));
-    let config_path = scratch.0.join("marp.json");
+    let config_path = scratch.path().join("marp.json");
     let mut config = serde_json::json!({"html":false});
     // Marp's supported config baseUrl resolves stdin assets without writing a
     // temporary Markdown file into the project (including read-only projects).
@@ -263,9 +250,9 @@ pub fn run(invocation: &Invocation, cancel: &AtomicBool) -> Result<Reply> {
     let mut command = Command::new(&program);
     command
         .current_dir(&parent)
-        .env("TMPDIR", &scratch.0)
-        .env("TEMP", &scratch.0)
-        .env("TMP", &scratch.0)
+        .env("TMPDIR", scratch.path())
+        .env("TEMP", scratch.path())
+        .env("TMP", scratch.path())
         .args(["-", "--output"])
         .arg(&output_path)
         .arg("--config-file")
@@ -310,6 +297,7 @@ pub fn run(invocation: &Invocation, cancel: &AtomicBool) -> Result<Reply> {
             .arg(resolve(&root, &settings.theme_css));
     }
     command.env("NO_COLOR", "1");
+    scratch.retain_in(&mut command)?;
     // Browser profiles may write caches larger than the retained artifact,
     // which has its own independently checked output budget.
     crate::command::limit_file_size(&mut command, 64 * 1024 * 1024);

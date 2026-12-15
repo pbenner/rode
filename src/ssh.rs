@@ -299,6 +299,7 @@ pub struct Remote {
     /// Private Unix socket path for all multiplexed channels.
     pub socket: PathBuf,
     pub(crate) native: std::sync::Arc<crate::host::native::State>,
+    runtime: std::sync::Arc<rode_host_core::temporary::Directory>,
 }
 
 /// Quote one argument for a POSIX remote shell, including embedded single quotes.
@@ -349,19 +350,17 @@ impl Remote {
         bail!("Remote workspaces currently require Unix; Linux is the validated platform.");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             // Keep the name compact: private-home temporary roots already use
             // part of the Unix socket path budget. Create it atomically with
             // owner-only permissions; workspace cleanup owns its lifetime.
-            let directory = tempfile::Builder::new()
-                .prefix("r-")
-                .permissions(std::fs::Permissions::from_mode(0o700))
-                .tempdir()?
-                .keep();
+            let directory = std::sync::Arc::new(rode_host_core::temporary::Directory::new(
+                rode_host_core::temporary::Kind::Connection,
+            )?);
             Ok(Self {
                 profile,
-                socket: directory.join("ssh"),
+                socket: directory.path().join("ssh"),
                 native: Default::default(),
+                runtime: directory,
             })
         }
     }
@@ -574,11 +573,9 @@ impl Remote {
         if self.profile.backend == Backend::Russh {
             native::stop(&self.socket);
         }
-        let _ = std::fs::remove_file(&self.socket);
-        if let Some(parent) = self.socket.parent() {
-            let _ = std::fs::remove_file(parent.join("profile.json"));
-            let _ = std::fs::remove_dir(parent);
-        }
+        let _ = std::fs::remove_file(self.runtime.path().join("ssh"));
+        let _ = std::fs::remove_file(self.runtime.path().join("profile.json"));
+        self.runtime.cleanup();
     }
     /// Run a cancellable LaTeX coordinator over the existing master and actual project policy.
     pub fn latex_request(

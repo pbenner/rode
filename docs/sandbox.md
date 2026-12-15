@@ -99,6 +99,23 @@ Bubblewrap also provides a private `/tmp`; Landlock does not broadly grant host
 Remove it only after its work stops. These defaults do not prevent an unrestricted
 program choosing another path or changing its own permissions.
 
+RODE automatically reclaims its abandoned GUI snapshots, helper copies, SSH
+connection directories, Marp/browser scratch, undo scratch and incomplete runtime
+uploads. Live owners hold leases; renderer descendants retain their own leases.
+Cleanup also recognizes older layouts directly in `~/.cache/rode`, but preserves
+entries whose ownership or lifetime cannot be verified. It never follows scratch
+symlinks or descends into nested mounts.
+
+Deployed `codex/` and `claude/` cache entries unused for 30 days are pruned on
+startup and after new deployments. The two most recently used entries per
+architecture and all entries held by host jobs remain available. Shared/unknown
+filesystems and unrecognized payloads are preserved. Installed runtimes under
+`~/.local/share/rode` are separate from these disposable caches.
+
+Session diagnostics use `service.log` plus one rotated backup, each at most
+1 MiB. Small coordination locks intentionally remain. Encrypted mount directories,
+recovery drafts and arbitrary tool-created scratch are excluded from cache cleanup.
+
 ## Landlock without user namespaces
 
 Landlock requires an enabled Linux Landlock ABI 4+ on x86_64/aarch64. The mode tooltip

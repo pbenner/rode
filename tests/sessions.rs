@@ -155,6 +155,140 @@ impl Fixture {
     }
 }
 #[test]
+fn persistent_terminals_retain_helpers_after_the_desktop_owner_leaves() {
+    use rode_host_core::temporary::{Directory, Kind, cleanup};
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut fixture = Fixture::new();
+    let owner = Directory::new(Kind::Helper).unwrap();
+    let directory = owner.path().to_owned();
+    let image = directory.join("rode");
+    fs::write(&image, "#!/bin/sh\nexec \"$@\"\n").unwrap();
+    fs::set_permissions(&image, fs::Permissions::from_mode(0o700)).unwrap();
+    let plan = sandbox::Plan {
+        active: true,
+        prefix: vec![image.to_string_lossy().into_owned()],
+        ..fixture.plan()
+    };
+    let info = fixture.create(&plan);
+    drop(owner);
+    cleanup(directory.parent().unwrap()).unwrap();
+    assert!(
+        image.exists(),
+        "A live native session lost its retained helper"
+    );
+    let terminal = fixture.attach(&info);
+    terminal
+        .send(b"printf ready > helper-ready\n".to_vec())
+        .unwrap();
+    wait(|| fixture.root.path().join("helper-ready").exists());
+    fixture
+        .rpc(&Request::End {
+            id: info.id,
+            policy: info.policy,
+        })
+        .unwrap();
+    drop(terminal);
+    wait(|| !directory.exists());
+}
+
+#[test]
+fn persistent_jobs_keep_cached_runtime_images_until_their_last_launch_owner_exits() {
+    use rode_host_core::runtime_cache::retention;
+    use std::{
+        fs::FileTimes,
+        os::unix::fs::{DirBuilderExt, PermissionsExt},
+        time::SystemTime,
+    };
+    let mut fixture = Fixture::new();
+    let base = fixture.root.path().join("runtime-cache");
+    let age = SystemTime::now() - Duration::from_secs(90 * 24 * 60 * 60);
+    let mut images = Vec::new();
+    for number in 1..=3 {
+        let folder = base.join(format!("1.0.{number}/x86_64"));
+        let key = format!("{number:x}").repeat(64);
+        let directory = folder.join(&key);
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
+        let path = directory.join("codex");
+        fs::write(&path, "#!/bin/sh\nexec \"$@\"\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut lock = rode_host_core::locking::open_private(
+            &folder.join(format!("{key}.lease")),
+            rode_host_core::locking::PrivateFile::Lock,
+        )
+        .unwrap();
+        serde_json::to_writer(
+            &mut lock,
+            &serde_json::json!({
+                "version": 1,
+                "host": rode_host_core::host_identity::hostname().unwrap(),
+                "files": ["codex"]
+            }),
+        )
+        .unwrap();
+        lock.set_times(FileTimes::new().set_modified(if number == 1 {
+            age
+        } else {
+            SystemTime::now()
+        }))
+        .unwrap();
+        images.push((path, lock));
+    }
+    let plan = sandbox::Plan {
+        active: true,
+        prefix: vec![images[0].0.to_string_lossy().into_owned()],
+        ..fixture.plan()
+    };
+    let info = fixture.create(&plan);
+    images[0]
+        .1
+        .set_times(FileTimes::new().set_modified(age))
+        .unwrap();
+    assert_eq!(retention::prune(&base).unwrap(), 0);
+    assert!(images[0].0.exists());
+    fixture
+        .rpc(&Request::End {
+            id: info.id,
+            policy: info.policy,
+        })
+        .unwrap();
+    {
+        use std::os::fd::AsRawFd;
+        rode_host_core::locking::lock(&images[0].1).unwrap();
+        // Completion updates last-use. Advance only this isolated fixture's
+        // metadata after the real owner has released its lease.
+        images[0]
+            .1
+            .set_times(FileTimes::new().set_modified(age))
+            .unwrap();
+        assert_eq!(
+            unsafe { libc::flock(images[0].1.as_raw_fd(), libc::LOCK_UN) },
+            0
+        );
+    }
+    let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    let path = std::ffi::CString::new(base.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(
+        unsafe { libc::statfs(path.as_ptr(), stats.as_mut_ptr()) },
+        0
+    );
+    let local = matches!(
+        unsafe { stats.assume_init() }.f_type as u64,
+        0xef53 | 0x0102_1994 | 0x9123_683e | 0x5846_5342 | 0x794c_7630 | 0xf2f5_2010
+    );
+    if local {
+        wait(|| {
+            let _ = retention::prune(&base).unwrap();
+            !images[0].0.exists()
+        });
+    }
+}
+
+#[test]
 fn native_terminal_resize_reaches_the_shell_over_tty_and_pipe_attachments() {
     for piped in [false, true] {
         let mut fixture = Fixture::new();

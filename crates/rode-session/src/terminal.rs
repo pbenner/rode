@@ -33,6 +33,8 @@ struct State {
     output_stopped: bool,
 }
 pub(crate) struct Session {
+    _helpers: Vec<rode_host_core::temporary::Directory>,
+    _runtime_images: Vec<rode_host_core::runtime_cache::retention::Lease>,
     state: Mutex<State>,
     output_changed: Condvar,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -342,6 +344,9 @@ impl Server {
             "Terminal limit reached (32 live sessions). End an unused terminal first."
         );
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let helpers = rode_host_core::temporary::retain_helpers(argv.iter().map(String::as_str))?;
+        let runtime_images =
+            rode_host_core::runtime_cache::retention::retain_all(argv.iter().map(String::as_str))?;
         let server = self.clone();
         // The spawning thread must stay alive while bwrap runs: its
         // --die-with-parent signal follows the parent thread on Linux.
@@ -429,6 +434,8 @@ impl Server {
                     execution_target,
                 };
                 let session = Arc::new(Session {
+                    _helpers: helpers,
+                    _runtime_images: runtime_images,
                     state: Mutex::new(State {
                         info,
                         parser: vt100::Parser::new(24, 100, 1000),

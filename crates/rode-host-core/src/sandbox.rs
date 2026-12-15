@@ -22,7 +22,6 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-static HELPER_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) mod devices;
 
@@ -181,7 +180,7 @@ pub struct Plan {
 /// user rebuilds/replaces RODE itself. Workers retain it until their I/O ends.
 #[derive(Debug)]
 pub struct HelperBinary {
-    directory: PathBuf,
+    _directory: crate::temporary::Directory,
     /// Retained executable path, owned by this lease.
     pub path: PathBuf,
 }
@@ -189,25 +188,10 @@ pub struct HelperBinary {
 impl HelperBinary {
     /// Retain the current helper across replacement until all launch users finish.
     pub fn new() -> Result<Arc<Self>> {
-        let directory = std::env::temp_dir().join(format!(
-            "rode-helper-{}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos(),
-            HELPER_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.create(&directory)?;
-        let directory = directory.canonicalize()?;
+        let directory = crate::temporary::Directory::new(crate::temporary::Kind::Helper)?;
         let helper = Self {
-            path: directory.join("rode"),
-            directory,
+            path: directory.path().join("rode"),
+            _directory: directory,
         };
         if std::fs::hard_link(std::env::current_exe()?, &helper.path).is_err() {
             #[cfg(target_os = "linux")]
@@ -218,13 +202,6 @@ impl HelperBinary {
                 .context("Cannot prepare the local sandbox file helper")?;
         }
         Ok(Arc::new(helper))
-    }
-}
-
-impl Drop for HelperBinary {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-        let _ = std::fs::remove_dir(&self.directory);
     }
 }
 
