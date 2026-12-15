@@ -669,10 +669,17 @@ pub(crate) fn local_filesystem(directory: &Dir) -> bool {
 mod tests {
     use super::*;
     use std::{
-        io::{BufRead, BufReader, Write},
+        io::Write,
         os::unix::fs::{PermissionsExt, symlink},
         process::{Command, Stdio},
     };
+
+    fn private_root() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap()
+    }
 
     fn abandoned(root: &Path, kind: Kind) -> PathBuf {
         let owner = Directory::at(root, kind).unwrap();
@@ -713,7 +720,7 @@ mod tests {
     #[test]
     fn connection_leases_and_live_sockets_protect_the_master() {
         use std::os::unix::net::UnixListener;
-        let root = tempfile::tempdir().unwrap();
+        let root = private_root();
         let connection = Directory::at(root.path(), Kind::Connection).unwrap();
         let path = connection.path().to_owned();
         assert!(path.file_name().unwrap().len() <= 8);
@@ -729,8 +736,8 @@ mod tests {
 
     #[test]
     fn owned_trees_reclaim_nested_scratch_without_following_symlinks() {
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
+        let root = private_root();
+        let outside = private_root();
         fs::write(outside.path().join("keep"), "important").unwrap();
         for kind in [Kind::Preview, Kind::Undo, Kind::RuntimeStage] {
             let scratch = Directory::at(root.path(), kind).unwrap();
@@ -752,7 +759,7 @@ mod tests {
     #[test]
     fn renderer_children_keep_their_own_lease_after_the_owner_leaves() {
         use std::io::Read;
-        let root = tempfile::tempdir().unwrap();
+        let root = private_root();
         let scratch = Directory::at(root.path(), Kind::Preview).unwrap();
         let path = scratch.path().to_owned();
         let mut command = Command::new("/bin/sh");
@@ -786,7 +793,7 @@ mod tests {
 
     #[test]
     fn helper_lease_preserves_the_image_until_the_last_owner_leaves() {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_root();
         let helper = Directory::at(root.path(), Kind::Helper).unwrap();
         let path = helper.path().join("rode");
         fs::write(&path, "image").unwrap();
@@ -802,44 +809,63 @@ mod tests {
 
     #[test]
     fn a_crashed_owner_is_reclaimed_without_disturbing_a_live_window() {
+        use std::os::unix::{ffi::OsStrExt, net::UnixDatagram};
+
         const CHILD_ROOT: &str = "RODE_TEMPORARY_CRASH_FIXTURE";
         if let Some(root) = std::env::var_os(CHILD_ROOT) {
             let state = Directory::at(Path::new(&root), Kind::State).unwrap();
             fs::write(state.path().join("app.ron"), "snapshot").unwrap();
-            println!("READY:{}", state.path().display());
-            std::io::stdout().flush().unwrap();
+            UnixDatagram::unbound()
+                .unwrap()
+                .send_to(
+                    state.path().as_os_str().as_bytes(),
+                    Path::new(&root).join("ready"),
+                )
+                .unwrap();
             let _ = std::io::stdin().read(&mut [0]);
             return;
         }
-        let root = tempfile::tempdir().unwrap();
+        struct Owner(std::process::Child);
+        impl Drop for Owner {
+            fn drop(&mut self) {
+                // Failed assertions must not leave the crash fixture running.
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let root = private_root();
         let live = Directory::at(root.path(), Kind::State).unwrap();
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        // Libtest prefixes serial test output with its own progress text. Use
+        // a separate bounded acknowledgement instead of parsing harness output.
+        let ready = UnixDatagram::bind(root.path().join("ready")).unwrap();
+        ready
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let mut child = Owner(Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "temporary::tests::a_crashed_owner_is_reclaimed_without_disturbing_a_live_window",
                 "--nocapture",
+                "--test-threads=1",
             ])
             .env(CHILD_ROOT, root.path())
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
-            .unwrap();
-        let mut output = BufReader::new(child.stdout.take().unwrap());
-        let path = loop {
-            let mut line = String::new();
-            assert_ne!(
-                output.read_line(&mut line).unwrap(),
-                0,
-                "Child exited before creating its snapshot"
-            );
-            if let Some(path) = line.strip_prefix("READY:") {
-                break PathBuf::from(path.trim());
-            }
-        };
+            .unwrap());
+        let mut message = [0; 4096];
+        let size = ready
+            .recv(&mut message)
+            .expect("Child did not acknowledge its snapshot within 10 seconds");
+        let path = PathBuf::from(std::ffi::OsStr::from_bytes(&message[..size]));
+        assert_eq!(
+            fs::read_to_string(path.join("app.ron")).unwrap(),
+            "snapshot"
+        );
         assert_eq!(cleanup(root.path()).unwrap().retained, 2);
-        child.kill().unwrap();
-        child.wait().unwrap();
+        child.0.kill().unwrap();
+        child.0.wait().unwrap();
         let result = cleanup(root.path()).unwrap();
         assert_eq!((result.removed, result.retained), (1, 1));
         assert!(!path.exists());
@@ -852,8 +878,8 @@ mod tests {
 
     #[test]
     fn unknown_contents_foreign_hosts_and_symlinks_are_never_reclaimed() {
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
+        let root = private_root();
+        let outside = private_root();
         fs::write(outside.path().join("app.ron"), "important").unwrap();
         let foreign = abandoned(root.path(), Kind::State);
         fs::write(
@@ -890,7 +916,7 @@ mod tests {
 
     #[test]
     fn legacy_snapshots_require_dead_owners_and_private_directories() {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_root();
         let name = |pid| format!("rode-state-{pid}-1-0");
         assert!(dead(i32::MAX as u32));
         let stale = root.path().join(name(i32::MAX as u32));
@@ -915,7 +941,7 @@ mod tests {
 
     #[test]
     fn replaced_paths_and_invalid_leases_do_not_delete_other_data() {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_root();
         let owner = Directory::at(root.path(), Kind::State).unwrap();
         let path = owner.path().to_owned();
         let moved = root.path().join("moved");

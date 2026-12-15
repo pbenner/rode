@@ -428,8 +428,14 @@ mod tests {
     use super::*;
     use std::{
         fs,
-        os::unix::fs::{DirBuilderExt, symlink},
+        os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     };
+    fn private_root() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap()
+    }
     fn fixture(base: &Path, version: u8, age: Duration) -> PathBuf {
         let folder = base.join(format!("1.0.{version}/x86_64"));
         let key = format!("{version:x}").repeat(64);
@@ -464,7 +470,7 @@ mod tests {
     }
     #[test]
     fn retention_preserves_recent_and_live_images_and_reclaims_unused_versions() {
-        let base = tempfile::tempdir().unwrap();
+        let base = private_root();
         let old = fixture(base.path(), 1, UNUSED * 3);
         let active = fixture(base.path(), 2, UNUSED * 2);
         let newest = fixture(base.path(), 3, UNUSED / 2);
@@ -502,7 +508,7 @@ mod tests {
     }
     #[test]
     fn foreign_markers_unknown_files_and_symlinks_are_left_untouched() {
-        let base = tempfile::tempdir().unwrap();
+        let base = private_root();
         let unknown = fixture(base.path(), 1, UNUSED * 3);
         let linked = fixture(base.path(), 2, UNUSED * 3);
         let foreign = fixture(base.path(), 3, UNUSED * 3);
@@ -537,7 +543,7 @@ mod tests {
     }
     #[test]
     fn touching_a_reused_runtime_keeps_it_and_unmanaged_programs_are_unchanged() {
-        let base = tempfile::tempdir().unwrap();
+        let base = private_root();
         let reused = fixture(base.path(), 1, UNUSED * 3);
         fixture(base.path(), 2, Duration::ZERO);
         fixture(base.path(), 3, Duration::ZERO);
@@ -556,5 +562,21 @@ mod tests {
             .unwrap()
             .is_none()
         );
+    }
+
+    #[test]
+    fn nonprivate_cache_roots_are_rejected_without_removing_runtimes() {
+        let base = private_root();
+        let old = fixture(base.path(), 1, UNUSED * 3);
+        fixture(base.path(), 2, Duration::ZERO);
+        fixture(base.path(), 3, Duration::ZERO);
+        for mode in [0o750, 0o755, 0o777] {
+            fs::set_permissions(base.path(), fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                prune(base.path()).unwrap_err().to_string(),
+                "Unsafe runtime cache root"
+            );
+            assert!(old.exists());
+        }
     }
 }
