@@ -410,10 +410,12 @@ impl PdfView {
         } else {
             let loading = self.image.loading;
             let mut overlay = |ui: &mut egui::Ui, rect, response: &egui::Response| {
+                let scroll = self.text.begin_frame(ui);
                 if !loading {
                     self.text
                         .paint(ui, self.image_page, rect, response, self.source.format);
                 }
+                scroll
             };
             let response = self.image.pdf_ui(
                 ui,
@@ -564,6 +566,9 @@ impl PdfView {
             scroller = scroller.scroll_offset(self.offset).animated(false);
         }
         let mut output = scroller.show_viewport(ui, |ui, visible| {
+            if self.source.format.supports_text() {
+                self.text.begin_frame(ui);
+            }
             ui.set_min_size(self.layout.total);
             let mut document_response = ui.interact(
                 ui.min_rect(),

@@ -30,6 +30,8 @@ Drag across text to select it, double-click a word, then press **Ctrl+C** or cho
 **Copy** from the right-click menu. **Ctrl+A** selects the current page's text;
 the context menu also offers **Select page text**. Selection follows zoom, page
 rotation and crop geometry, in single-page, continuous and fullscreen reading.
+Keep the mouse button held while scrolling to extend a selection across pages.
+Holding the pointer near an edge scrolls automatically; release the button to stop.
 Use the middle mouse button to pan a zoomed page without changing the selection.
 
 Choose **Find** or press **Ctrl+F** to search the document. Matching text is

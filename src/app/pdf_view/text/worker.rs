@@ -9,6 +9,7 @@ pub(super) const MATCH_LIMIT: usize = 10_000;
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Request {
     pub visible: Vec<usize>,
+    pub selection: Option<[usize; 2]>,
     pub query: String,
     pub case_sensitive: bool,
     pub revision: u64,
@@ -140,6 +141,12 @@ fn run(
                 .visible
                 .iter()
                 .copied()
+                .chain(
+                    wanted
+                        .selection
+                        .into_iter()
+                        .flat_map(|[start, end]| start..=end),
+                )
                 .chain((1..=source.pages).filter(|_| {
                     wanted.search && !wanted.query.trim().is_empty() && !result.limited
                 }))

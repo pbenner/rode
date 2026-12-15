@@ -26,6 +26,7 @@ from ui_harness import (
     text,
     wait_for_project,
     wait_for_window,
+    window_geometry,
 )
 
 FIXTURE = Path(__file__).resolve().parent.parent / "tests/fixtures/pages.pdf"
@@ -57,6 +58,51 @@ def color(ui, name, kind):
     if kind == "blue":
         return rgb[2] > 180 and rgb[0] < 100
     return rgb[1] > 150 and rgb[0] < 100 and rgb[2] < 100
+
+
+def text_point(ui, page, *, end=False):
+    ui.control(f"pdf-text-ready:{page}")
+    name = f"pdf-text-bounds:{page}"
+    state = ui.layout(lambda state: any(b["name"] == name for b in state["buttons"]))
+    rect = next(b["rect"] for b in state["buttons"] if b["name"] == name)
+    origin = window_geometry(ui.window)[:2]
+    point = (rect[2] - 1 if end else rect[0] + 1, (rect[1] + rect[3]) * 0.5)
+    return tuple(
+        round(offset + logical * state["pixels_per_point"])
+        for offset, logical in zip(origin, point)
+    )
+
+
+def select_across_pages(ui, *, continuous):
+    first, last = (2, 1) if continuous else (1, 2)
+    start = text_point(ui, first, end=continuous)
+    point = (start[0] - 20 if continuous else start[0] + 20, start[1])
+    mouse_button(*start, 1, True)
+    try:
+        ui.move_pointer(*point)
+        if continuous:
+            state = ui.layout()
+            rect = next(b["rect"] for b in state["buttons"] if b["name"] == "pdf-text-viewport")
+            origin = window_geometry(ui.window)[:2]
+            point = tuple(
+                round(offset + logical * state["pixels_per_point"])
+                for offset, logical in zip(origin, ((rect[0] + rect[2]) * 0.5, rect[1] + 1))
+            )
+            ui.move_pointer(*point)
+        else:
+            # Wheel events must still scroll while the primary button selects.
+            for _ in range(12):
+                click(*point, button=5)
+        point = text_point(ui, last, end=not continuous)
+        ui.move_pointer(*point)
+        ui.control("pdf-selection-pages:1:2")
+    finally:
+        mouse_button(*point, 1, False)
+    key("c", ("Control_L",))
+    ui.wait(
+        lambda: ui.clipboard() == "RODE - Page One\nRODE - Page Two",
+        "Selection across PDF pages copied incomplete or reversed text",
+    )
 
 
 def run(remote=False):
@@ -111,16 +157,8 @@ def run(remote=False):
                     lambda: color(ui, label + "-first-page.png", "red"),
                     "First PDF page missing",
                 )
-                ui.control("pdf-text-ready:1")
-                bounds = next(
-                    b["rect"] for b in ui.layout()["buttons"] if b["name"] == "pdf-text-bounds:1"
-                )
-                scale = ui.layout()["pixels_per_point"]
-                start = (
-                    round((bounds[0] + 1) * scale),
-                    round((bounds[1] + bounds[3]) * 0.5 * scale),
-                )
-                end = (round((bounds[2] - 1) * scale), start[1])
+                start = text_point(ui, 1)
+                end = text_point(ui, 1, end=True)
                 mouse_button(*start, 1, True)
                 ui.move_pointer(*end)
                 ui.value("pdf-selection", "RODE - Page One")
@@ -129,6 +167,9 @@ def run(remote=False):
                 key("c", ("Control_L",))
                 ui.wait(lambda: ui.clipboard() == "RODE - Page One", "PDF text drag/copy failed")
                 screenshot(window, label + "-selection.png")
+                select_across_pages(ui, continuous=False)
+                key("Home")
+                ui.control("pdf-current-page:1")
                 key("f", ("Control_L",))
                 ui.control("pdf-find-input", focused=True)
                 ui.fill("pdf-find-input", "page")
@@ -253,6 +294,10 @@ def run(remote=False):
                     "Continuous PDF did not show adjacent rendered pages",
                 )
                 screenshot(window, label + "-continuous.png")
+                key("End")
+                ui.control("pdf-current-page:2")
+                select_across_pages(ui, continuous=True)
+                screenshot(window, label + "-continuous-selection.png")
                 ui.click("pdf-fullscreen-toggle")
                 ui.control("pdf-fullscreen")
                 ui.click("pdf-document")

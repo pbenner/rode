@@ -8,7 +8,7 @@ struct Hit {
     page: usize,
     range: [usize; 2],
 }
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Position {
     page: usize,
     byte: usize,
@@ -29,13 +29,19 @@ pub(super) struct State {
     jump: Option<usize>,
     selection: Option<(Position, Position)>,
     dragging: bool,
+    drag_target: Option<(f32, Position)>,
 }
 impl State {
+    fn stop_dragging(&mut self) {
+        self.dragging = false;
+        self.drag_target = None;
+    }
     pub fn stop_worker(&mut self) -> Option<std::thread::JoinHandle<()>> {
         self.submitted = None;
         self.active = None;
         self.reveal = None;
         self.selection = None;
+        self.stop_dragging();
         self.worker.take().and_then(worker::Worker::stop)
     }
     pub fn open(&mut self) {
@@ -206,6 +212,7 @@ impl State {
     fn select_match(&mut self, hit: Hit) {
         self.jump = Some(hit.page);
         self.selection = None;
+        self.stop_dragging();
         self.reveal = Some(hit.clone());
         self.active = Some(hit);
     }
@@ -231,6 +238,9 @@ impl State {
         }
         worker.request(worker::Request {
             visible,
+            selection: self
+                .selection
+                .map(|(a, b)| [a.page.min(b.page), a.page.max(b.page)]),
             query: self.query.clone(),
             case_sensitive: self.case_sensitive,
             revision: self.revision,
@@ -279,6 +289,7 @@ impl State {
         self.jump.take()
     }
     fn select_page(&mut self, page: usize) {
+        self.stop_dragging();
         if let Some(text) = self.page(page) {
             self.selection = Some((
                 Position { page, byte: 0 },
@@ -321,6 +332,34 @@ impl State {
         }
         Some(result)
     }
+    /// Once per canvas, route wheel input during a selection drag and scroll
+    /// near its edges. ScrollArea otherwise suppresses wheel input while a
+    /// widget owns the pointer. The returned motion also drives single-page turns.
+    pub fn begin_frame(&mut self, ui: &egui::Ui) -> Option<egui::Vec2> {
+        self.drag_target = None;
+        if !self.dragging || self.selection.is_none() || !ui.is_enabled() {
+            return None;
+        }
+        let scroll = ui.input_mut(|input| {
+            if !input.pointer.primary_down()
+                || input.pointer.button_pressed(egui::PointerButton::Primary)
+                || input.pointer.middle_down()
+            {
+                return None;
+            }
+            let point = input.pointer.interact_pos()?;
+            let mut scroll = edge_scroll(point, ui.clip_rect(), input.stable_dt);
+            if !input.modifiers.ctrl && !input.modifiers.command && !input.modifiers.alt {
+                scroll += std::mem::take(&mut input.smooth_scroll_delta);
+            }
+            Some(scroll)
+        })?;
+        if scroll != egui::Vec2::ZERO {
+            ui.scroll_with_delta_animation(scroll, egui::style::ScrollAnimation::none());
+            ui.ctx().request_repaint();
+        }
+        Some(scroll)
+    }
     /// Attach interaction to the existing canvas response, preserving one focus
     /// identity and preventing the scroll container from stealing selection drags.
     pub fn paint(
@@ -341,6 +380,12 @@ impl State {
             )
         };
         let nearest = |point: egui::Pos2| {
+            if point.y < rect.top() {
+                return 0;
+            }
+            if point.y > rect.bottom() {
+                return text.text.len();
+            }
             text.cells
                 .iter()
                 .min_by(|a, b| {
@@ -364,24 +409,40 @@ impl State {
         };
         let pointer = ui.ctx().input(|input| input.pointer.clone());
         if ui.is_enabled()
-            && (response.clicked() || response.drag_started_by(egui::PointerButton::Primary))
+            && ((pointer.button_pressed(egui::PointerButton::Primary)
+                && response.is_pointer_button_down_on())
+                || (!self.dragging
+                    && (response.clicked()
+                        || response.drag_started_by(egui::PointerButton::Primary))))
             && let Some(origin) = pointer.press_origin().or(response.interact_pointer_pos())
             && rect.contains(origin)
         {
             let byte = nearest(origin);
             self.selection = Some((Position { page, byte }, Position { page, byte }));
-            self.dragging = response.drag_started_by(egui::PointerButton::Primary);
+            self.dragging = pointer.primary_down();
+            if self.dragging {
+                ui.ctx().request_repaint();
+            }
         }
+        let drag_point = pointer
+            .interact_pos()
+            .map(|point| ui.clip_rect().clamp(point));
         if ui.is_enabled()
             && self.dragging
-            && let Some(point) = pointer.interact_pos()
-            && rect.contains(point)
-            && let Some((_, end)) = &mut self.selection
+            && let Some(point) = drag_point
+            && (pointer.primary_down() || pointer.button_released(egui::PointerButton::Primary))
+            && self
+                .drag_target
+                .is_none_or(|(distance, _)| rect.distance_sq_to_pos(point) < distance)
+            && self.selection.is_some()
         {
-            *end = Position {
-                page,
-                byte: nearest(point),
-            };
+            self.drag_target = Some((
+                rect.distance_sq_to_pos(point),
+                Position {
+                    page,
+                    byte: nearest(point),
+                },
+            ));
         }
         if response.double_clicked()
             && let Some(point) = pointer.interact_pos()
@@ -397,6 +458,7 @@ impl State {
                 .find(char::is_whitespace)
                 .map_or(text.text.len(), |i| byte + i);
             self.selection = Some((Position { page, byte: start }, Position { page, byte: end }));
+            self.stop_dragging();
         }
         if rect
             .intersect(ui.clip_rect())
@@ -463,6 +525,7 @@ impl State {
             }
         }
         ui_probe::button(ui, &format!("pdf-text-ready:{page}"), response);
+        ui_probe::region(ui, "pdf-text-viewport", response, || Some(ui.clip_rect()));
         ui_probe::region(ui, &format!("pdf-text-bounds:{page}"), response, || {
             text.cells.iter().map(&cell_rect).reduce(|a, b| a.union(b))
         });
@@ -478,6 +541,17 @@ impl State {
                 "pdf-selection",
                 response,
                 &text.text[a.byte.min(b.byte)..a.byte.max(b.byte)],
+            );
+        }
+        if let Some((a, b)) = self.selection {
+            ui_probe::button(
+                ui,
+                &format!(
+                    "pdf-selection-pages:{}:{}",
+                    a.page.min(b.page),
+                    a.page.max(b.page)
+                ),
+                response,
             );
         }
         response.context_menu(|ui| {
@@ -506,10 +580,33 @@ impl State {
         });
     }
     pub fn end_frame(&mut self, ctx: &egui::Context) {
+        // All visible pages contribute a hit before the endpoint is committed.
+        // A stationary pointer over a later page must not keep toggling it.
+        if let Some((_, next)) = self.drag_target.take()
+            && let Some((_, end)) = &mut self.selection
+            && *end != next
+        {
+            *end = next;
+            ctx.request_repaint();
+        }
         if !ctx.input(|input| input.pointer.primary_down()) {
-            self.dragging = false;
+            self.stop_dragging();
         }
     }
+}
+
+/// Pointer distance into the edge band controls speed; elapsed frame time
+/// keeps dragging equally fast at different refresh rates and bounds stalls.
+fn edge_scroll(point: egui::Pos2, viewport: egui::Rect, dt: f32) -> egui::Vec2 {
+    let axis = |position: f32, start: f32, end: f32| {
+        let band = 32_f32.min((end - start) * 0.25).max(1.);
+        ((start + band - position) / band).clamp(0., 1.)
+            - ((position - (end - band)) / band).clamp(0., 1.)
+    };
+    egui::vec2(
+        axis(point.x, viewport.left(), viewport.right()),
+        axis(point.y, viewport.top(), viewport.bottom()),
+    ) * (720. * dt.clamp(0., 0.05))
 }
 
 fn paint_range(
@@ -537,6 +634,163 @@ fn paint_range(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_survives_wheel_scrolling_and_auto_scrolls_until_release() {
+        let ctx = egui::Context::default();
+        let mut state = State {
+            worker: Some(worker::Worker::fixture(worker::Snapshot {
+                pages: ["One", "Two", "Three"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, text)| {
+                        (
+                            index + 1,
+                            Arc::new(pdf::PageText {
+                                text: text.into(),
+                                cells: vec![pdf::TextCell {
+                                    range: [0, text.len()],
+                                    rect: [0.1, 0.1, 0.3, 0.2],
+                                    direction: [1., 0.],
+                                }],
+                            }),
+                        )
+                    })
+                    .collect(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut time = 0.;
+        let mut frame = |state: &mut State, events| {
+            time += 1. / 60.;
+            let mut offset = egui::Vec2::ZERO;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(500., 300.),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        offset = egui::ScrollArea::both()
+                            .auto_shrink([false, false])
+                            .scroll_source(egui::scroll_area::ScrollSource {
+                                drag: false,
+                                ..Default::default()
+                            })
+                            .show(ui, |ui| {
+                                state.begin_frame(ui);
+                                ui.set_min_size(egui::vec2(450., 1050.));
+                                for page in 1..=3 {
+                                    let rect = egui::Rect::from_min_size(
+                                        ui.min_rect().min
+                                            + egui::vec2(0., (page - 1) as f32 * 350.),
+                                        egui::vec2(400., 300.),
+                                    );
+                                    if rect.intersects(ui.clip_rect()) {
+                                        let response = ui.interact(
+                                            rect,
+                                            egui::Id::new(page),
+                                            Sense::click_and_drag(),
+                                        );
+                                        state.paint(ui, page, rect, &response, pdf::Format::Pdf);
+                                    }
+                                }
+                            })
+                            .state
+                            .offset;
+                    });
+                },
+            );
+            state.end_frame(&ctx);
+            offset
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut state, vec![]);
+        let start = egui::pos2(50., 55.);
+        for _ in 0..2 {
+            frame(
+                &mut state,
+                vec![egui::Event::PointerMoved(start), button(start, true)],
+            );
+            frame(&mut state, vec![button(start, false)]);
+        }
+        assert_eq!(
+            state.selected_text().as_deref(),
+            Some("One"),
+            "Double-click must retain the whole word"
+        );
+        frame(
+            &mut state,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        assert!(
+            state.dragging,
+            "Pressing text must anchor selection before moving"
+        );
+        let end = egui::pos2(140., 55.);
+        frame(&mut state, vec![egui::Event::PointerMoved(end)]);
+        assert!(state.dragging);
+        let mut scrolled = frame(
+            &mut state,
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -350.),
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        for _ in 0..60 {
+            if state.selected_text().as_deref() == Some("One\nTwo") {
+                break;
+            }
+            scrolled = frame(&mut state, vec![]);
+        }
+        assert!(scrolled.y > 0., "Wheel input was lost during selection");
+        assert_eq!(state.selection.unwrap().0, Position { page: 1, byte: 0 });
+        assert_eq!(state.selected_text().as_deref(), Some("One\nTwo"));
+        let edge = egui::pos2(200., 291.);
+        let before = frame(&mut state, vec![egui::Event::PointerMoved(edge)]);
+        let mut after = before;
+        for _ in 0..40 {
+            after = frame(&mut state, vec![]);
+        }
+        assert!(
+            after.y > before.y,
+            "Holding the pointer at the edge did not scroll"
+        );
+        assert_eq!(state.selected_text().as_deref(), Some("One\nTwo\nThree"));
+        let released = frame(&mut state, vec![button(edge, false)]);
+        assert!(!state.dragging);
+        assert_eq!(
+            frame(&mut state, vec![]),
+            released,
+            "Releasing the button did not stop scrolling"
+        );
+    }
+
+    #[test]
+    fn edge_scrolling_has_bounded_speed_and_does_not_scroll_in_the_middle() {
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 300.));
+        assert_eq!(
+            edge_scroll(viewport.center(), viewport, 1.),
+            egui::Vec2::ZERO
+        );
+        let up = edge_scroll(egui::pos2(200., -100.), viewport, 1. / 60.);
+        let down = edge_scroll(egui::pos2(200., 400.), viewport, 1. / 60.);
+        assert!(up.y > 0. && down.y < 0.);
+        assert_eq!(up, -down);
+        assert!((edge_scroll(egui::pos2(200., -100.), viewport, 10.) - up * 3.).length() < 0.001);
+    }
 
     #[test]
     fn find_enter_confirms_ime_before_navigating_and_disabled_fields_keep_their_keys() {

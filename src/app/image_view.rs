@@ -7,14 +7,15 @@
 use super::*;
 use crate::images;
 
-/// Reader-owned paint and input overlay inside the image's scroll coordinates.
-type CanvasOverlay<'a> = &'a mut dyn FnMut(&mut egui::Ui, egui::Rect, &egui::Response);
+/// Reader-owned overlay; returns captured selection scroll for edge paging.
+type CanvasOverlay<'a> =
+    &'a mut dyn FnMut(&mut egui::Ui, egui::Rect, &egui::Response) -> Option<egui::Vec2>;
 
 /// Preview interaction flags returned to its owner, including unused edge-scroll
 /// movement for PDF page navigation; no reload is performed by the renderer.
 pub(super) struct ImageResponse {
     pub reload: bool,
-    /// Vertical wheel/trackpad movement left over at a page edge.
+    /// Vertical scroll request for edge paging, including selection autoscroll.
     pub edge_scroll: f32,
     pub hovered: bool,
     pub at_start: bool,
@@ -338,15 +339,16 @@ impl ImageView {
             if focus || response.clicked() || response.drag_started() {
                 response.request_focus();
             }
-            if let Some(overlay) = &mut overlay {
-                overlay(ui, image_rect, &response);
-            }
+            let selection_scroll = overlay
+                .as_mut()
+                .and_then(|overlay| overlay(ui, image_rect, &response));
             response.on_hover_text(format!(
                 "{:.0}% · {} × {} px",
                 zoom * 100.,
                 self.original[0],
                 self.original[1]
             ));
+            selection_scroll
         });
         if text_layer {
             middle_pan(ui, ctx, &mut output);
@@ -359,11 +361,14 @@ impl ImageView {
         }
         ImageResponse {
             reload: false,
-            hovered: ui.rect_contains_pointer(output.inner_rect),
+            hovered: output.inner.is_some() || ui.rect_contains_pointer(output.inner_rect),
             edge_scroll: if origin.is_some() {
                 0.
             } else {
-                ui.input(|input| input.smooth_scroll_delta.y)
+                output.inner.map_or_else(
+                    || ui.input(|input| input.smooth_scroll_delta.y),
+                    |delta| delta.y,
+                )
             },
             at_start: output.state.offset.y <= 0.5,
             at_end: output.state.offset.y
