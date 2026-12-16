@@ -146,6 +146,9 @@ impl EditorApp {
 
     /// Route global editor actions after honoring modal barriers and native terminal focus.
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.dialog == Dialog::SshAuthentication {
+            return;
+        }
         if self.pending.modal()
             || self.workbench_modal()
             || self.exit_pending()

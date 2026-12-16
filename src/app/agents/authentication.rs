@@ -13,13 +13,12 @@ pub(super) enum Choice {
 struct ApiKeyForm {
     launch: Launch,
     key: Zeroizing<String>,
+    composing: bool,
     ctx: egui::Context,
 }
 impl Drop for ApiKeyForm {
     fn drop(&mut self) {
-        self.ctx.data_mut(|data| {
-            data.remove::<egui::text_edit::TextEditState>(egui::Id::new("agent-api-key"))
-        });
+        layout::forget_credentials(&self.ctx, &["agent-api-key"]);
     }
 }
 
@@ -55,6 +54,7 @@ impl State {
             self.api_key = Some(ApiKeyForm {
                 launch,
                 key: Zeroizing::new(String::new()),
+                composing: false,
                 ctx: ctx.clone(),
             });
             return;
@@ -174,22 +174,15 @@ impl State {
         );
         crate::keyboard::target(ui, "Manage OpenAI API keys", &link);
         ui.label("API key");
-        let mut input = crate::text_edit::TextEdit::singleline(&mut *form.key)
-            .id(egui::Id::new("agent-api-key"))
-            .password(true)
-            .char_limit(4096)
+        let (input, enter) = layout::CredentialInput::new("agent-api-key", "OpenAI API key")
             .desired_width(ui.available_width().min(560.))
-            .show(ui);
-        input.state.clear_undoer();
-        input.state.store(ui.ctx(), input.response.id);
+            .show(ui, &mut form.key, &mut form.composing);
         if self.focus_terminal && ui.is_enabled() {
-            input.response.request_focus();
+            input.request_focus();
             self.focus_terminal = false;
         }
-        ui_probe::button(ui, "agent-api-key", &input.response);
-        crate::keyboard::field_target(ui, "OpenAI API key", &input.response);
         ui.add(egui::Label::new("The key is sent to Codex through private standard input. Codex stores it in its credential store on this project host; RODE does not save it in preferences or chat.").wrap());
-        let mut submit = false;
+        let mut submit = enter && !form.key.trim().is_empty();
         let mut cancel = false;
         ui.horizontal_wrapped(|ui| {
             let save = ui.add_enabled(
@@ -197,7 +190,7 @@ impl State {
                 crate::keyboard::Button::new("Use API key"),
             );
             ui_probe::button(ui, "agent-api-key-submit", &save);
-            submit = save.clicked();
+            submit |= save.clicked();
             let close = crate::keyboard::button(ui, "Cancel");
             ui_probe::button(ui, "agent-login-close", &close);
             cancel = close.clicked();

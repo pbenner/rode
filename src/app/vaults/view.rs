@@ -172,13 +172,14 @@ impl EditorApp {
             .show(ui, |ui| {
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.label("Password");
-                    let (password, enter) = password_field(
-                        ui,
-                        &mut self.vaults.form.password,
-                        "vault-password",
-                        "Password",
-                        &mut self.vaults.form.password_composing,
-                    );
+                    let (password, enter) =
+                        layout::CredentialInput::new("vault-password", "Password")
+                            .char_limit(1000)
+                            .show(
+                                ui,
+                                &mut self.vaults.form.password,
+                                &mut self.vaults.form.password_composing,
+                            );
                     submit_by_key |= enter;
                     if self.dialog_focus && !ui.is_sizing_pass() {
                         self.dialog_focus = false;
@@ -186,11 +187,14 @@ impl EditorApp {
                     }
                     if self.vaults.form.create {
                         ui.label("Confirm new password");
-                        let (_, enter) = password_field(
-                            ui,
-                            &mut self.vaults.form.confirmation,
+                        let (_, enter) = layout::CredentialInput::new(
                             "vault-confirmation",
                             "Confirm new password",
+                        )
+                        .char_limit(1000)
+                        .show(
+                            ui,
+                            &mut self.vaults.form.confirmation,
                             &mut self.vaults.form.confirmation_composing,
                         );
                         submit_by_key |= enter;

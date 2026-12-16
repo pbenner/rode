@@ -1,5 +1,7 @@
-//! Host-key policy and terminal authentication. Credentials never enter profiles or IPC.
+//! Host-key policy and authentication through desktop prompts or the login PTY.
+//! Responses stay transient and never enter profiles or multiplexed work requests.
 use super::*;
+pub(super) use crate::ssh::authentication::visible;
 use base64::Engine;
 use hmac::{Hmac, Mac};
 use russh::{
@@ -44,17 +46,12 @@ impl Drop for TerminalMode {
         }
     }
 }
-/// Strip terminal control characters except newline/tab and retain at most 8,192 characters.
-/// Use before displaying peer-controlled authentication/host text.
-pub(super) fn visible(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
-        .take(8192)
-        .collect()
-}
 async fn prompt(label: &str, echo: bool) -> Result<Zeroizing<String>> {
     let label = visible(label);
     tokio::task::spawn_blocking(move || {
+        if let Some(answer) = crate::ssh::authentication::request(&label, echo)? {
+            return Ok(answer);
+        }
         ensure!(
             unsafe { libc::isatty(0) } == 1,
             "SSH authentication requires the login terminal"
@@ -586,10 +583,22 @@ async fn keyboard_auth(session: &mut Session, config: &config::Config) -> Result
                 prompts,
             } => {
                 ensure!(prompts.len() <= 16, "Too many SSH authentication prompts");
-                eprintln!("{}\n{}", visible(&name), visible(&instructions));
+                let context = [visible(&name), visible(&instructions)]
+                    .into_iter()
+                    .filter(|value| !value.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if prompts.is_empty() {
+                    eprintln!("{context}");
+                }
                 let mut responses = vec![];
                 for item in prompts {
-                    responses.push(prompt(&item.prompt, item.echo).await?);
+                    let label = if context.is_empty() {
+                        item.prompt.to_string()
+                    } else {
+                        format!("{context}\n{}", item.prompt)
+                    };
+                    responses.push(prompt(&label, item.echo).await?);
                 }
                 response = session
                     .authenticate_keyboard_interactive_respond(

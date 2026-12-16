@@ -162,6 +162,7 @@ pub use documents::Document;
 enum Dialog {
     None,
     Connect,
+    SshAuthentication,
     Folder,
     Open,
     GitRepository,
@@ -232,6 +233,7 @@ pub struct EditorApp {
     models: model_servers::State,
     tunnels: tunnels::Tunnels,
     ssh_master: Option<Terminal>,
+    ssh_auth: connections::authentication::State,
     file_browser: file_browser::State,
     project_picker: project_dialog::State,
     project_bookmarks: project_bookmarks::State,
@@ -374,6 +376,7 @@ impl EditorApp {
             models: model_servers::State::load(storage, &mut warnings),
             tunnels: tunnels::Tunnels::load(storage, &mut warnings),
             ssh_master: None,
+            ssh_auth: Default::default(),
             file_browser: Default::default(),
             project_picker: Default::default(),
             project_bookmarks: Default::default(),

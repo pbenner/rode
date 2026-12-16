@@ -15,7 +15,7 @@ mod recovery_tests;
 mod lifecycle;
 use lifecycle::{Connection, LockPhase};
 mod form;
-use form::{Form, UnlockContext, password_field};
+use form::{Form, UnlockContext};
 mod locking;
 mod opening;
 mod ownership;

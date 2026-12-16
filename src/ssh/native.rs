@@ -168,7 +168,7 @@ pub(super) fn connected(socket: &Path) -> bool {
 
 /// Request scoped master shutdown and runtime-directory cleanup off the GUI thread.
 /// Endpoint capture is nonblocking; authentication and best-effort control writes run on a worker.
-pub(super) fn stop(socket: &Path) {
+pub(super) fn stop(socket: &Path, runtime: Arc<rode_host_core::temporary::Directory>) {
     // Capture the endpoint before Remote removes its name. Cleanup and token
     // authentication run off the GUI thread, including after a killed master.
     let stream = (|| -> std::io::Result<std::os::unix::net::UnixStream> {
@@ -179,11 +179,9 @@ pub(super) fn stop(socket: &Path) {
         stream.connect(&socket2::SockAddr::unix(socket)?)?;
         Ok(stream.into())
     })();
-    let directory = socket.parent().map(Path::to_owned);
+    let directory = runtime.path().to_owned();
     std::thread::spawn(move || {
-        let Some(directory) = directory else {
-            return;
-        };
+        let _runtime = runtime;
         let _cleanup = RuntimeDirectory(directory.clone());
         if let Ok(mut stream) = stream {
             if stream.set_nonblocking(false).is_err() {
@@ -631,6 +629,8 @@ mod profile_tests {
             tx.send(()).unwrap();
         });
         remote.cleanup();
+        remote.cleanup();
+        drop(remote);
         rx.recv_timeout(Duration::from_secs(3))
             .expect("The master did not receive Stop");
         peer.join().unwrap();

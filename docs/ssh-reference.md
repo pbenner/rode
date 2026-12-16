@@ -24,8 +24,9 @@ accepts new keys. Changed/revoked keys are rejected, including with
 key types are offered, the Rust client prefers already recorded types and still
 requires the selected key to match exactly.
 
-Passwords, passphrases and MFA are entered through the login terminal, not saved
-in profiles. User certificates need a matching identity file and adjacent
+Passwords, key passphrases and MFA open a transient **SSH authentication** dialog
+for either client. Secret responses are masked and never saved in profiles.
+User certificates need a matching identity file and adjacent
 `-cert.pub`, or an SSH agent. Each jump host verifies/authenticates independently.
 
 For remote Git using your desktop agent, set `ForwardAgent yes` for that host,

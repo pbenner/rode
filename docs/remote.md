@@ -7,8 +7,9 @@ project tools run where the project lives; credentials stay on their host.
 ## Connect and open a project
 
 1. Open **Connections** in the left rail and choose **Connect SSH…**.
-2. Enter a host or SSH alias and connect. If authentication needs input, open
-   **Terminal** to complete it.
+2. Enter a host or SSH alias and connect. If authentication needs input, RODE opens
+   **SSH authentication** automatically. Enter the response and press **Enter** or
+   **Continue**. **Cancel connection** or **Escape** stops the login.
 3. Choose **Open project folder**, browse the remote host and confirm **Open project**.
 4. Use **Explorer** for files and **Project tools** for Chat, Terminal and other tools.
 

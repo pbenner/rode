@@ -58,10 +58,12 @@ impl Kind {
                         || (name.starts_with(".rode-config-") && name.ends_with(".tmp"))
                 }
                 Self::Connection => {
-                    matches!(name, "ssh" | "profile.json")
-                        || name.strip_prefix(".tmp").is_some_and(|suffix| {
-                            suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_alphanumeric())
-                        })
+                    matches!(
+                        name,
+                        "ssh" | "profile.json" | "askpass" | "control.capability"
+                    ) || name.strip_prefix(".tmp").is_some_and(|suffix| {
+                        suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_alphanumeric())
+                    })
                 }
                 Self::Preview | Self::Undo | Self::RuntimeStage => false,
             }
@@ -367,7 +369,10 @@ fn remove(parent: &Dir, path: &Path, directory: &Dir, kind: Kind) -> Result<()> 
                 && (entry.file_type()?.is_file()
                     || (kind == Kind::Connection && name == "ssh" && {
                         directory.symlink_metadata(&name)?.mode() & libc::S_IFMT == libc::S_IFSOCK
-                    })),
+                    })
+                    || (kind == Kind::Connection
+                        && name == "askpass"
+                        && entry.file_type()?.is_symlink())),
             "Unknown temporary directory contents"
         );
         files.push(name);
@@ -726,12 +731,17 @@ mod tests {
         assert!(path.file_name().unwrap().len() <= 8);
         let listener = UnixListener::bind(path.join("ssh")).unwrap();
         fs::write(path.join("profile.json"), "{}").unwrap();
+        let image = root.path().join("keep-image");
+        fs::write(&image, "image").unwrap();
+        symlink(&image, path.join("askpass")).unwrap();
+        fs::write(path.join("control.capability"), "sealed memory reference").unwrap();
         assert_eq!(cleanup(root.path()).unwrap().retained, 1);
         drop(connection);
         assert!(path.exists());
         drop(listener);
         reclaimed(root.path(), &path);
         assert!(!path.exists());
+        assert_eq!(fs::read_to_string(image).unwrap(), "image");
     }
 
     #[test]

@@ -103,10 +103,11 @@ impl State {
         state.as_ref().unwrap().clone().map_err(anyhow::Error::msg)
     }
     /// Mark the native connection closed immediately and schedule child cleanup off the UI thread.
+    /// Return whether this caller owns teardown; later closes are idempotent.
     /// A pending startup is joined by the cleanup worker, not by the caller.
-    pub(crate) fn close(self: &Arc<Self>) {
+    pub(crate) fn close(self: &Arc<Self>) -> bool {
         if self.closed.swap(true, Ordering::AcqRel) {
-            return;
+            return false;
         }
         // Disconnect runs on the GUI thread. Startup may hold this mutex during a
         // slow SSH upload; neither that wait nor child reaping belongs in the UI.
@@ -118,6 +119,7 @@ impl State {
                 client.stop("SSH disconnected; pending writes may have completed. Reconcile the file revision before saving again.");
             }
         });
+        true
     }
 }
 

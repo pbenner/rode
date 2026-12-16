@@ -83,8 +83,28 @@ impl Terminal {
 
     /// Start the selected SSH client authentication master in a real local PTY.
     pub fn remote(ctx: &egui::Context, remote: &Remote) -> Result<Self> {
+        Self::remote_login(ctx, remote, None)
+    }
+
+    /// Start SSH with connection-scoped desktop prompts instead of terminal credential input.
+    pub fn remote_with_auth(
+        ctx: &egui::Context,
+        remote: &Remote,
+        authentication: &crate::ssh::authentication::Broker,
+    ) -> Result<Self> {
+        Self::remote_login(ctx, remote, Some(authentication))
+    }
+
+    fn remote_login(
+        ctx: &egui::Context,
+        remote: &Remote,
+        authentication: Option<&crate::ssh::authentication::Broker>,
+    ) -> Result<Self> {
         let mut command = CommandBuilder::new(remote.client_program());
         command.args(remote.master_args()?);
+        if let Some(authentication) = authentication {
+            authentication.configure(&mut command);
+        }
         Self::spawn(
             ctx,
             command,

@@ -19,15 +19,14 @@ struct Prompt {
     generation: u64,
     attempt: Attempt,
     entry: Credentials,
+    username_composing: bool,
+    password_composing: bool,
     ctx: egui::Context,
     error: String,
 }
 impl Drop for Prompt {
     fn drop(&mut self) {
-        for key in ["git-auth-username", "git-auth-password"] {
-            self.ctx
-                .data_mut(|data| data.remove::<egui::text_edit::TextEditState>(egui::Id::new(key)));
-        }
+        layout::forget_credentials(&self.ctx, &["git-auth-username", "git-auth-password"]);
     }
 }
 impl State {
@@ -68,6 +67,8 @@ impl State {
                     username: String::new(),
                     password: String::new(),
                 },
+                username_composing: false,
+                password_composing: false,
                 ctx: ctx.clone(),
                 error: String::new(),
             });
@@ -93,33 +94,21 @@ impl EditorApp {
                 ui.label("Credentials will be sent only to:");
                 ui.monospace(&prompt.entry.origin);
                 ui.label("Username");
-                let mut username = layout::text_input(ui, &mut prompt.entry.username)
-                    .id(egui::Id::new("git-auth-username"))
-                    .desired_width(f32::INFINITY)
-                    .char_limit(4096)
-                    .show(ui);
-                username.state.clear_undoer();
-                username.state.store(ctx, username.response.id);
-                ui_probe::button(ui, "git-auth-username", &username.response);
-                crate::keyboard::field_target(ui, "Git username", &username.response);
+                let (_, username_enter) = layout::CredentialInput::new("git-auth-username", "Git username")
+                    .masked(false)
+                    .show(ui, &mut prompt.entry.username, &mut prompt.username_composing);
                 ui.label("Password or access token");
-                let mut password = layout::text_input(ui, &mut prompt.entry.password)
-                    .id(egui::Id::new("git-auth-password"))
-                    .password(true)
-                    .desired_width(f32::INFINITY)
+                let (_, password_enter) = layout::CredentialInput::new("git-auth-password", "Git password or access token")
                     .char_limit(16384)
-                    .show(ui);
-                password.state.clear_undoer();
-                password.state.store(ctx, password.response.id);
-                ui_probe::button(ui, "git-auth-password", &password.response);
-                crate::keyboard::field_target(ui, "Git password or access token", &password.response);
+                    .show(ui, &mut prompt.entry.password, &mut prompt.password_composing);
                 ui.add(egui::Label::new("Used for this operation only. Rode does not save these values; credential stores are bypassed for the retry.").wrap());
                 if !prompt.error.is_empty() { ui.colored_label(palette.error, &prompt.error); }
                 ui.horizontal(|ui| {
-                    let button = ui.add_enabled(!self.workbench.git.git_busy && self.project_ready()
-                        && !prompt.entry.username.is_empty() && !prompt.entry.password.is_empty(), crate::keyboard::Button::new("Retry operation"));
+                    let ready = !self.workbench.git.git_busy && self.project_ready()
+                        && !prompt.entry.username.is_empty() && !prompt.entry.password.is_empty();
+                    let button = ui.add_enabled(ready, crate::keyboard::Button::new("Retry operation"));
                     ui_probe::button(ui, "git-auth-submit", &button);
-                    submit = button.clicked();
+                    submit = button.clicked() || (ready && (username_enter || password_enter));
                     let button = crate::keyboard::button(ui, "Cancel");
                     ui_probe::button(ui, "git-auth-cancel", &button);
                     cancel = button.clicked();

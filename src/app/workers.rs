@@ -442,6 +442,7 @@ impl EditorApp {
     /// Drain a bounded batch of worker results. Reject obsolete generations/tokens first,
     /// then apply domain-specific buffer/version checks before mutating visible state.
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_ssh_authentication(ctx);
         self.poll_host_tools(ctx);
         self.poll_extension_panels(ctx);
         if let Some(error) = self.connection_profiles.poll_reload() {

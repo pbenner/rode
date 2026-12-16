@@ -401,6 +401,7 @@ impl EditorApp {
     /// Release only this window's transport; remote objects held by old jobs stay invalid.
     pub(super) fn release_workspace_transport(&mut self) {
         self.workspace.cancel_connection();
+        self.clear_ssh_authentication();
         self.ssh_master = None;
         if let Some(remote) = self.workspace.release_transport() {
             remote.cleanup();

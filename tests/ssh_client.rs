@@ -129,6 +129,11 @@ impl server::Handler for Peer {
         Ok(
             if matches!(self.method, Method::Password) && password == "private-password" {
                 server::Auth::Accept
+            } else if matches!(self.method, Method::Password) {
+                server::Auth::Reject {
+                    proceed_with_methods: Some([MethodKind::Password].as_slice().into()),
+                    partial_success: false,
+                }
             } else {
                 server::Auth::reject()
             },
@@ -382,6 +387,131 @@ impl Drop for Fixture {
 struct Connection {
     remote: Remote,
     login: Option<Terminal>,
+}
+
+fn desktop_prompt(
+    broker: &rode::ssh::authentication::Broker,
+    login: &Terminal,
+) -> rode::ssh::authentication::Prompt {
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(prompt) = broker.poll() {
+            return prompt;
+        }
+        assert!(
+            Instant::now() < until && login.is_alive(),
+            "No desktop SSH challenge: {}",
+            login.contents()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn desktop_ssh_passwords_retry_without_terminal_input_on_both_backends() {
+    for backend in [Backend::Russh, Backend::OpenSsh] {
+        let fixture = Fixture::new(Method::Password);
+        let mut profile = fixture.profile("ask");
+        profile.backend = backend;
+        let remote = Remote::new(profile).unwrap();
+        let broker = rode::ssh::authentication::Broker::new(|| {}).unwrap();
+        let login = Terminal::remote_with_auth(&eframe::egui::Context::default(), &remote, &broker)
+            .unwrap();
+        let mut trust = desktop_prompt(&broker, &login);
+        assert!(
+            trust.label.contains("fingerprint") || trust.label.contains("authenticity"),
+            "{}",
+            trust.label
+        );
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+        trust.respond(Some(zeroize::Zeroizing::new("yes".into())));
+        let mut password = desktop_prompt(&broker, &login);
+        assert!(!password.echo && password.label.to_lowercase().contains("password"));
+        password.respond(Some(zeroize::Zeroizing::new("wrong-password".into())));
+        let mut retry = desktop_prompt(&broker, &login);
+        assert!(!retry.echo);
+        retry.respond(Some(zeroize::Zeroizing::new("private-password".into())));
+        let connection = Connection {
+            remote,
+            login: Some(login),
+        };
+        connection.ready();
+        assert!(!connection.text().contains("private-password"));
+        assert!(!connection.text().contains("wrong-password"));
+        assert!(
+            !std::fs::read_to_string(&connection.remote.profile.config)
+                .unwrap()
+                .contains("private-password")
+        );
+    }
+}
+
+#[test]
+fn desktop_ssh_mfa_and_encrypted_keys_use_the_same_prompt_on_both_backends() {
+    for backend in [Backend::Russh, Backend::OpenSsh] {
+        for method in [Method::Interactive, Method::Key] {
+            let fixture = Fixture::new(method);
+            fixture.trust(&fixture.key);
+            let mut profile = fixture.profile("yes");
+            profile.backend = backend;
+            let answer = match method {
+                Method::Interactive => "654321",
+                Method::Key => {
+                    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+                        .unwrap()
+                        .encrypt(&mut rand::rng(), "fixture-key-passphrase")
+                        .unwrap();
+                    let path = fixture.root.path().join("encrypted-key");
+                    key.write_openssh_file(&path, Default::default()).unwrap();
+                    profile.identity = path.to_string_lossy().into();
+                    "fixture-key-passphrase"
+                }
+                _ => unreachable!(),
+            };
+            let remote = Remote::new(profile).unwrap();
+            let broker = rode::ssh::authentication::Broker::new(|| {}).unwrap();
+            let login =
+                Terminal::remote_with_auth(&eframe::egui::Context::default(), &remote, &broker)
+                    .unwrap();
+            let mut prompt = desktop_prompt(&broker, &login);
+            assert!(!prompt.echo);
+            prompt.respond(Some(zeroize::Zeroizing::new(answer.into())));
+            let connection = Connection {
+                remote,
+                login: Some(login),
+            };
+            connection.ready();
+            assert!(!connection.text().contains(answer));
+        }
+    }
+}
+
+#[test]
+fn cancelling_desktop_ssh_authentication_does_not_authenticate_on_either_backend() {
+    for backend in [Backend::Russh, Backend::OpenSsh] {
+        let fixture = Fixture::new(Method::Password);
+        fixture.trust(&fixture.key);
+        let mut profile = fixture.profile("yes");
+        profile.backend = backend;
+        let remote = Remote::new(profile).unwrap();
+        let broker = rode::ssh::authentication::Broker::new(|| {}).unwrap();
+        let login = Terminal::remote_with_auth(&eframe::egui::Context::default(), &remote, &broker)
+            .unwrap();
+        let mut prompt = desktop_prompt(&broker, &login);
+        prompt.respond(None);
+        // The owning desktop ends its broker when the connection is cancelled.
+        drop(broker);
+        let until = Instant::now() + Duration::from_secs(15);
+        while login.is_alive() {
+            assert!(
+                Instant::now() < until,
+                "Cancelled SSH login stayed alive: {}",
+                login.contents()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!remote.connected());
+    }
 }
 impl Connection {
     fn new(profile: Profile) -> Self {

@@ -7,6 +7,7 @@
 //! host/project after preparation; recovery metadata alone never authorizes a save.
 use super::*;
 
+pub(super) mod authentication;
 mod view;
 
 impl EditorApp {
@@ -40,12 +41,21 @@ impl EditorApp {
             profile.root.clone(),
             profile.sandbox.clone(),
         );
-        match Terminal::remote(ctx, &remote) {
+        let authentication_ctx = ctx.clone();
+        let login = ssh::authentication::Broker::new(move || {
+            authentication_ctx.request_repaint_of(egui::ViewportId::ROOT);
+        })
+        .and_then(|authentication| {
+            let terminal = Terminal::remote_with_auth(ctx, &remote, &authentication)?;
+            self.ssh_auth.broker = Some(authentication);
+            Ok(terminal)
+        });
+        match login {
             Ok(terminal) => {
                 let alive = terminal.alive.clone();
                 self.ssh_master = Some(terminal);
                 self.show_terminal = true;
-                self.status = "Connecting · open Terminal for authentication prompts".into();
+                self.status = "Connecting via SSH…".into();
                 let cancel = self.workspace.begin_connection();
                 let replies = self.workers.workspace(ctx);
                 let vault_work = self.vaults.work();
@@ -101,6 +111,7 @@ impl EditorApp {
 
     /// A successful transport still needs guarded host-policy preparation before file access.
     pub(super) fn connection_completed(&mut self, result: Result<(), String>, ctx: &egui::Context) {
+        self.clear_ssh_authentication();
         match result {
             Ok(()) => {
                 if let Some((root, options)) = self.workspace.connected() {

@@ -13,6 +13,19 @@ fn main() -> eframe::Result {
         std::process::exit(1);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(unix)]
+    let askpass_alias = std::env::args_os().next().is_some_and(|program| {
+        std::path::Path::new(&program).file_name() == Some(std::ffi::OsStr::new("askpass"))
+    });
+    #[cfg(unix)]
+    if askpass_alias || args.first().is_some_and(|arg| arg == "--ssh-askpass") {
+        let question = if askpass_alias { &args[..] } else { &args[1..] };
+        if let Err(error) = rode::ssh::authentication::askpass(question) {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.len() == 2
         && matches!(
             args[0].as_str(),

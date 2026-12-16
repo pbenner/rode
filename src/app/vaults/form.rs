@@ -31,28 +31,6 @@ impl Form {
     }
 }
 
-pub(super) fn password_field(
-    ui: &mut egui::Ui,
-    value: &mut String,
-    name: &str,
-    label: &str,
-    composing: &mut bool,
-) -> (egui::Response, bool) {
-    let id = egui::Id::new(name);
-    let submit = crate::keyboard::text_submit(ui, id, false, composing);
-    let mut output = crate::text_edit::TextEdit::singleline(value)
-        .id(id)
-        .password(true)
-        .char_limit(1000)
-        .desired_width(f32::INFINITY)
-        .show(ui);
-    crate::keyboard::field_target(ui, label, &output.response);
-    ui_probe::button(ui, name, &output.response);
-    output.state.clear_undoer();
-    output.state.store(ui.ctx(), output.response.id);
-    (output.response, submit)
-}
-
 impl State {
     /// Present reconnect recovery guidance without rebinding files or assuming that the encrypted
     /// mount has been recovered.

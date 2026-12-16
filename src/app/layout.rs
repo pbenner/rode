@@ -9,6 +9,9 @@ pub(super) use crate::theme::{
 };
 use eframe::egui::{self, Align, Layout, RichText};
 
+mod credentials;
+pub(super) use credentials::{CredentialInput, forget_credentials};
+
 pub(super) mod resize;
 
 #[cfg(test)]

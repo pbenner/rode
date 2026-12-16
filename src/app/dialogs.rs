@@ -114,7 +114,10 @@ impl EditorApp {
                     720.
                 } else if self.dialog == Dialog::Encrypted {
                     620.
-                } else if self.dialog == Dialog::UnlockEncrypted {
+                } else if matches!(
+                    self.dialog,
+                    Dialog::UnlockEncrypted | Dialog::SshAuthentication
+                ) {
                     480.
                 } else if self.dialog == Dialog::Connect {
                     500.
@@ -129,6 +132,7 @@ impl EditorApp {
                             | Dialog::SharedFolder
                             | Dialog::Encrypted
                             | Dialog::UnlockEncrypted
+                            | Dialog::SshAuthentication
                             | Dialog::Tunnels
                             | Dialog::NewTunnel
                             | Dialog::Connect
@@ -158,6 +162,10 @@ impl EditorApp {
             && !(self.dialog == Dialog::TerminalExit && self.exit_pending())
             && !self.vaults.locking()
         {
+            if self.dialog == Dialog::SshAuthentication {
+                self.cancel_ssh_authentication(ctx);
+                return;
+            }
             if self.dialog != Dialog::Folder || !self.project_picker.finish_mount_choice() {
                 self.dialog = Dialog::None;
             } else {
@@ -186,6 +194,7 @@ impl EditorApp {
             Dialog::SharedFolder => self.shared_folder_picker(ui, ctx),
             Dialog::Tunnels | Dialog::NewTunnel => self.tunnels_dialog(ui, ctx),
             Dialog::Connect => self.connect_dialog(ui, ctx),
+            Dialog::SshAuthentication => self.ssh_authentication_dialog(ui, ctx),
             Dialog::Extensions => self.extensions_dialog(ui, ctx),
             Dialog::Explorer => self.explorer_dialog(ui, ctx),
             Dialog::TransferFiles => self.transfer_file_dialog(ui, ctx),

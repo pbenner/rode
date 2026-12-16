@@ -10,8 +10,9 @@
 //! The embedded russh client is the default; OpenSSH remains an explicit option
 //! for configurations requiring its complete compatibility surface.
 //! A separate master lets file/tool channels share that authenticated identity
-//! without tying it to the lifetime of a project shell or collecting credentials
-//! in the editor. The native backend deploys a verified headless helper sharing
+//! without tying it to the lifetime of a project shell. Desktop prompts use a
+//! separate, transient authentication channel; work channels cannot request credentials.
+//! The native backend deploys a verified headless helper sharing
 //! local Rust services. It installs no remote GUI and opens no application listener.
 //!
 //! Slave channels disable fresh-login fallback. Otherwise a master disappearing
@@ -27,6 +28,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// Transient desktop prompts shared by both SSH backends.
+#[cfg(unix)]
+pub mod authentication;
 mod connection;
 mod host;
 pub(crate) use connection::ConnectionId;
@@ -307,33 +311,37 @@ pub fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
+fn client_executable() -> PathBuf {
+    if let Some(executable) = std::env::var_os("RODE_TEST_SSH_CLIENT") {
+        return executable.into();
+    }
+    let executable =
+        rode_session::current_executable().unwrap_or_else(|_| PathBuf::from("/proc/self/exe"));
+    // Cargo test harnesses cannot dispatch internal CLI flags. Cargo builds the
+    // actual desktop alongside integration tests; never search PATH for it.
+    if let Some(directory) = executable.parent()
+        && directory.file_name().is_some_and(|name| name == "deps")
+        && executable
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.rsplit_once('-'))
+            .is_some_and(|(_, hash)| {
+                hash.len() == 16 && hash.bytes().all(|c| c.is_ascii_hexdigit())
+            })
+        && let Some(parent) = directory.parent()
+    {
+        return parent.join("rode");
+    }
+    executable
+}
+
 impl Remote {
     /// Executable for connection and channel subprocesses, without PATH lookup in Rust mode.
     pub fn client_program(&self) -> PathBuf {
         if self.profile.backend == Backend::OpenSsh {
             return "ssh".into();
         }
-        if let Some(executable) = std::env::var_os("RODE_TEST_SSH_CLIENT") {
-            return executable.into();
-        }
-        let executable =
-            rode_session::current_executable().unwrap_or_else(|_| PathBuf::from("/proc/self/exe"));
-        // Cargo test harnesses cannot dispatch internal CLI flags. Cargo builds the
-        // actual desktop alongside integration tests; never search PATH for it.
-        if let Some(directory) = executable.parent()
-            && directory.file_name().is_some_and(|name| name == "deps")
-            && executable
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.rsplit_once('-'))
-                .is_some_and(|(_, hash)| {
-                    hash.len() == 16 && hash.bytes().all(|c| c.is_ascii_hexdigit())
-                })
-            && let Some(parent) = directory.parent()
-        {
-            return parent.join("rode");
-        }
-        executable
+        client_executable()
     }
 
     /// Start a noninteractive channel on this connection, never a new login.
@@ -568,13 +576,20 @@ impl Remote {
     }
     /// Close only this connection's master and remove its private socket directory.
     pub fn cleanup(&self) {
-        self.native.close();
+        if !self.native.close() {
+            return;
+        }
         #[cfg(unix)]
         if self.profile.backend == Backend::Russh {
-            native::stop(&self.socket);
+            native::stop(&self.socket, self.runtime.clone());
         }
         let _ = std::fs::remove_file(self.runtime.path().join("ssh"));
         let _ = std::fs::remove_file(self.runtime.path().join("profile.json"));
+        // The native shutdown worker still needs its authentication capability.
+        // Its retained directory guard reclaims these files after Stop is sent.
+        if self.profile.backend == Backend::Russh {
+            return;
+        }
         self.runtime.cleanup();
     }
     /// Run a cancellable LaTeX coordinator over the existing master and actual project policy.
