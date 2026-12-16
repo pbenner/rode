@@ -2,17 +2,19 @@
 use crate::app::math;
 use crate::theme;
 use eframe::egui::{self, FontId, Stroke, TextFormat, text::LayoutJob};
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::{ops::Range, sync::Arc};
 
 mod formulas;
+mod pictures;
 mod tables;
 
-/// One selectable buffer with native formula artwork at stable character positions.
+/// One selectable buffer with native formula and image artwork at stable character positions.
 pub(super) struct MessageLayout {
     pub job: LayoutJob,
     formulas: Vec<PlacedFormula>,
     tables: Vec<tables::Table>,
+    pictures: Vec<pictures::Picture>,
 }
 
 struct PlacedFormula {
@@ -39,10 +41,11 @@ impl MessageLayout {
         tables::galley(ui, &self.job, &self.tables, width, prose_offset)
     }
 
-    /// Expand formula placeholders back to their original TeX for clipboard use.
+    /// Expand artwork placeholders back to portable TeX and image links for clipboard use.
     pub fn copy(&self, range: Range<usize>) -> String {
         let mut out = String::new();
         let mut formulas = self.formulas.iter().peekable();
+        let mut pictures = self.pictures.iter().peekable();
         for (i, ch) in self.job.text.chars().enumerate().take(range.end) {
             if formulas
                 .peek()
@@ -51,6 +54,14 @@ impl MessageLayout {
                 let formula = formulas.next().unwrap();
                 if i >= range.start {
                     out.push_str(&formula.source);
+                }
+            } else if pictures
+                .peek()
+                .is_some_and(|picture| picture.character == i)
+            {
+                let picture = pictures.next().unwrap();
+                if i >= range.start {
+                    out.push_str(&picture.source);
                 }
             } else if i >= range.start {
                 out.push(ch);
@@ -69,16 +80,11 @@ impl MessageLayout {
         for table in &self.tables {
             table.paint(ui, output, palette);
         }
+        for picture in &self.pictures {
+            picture.paint(ui, output, palette);
+        }
         for formula in &self.formulas {
-            let cursor = output.galley.pos_from_cursor(egui::text::CCursor {
-                index: formula.character,
-                prefer_next_row: true,
-            });
-            let rect = egui::Rect::from_min_size(
-                output.galley_pos
-                    + egui::vec2(cursor.left(), cursor.center().y - formula.size.y / 2.),
-                formula.size,
-            );
+            let rect = artwork_rect(output, formula.character, formula.size);
             if !ui.is_rect_visible(rect) {
                 continue;
             }
@@ -97,6 +103,32 @@ impl MessageLayout {
             }
         }
     }
+
+    pub fn interact(
+        &self,
+        ui: &mut egui::Ui,
+        output: &egui::text_edit::TextEditOutput,
+        images: &mut super::images::State,
+    ) {
+        for picture in &self.pictures {
+            picture.interact(ui, output, images);
+        }
+    }
+}
+
+fn artwork_rect(
+    output: &egui::text_edit::TextEditOutput,
+    character: usize,
+    size: egui::Vec2,
+) -> egui::Rect {
+    let cursor = output.galley.pos_from_cursor(egui::text::CCursor {
+        index: character,
+        prefer_next_row: true,
+    });
+    egui::Rect::from_min_size(
+        output.galley_pos + egui::vec2(cursor.left(), cursor.center().y - size.y / 2.),
+        size,
+    )
 }
 
 struct Layout {
@@ -112,6 +144,7 @@ struct Layout {
     tables: Vec<tables::Table>,
     characters: usize,
     formulas: Vec<PlacedFormula>,
+    pictures: Vec<pictures::Picture>,
 }
 
 impl Layout {
@@ -144,6 +177,22 @@ impl Layout {
         self.gap = self.gap.max(lines);
     }
 
+    /// A transparent space reserves native text geometry for selectable artwork.
+    fn artwork_slot(&mut self, ui: &egui::Ui, width: f32, height: f32) -> usize {
+        self.flush_gap();
+        let previous = self.format.clone();
+        let space = ui.fonts_mut(|fonts| fonts.glyph_width(&FontId::monospace(100.), '\u{a0}'));
+        self.format = TextFormat {
+            font_id: FontId::monospace(width.max(1.) * 100. / space.max(1.)),
+            line_height: Some(height),
+            color: egui::Color32::TRANSPARENT,
+            ..Default::default()
+        };
+        self.append("\u{a0}");
+        self.format = previous;
+        self.characters - 1
+    }
+
     fn formula(&mut self, ui: &egui::Ui, formula: &formulas::Formula) {
         let width = ui
             .available_width()
@@ -171,25 +220,13 @@ impl Layout {
         if block {
             self.separate(2);
         }
-        self.flush_gap();
-        let previous = self.format.clone();
-        // A nonbreaking space has no rasterised glyph. Its advance reserves the
-        // formula width while explicit line height keeps tall fractions/matrices clear.
-        let space = ui.fonts_mut(|fonts| fonts.glyph_width(&FontId::monospace(100.), '\u{a0}'));
-        self.format = TextFormat {
-            font_id: FontId::monospace(dimensions.x.max(1.) * 100. / space.max(1.)),
-            line_height: Some(dimensions.y.max(size) + 2.),
-            color: egui::Color32::TRANSPARENT,
-            ..Default::default()
-        };
-        self.append("\u{a0}");
+        let character = self.artwork_slot(ui, dimensions.x, dimensions.y.max(size) + 2.);
         self.formulas.push(PlacedFormula {
-            character: self.characters - 1,
+            character,
             source: formula.source.clone(),
             size: dimensions,
             artwork,
         });
-        self.format = previous;
         if block {
             self.separate(2);
         }
@@ -198,7 +235,17 @@ impl Layout {
 
 /// Convert supported Markdown events into one themed selectable text layout,
 /// including nested emphasis, lists, tables, links and inline/fenced code.
+#[cfg(test)]
 pub(super) fn layout(ui: &egui::Ui, text: &str, palette: theme::Palette) -> MessageLayout {
+    layout_with_images(ui, text, palette, None)
+}
+
+pub(super) fn layout_with_images(
+    ui: &egui::Ui,
+    text: &str,
+    palette: theme::Palette,
+    mut images: Option<&mut super::images::State>,
+) -> MessageLayout {
     let body = egui::TextStyle::Body.resolve(ui.style());
     let mut out = Layout {
         job: LayoutJob::default(),
@@ -217,12 +264,47 @@ pub(super) fn layout(ui: &egui::Ui, text: &str, palette: theme::Palette) -> Mess
         tables: vec![],
         characters: 0,
         formulas: vec![],
+        pictures: vec![],
     };
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     let prepared = formulas::prepare(text, options);
-    for (event, range) in Parser::new_ext(&prepared.text, options).into_offset_iter() {
+    let mut events = Parser::new_ext(&prepared.text, options).into_offset_iter();
+    while let Some((event, mut range)) = events.next() {
         match event {
+            Event::Start(Tag::Image {
+                dest_url,
+                title,
+                link_type,
+                ..
+            }) => {
+                let mut alt = String::new();
+                let mut depth = 1;
+                for (event, span) in events.by_ref() {
+                    match event {
+                        Event::Text(text) | Event::Code(text) => alt.push_str(&text),
+                        Event::Start(Tag::Image { .. }) => depth += 1,
+                        Event::End(TagEnd::Image) => {
+                            depth -= 1;
+                            if depth == 0 {
+                                range.end = range.end.max(span.end);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(images) = images.as_deref_mut() {
+                    let source = if link_type == LinkType::Inline {
+                        prepared.text[range].to_owned()
+                    } else {
+                        pictures::reference_source(&alt, &dest_url, &title)
+                    };
+                    out.picture(ui, images, &dest_url, alt, source);
+                } else {
+                    out.append(&alt);
+                }
+            }
             Event::Start(tag) => {
                 out.styles.push(out.format.clone());
                 match tag {
@@ -392,6 +474,7 @@ pub(super) fn layout(ui: &egui::Ui, text: &str, palette: theme::Palette) -> Mess
         job: out.job,
         formulas: out.formulas,
         tables: out.tables,
+        pictures: out.pictures,
     }
 }
 

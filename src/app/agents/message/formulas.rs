@@ -105,8 +105,12 @@ pub(super) fn prepare(source: &str, options: Options) -> Prepared {
     let mut offsets = HashMap::new();
     let mut guards = HashSet::new();
     let mut cursor = 0;
+    let mut protected = protected.iter().peekable();
     for (Range { start, end }, display) in spans {
-        if start < cursor {
+        while protected.peek().is_some_and(|range| range.end <= start) {
+            protected.next();
+        }
+        if start < cursor || protected.peek().is_some_and(|range| range.contains(&start)) {
             continue;
         }
         text.push_str(&source[cursor..start]);

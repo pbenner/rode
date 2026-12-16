@@ -32,23 +32,42 @@ fn wait(client: &mut Client, check: impl Fn(&Client) -> bool) {
         }
         assert!(
             client.error.is_empty(),
-            "{}\n{}",
+            "{}\n{}\n{}",
             client.error,
-            client.output
+            client.output,
+            terminal_diagnostics(client)
         );
         assert!(
             Instant::now() < deadline,
-            "Timed out: {}; phase={:?}, frames={}, scopes={}, variable sets={}, watches={:?}\n{}",
+            "Timed out: {}; phase={:?}, frames={}, scopes={}, variable sets={}, watches={:?}\n{}\n{}",
             client.status,
             client.phase,
             client.frames.len(),
             client.scopes.len(),
             client.variables.len(),
             client.watch_values,
-            client.output
+            client.output,
+            terminal_diagnostics(client)
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+fn terminal_diagnostics(client: &Client) -> String {
+    let mut chunks: Vec<_> = client
+        .terminal_events
+        .iter()
+        .rev()
+        .filter_map(|event| {
+            if let Event::Data { data, .. } = event {
+                STANDARD.decode(data).ok()
+            } else {
+                None
+            }
+        })
+        .take(8)
+        .collect();
+    chunks.reverse();
+    String::from_utf8_lossy(&chunks.concat()).into_owned()
 }
 fn make(root: &Path, peer: bool, isolated: bool, python: String, settings: Settings) -> Client {
     let mut options = sandbox::Options {

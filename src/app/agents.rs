@@ -25,6 +25,7 @@ mod controls;
 mod footer;
 mod header;
 mod history;
+mod images;
 mod message;
 mod prompt_recall;
 mod questions;
@@ -50,6 +51,7 @@ pub(super) struct Agents {
     composer: composer::State,
     queue: queue::Queue,
     pub(super) files: attachments::State,
+    pub(super) images: images::State,
     clipboard: clipboard::State,
     arguments: String,
     argument_error: String,
@@ -107,6 +109,7 @@ impl Agents {
             composer: composer::State::default(),
             queue: queue::Queue::default(),
             files: attachments::State::default(),
+            images: images::State::default(),
             clipboard: Default::default(),
             arguments: "[]".into(),
             argument_error: String::new(),
@@ -236,6 +239,7 @@ impl Agents {
     /// Flush queued edits before dropping presentation state; retain a retiring chat
     /// while startup or lifetime work still requires acknowledgement.
     fn release_chat(&mut self) {
+        self.images.clear();
         self.flush_queue();
         self.composer.clear_history();
         self.prompt_reader = None;
@@ -430,6 +434,16 @@ impl EditorApp {
         ) else {
             return;
         };
+        for (token, path) in actions.images {
+            self.dispatch(
+                Request::ReadImage { path: path.clone() },
+                Job::AgentImage { token, path },
+                ctx,
+            );
+        }
+        if let Some(path) = actions.open_image {
+            self.open_file(path, ctx);
+        }
         if actions.model_servers {
             self.reveal_panel(Panel::Models, ctx);
         }
@@ -523,13 +537,24 @@ impl EditorApp {
 }
 
 /// Use one immutable text buffer so selection can span prose and fenced code.
+#[cfg(test)]
 fn render_message(
     ui: &mut egui::Ui,
     text: &str,
     palette: theme::Palette,
     copy_response: bool,
 ) -> egui::text_edit::TextEditOutput {
-    let layout = message::layout(ui, text, palette);
+    render_message_images(ui, text, palette, copy_response, None)
+}
+
+fn render_message_images(
+    ui: &mut egui::Ui,
+    text: &str,
+    palette: theme::Palette,
+    copy_response: bool,
+    mut images: Option<&mut images::State>,
+) -> egui::text_edit::TextEditOutput {
+    let layout = message::layout_with_images(ui, text, palette, images.as_deref_mut());
     // A parent can request more width than the visible transcript, especially
     // during resizing. Wrap to the visible edge rather than that larger layout.
     let visible_width = ui
@@ -540,7 +565,7 @@ fn render_message(
     let viewport =
         egui::Rect::from_min_size(ui.next_widget_position(), egui::vec2(visible_width, 0.));
     let render = |ui: &mut egui::Ui| {
-        render_message_layout(ui, &layout, palette, copy_response, viewport, id)
+        render_message_layout(ui, &layout, palette, copy_response, viewport, id, images)
     };
     if layout.has_tables() {
         egui::ScrollArea::horizontal()
@@ -562,6 +587,7 @@ fn render_message_layout(
     copy_response: bool,
     viewport: egui::Rect,
     id: egui::Id,
+    images: Option<&mut images::State>,
 ) -> egui::text_edit::TextEditOutput {
     let job = &layout.job;
     let visible_width = viewport.width();
@@ -639,6 +665,9 @@ fn render_message_layout(
             ui.close();
         }
     });
+    if let Some(images) = images {
+        layout.interact(ui, &output, images);
+    }
     output
 }
 

@@ -112,6 +112,12 @@ impl EditorApp {
                     || (self.workspace.is_none() && self.workspace.preparing())))
         {
             match &job {
+                Job::AgentImage { token, path } => self.agents.images.complete(
+                    *token,
+                    path,
+                    Err("Wait for the project environment to be ready.".into()),
+                    ctx,
+                ),
                 Job::AgentAttachment { token, .. } => self.agents.files.finish(
                     *token,
                     Err("Wait for the project environment to be ready.".into()),
@@ -182,7 +188,13 @@ impl EditorApp {
         } else {
             self.pdf_cancel.clone()
         };
-        let texture_limit = ctx.input(|i| i.max_texture_side);
+        let texture_limit =
+            ctx.input(|i| i.max_texture_side)
+                .min(if matches!(job, Job::AgentImage { .. }) {
+                    1024
+                } else {
+                    usize::MAX
+                });
         let pdf_page = if let Job::Reload { id, .. } = &job {
             self.documents
                 .iter()

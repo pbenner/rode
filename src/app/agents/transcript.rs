@@ -32,6 +32,7 @@ pub(super) fn show(
     busy: bool,
     keep_completed: bool,
     palette: theme::Palette,
+    images: &mut images::State,
 ) {
     let mut index = 0;
     while let Some(message) = messages.get(index) {
@@ -50,13 +51,13 @@ pub(super) fn show(
             .id_salt(("completed-activity", &message.id))
             .show(ui, |ui| {
                 for message in messages.range(first..index) {
-                    show_message(ui, message, palette);
+                    show_message(ui, message, palette, images);
                 }
             });
             ui_probe::button(ui, "agent-completed-activity", &header.header_response);
             ui.add_space(5.);
         } else {
-            show_message(ui, message, palette);
+            show_message(ui, message, palette, images);
             index += 1;
         }
     }
@@ -65,7 +66,13 @@ pub(super) fn show(
 /// Share speaker/tool styling, selectable output and copy actions between
 /// grouped and standalone rows. Scope child controls by message ID rather than
 /// a changing row index or tool label.
-fn show_message(ui: &mut egui::Ui, message: &Message, palette: theme::Palette) {
+fn show_message(
+    ui: &mut egui::Ui,
+    message: &Message,
+    palette: theme::Palette,
+    images: &mut images::State,
+) {
+    images.message(&message.id);
     ui.push_id(&message.id, |ui| {
         if message.role == Role::Tool {
             crate::keyboard::CollapsingHeader::new(
@@ -120,7 +127,13 @@ fn show_message(ui: &mut egui::Ui, message: &Message, palette: theme::Palette) {
                             }
                         })
                         .inner;
-                    let output = render_message(ui, &message.text, palette, copy);
+                    let output = render_message_images(
+                        ui,
+                        &message.text,
+                        palette,
+                        copy,
+                        (message.role == Role::Assistant).then_some(images),
+                    );
                     if message.role == Role::Assistant && message.text.len() <= 64 * 1024 {
                         ui_probe::value(ui, "agent-response", &output.response, &message.text);
                     }
@@ -167,7 +180,14 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        show(ui, messages, true, keep, theme::Theme::phosphor().palette);
+                        show(
+                            ui,
+                            messages,
+                            true,
+                            keep,
+                            theme::Theme::phosphor().palette,
+                            &mut images::State::default(),
+                        );
                     });
                 },
             )

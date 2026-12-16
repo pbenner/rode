@@ -18,6 +18,8 @@ pub(super) struct Facts<'a> {
 /// Explicit user intents applied in the same order as the original UI commands.
 #[derive(Default)]
 pub(super) struct Actions {
+    pub images: Vec<(u64, String)>,
+    pub open_image: Option<String>,
     pub model_servers: bool,
     pub undo: bool,
     pub save: bool,
@@ -79,6 +81,7 @@ impl Agents {
             modal,
         } = facts;
         let mode = environment.plan.label();
+        self.images.begin(&environment.plan.root);
         // The chat can be detached from the main project banner. Keep the
         // applied grants and fallback reason reachable in that window too.
         let mode_detail = mode_detail(environment);
@@ -373,7 +376,7 @@ impl Agents {
                     else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Sign-in options are in Settings if needed. Model, effort and permission choices come from Claude.").wrap()); }
                     else { ui.add(egui::Label::new("Install and authenticate your agent on this host before sending a message.").wrap()); }
                 }
-                transcript::show(ui, &agents.chat.messages, agents.chat.busy, agents.show_completed_tools, palette);
+                transcript::show(ui, &agents.chat.messages, agents.chat.busy, agents.show_completed_tools, palette, &mut agents.images);
             });
         });
         if queue_rect.is_positive() {
@@ -581,6 +584,12 @@ impl Agents {
             agents.chat.notice(&error.to_string());
         }
         Some(Actions {
+            images: if offline || modal {
+                vec![]
+            } else {
+                agents.images.requests()
+            },
+            open_image: agents.images.open.take(),
             model_servers: manage_models,
             undo: undo_last,
             save,

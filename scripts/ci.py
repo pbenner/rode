@@ -162,6 +162,7 @@ SUITES = {
         ui("agent"),
         ui("agent-auth"),
         ui("agent-markdown"),
+        ui("agent-images"),
         ui("agent-questions"),
         ui("agent-file-only"),
         ui("agent-history"),
@@ -214,6 +215,7 @@ SUITES = {
         ),
     ],
     "remote-smoke": [
+        ui("agent-images", RODE_AGENT_IMAGES_REMOTE="1"),
         ui("agent-undo", RODE_AGENT_UNDO_REMOTE="1"),
         ui("agent-undo", RODE_AGENT_UNDO_REMOTE="1", RODE_AGENT_UNDO_SSH_BACKEND="openssh"),
         ui("agent-auth", RODE_AGENT_AUTH_CASE="russh"),

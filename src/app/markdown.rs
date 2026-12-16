@@ -563,7 +563,7 @@ fn decode_path(path: &str) -> Result<String, String> {
     }
     Ok(path)
 }
-fn file_target(base: &str, target: &str) -> Result<String, String> {
+pub(in crate::app) fn file_target(base: &str, target: &str) -> Result<String, String> {
     let target = target.trim();
     let path = if let Some(path) = target.strip_prefix("file://") {
         if !path.starts_with('/') {

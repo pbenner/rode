@@ -23,11 +23,17 @@ text. Remove an unsent attachment with **×**.
 
 PDF attachments supply extracted text, not their page artwork. Scanned PDFs need
 image attachments or OCR text. Export Office documents to text or PDF first.
-Each message accepts up to eight files and 2 MiB of serialized attachment content;
-oversized content is rejected. Images may be reduced. See [attachment limits](agent-reference.md#attachments-and-display-limits).
+Each message accepts up to eight files; oversized content is rejected. Images may
+be reduced. See [attachment limits](agent-reference.md#attachments-and-display-limits).
 
-Replies from all agent backends support selectable Markdown, code, tables and
-LaTeX equations. Code examples keep their literal contents. Copy a
+Replies from all agent backends support selectable Markdown, code, tables,
+LaTeX equations and inline project images. For example, `![Result](plots/result.png)`
+displays an image relative to the project folder. Absolute paths and local file
+URLs refer to the project host, including SSH projects. Click an image to open
+the full viewer; right-click to reload it or copy its path. Sandbox restrictions
+still apply, and external image URLs are not downloaded automatically.
+
+Code examples keep their literal contents. Copy a
 selection or use **Copy response**. Completed successful tools collapse into
 **Completed activity**; expand a group to inspect it. Enable **Agent settings →
 Keep completed tool activity visible** to keep every tool row visible.

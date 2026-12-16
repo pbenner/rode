@@ -39,7 +39,7 @@ impl EditorApp {
                 return;
             }
             Job::BrowseFiles { .. } => self.file_browser.loading = false,
-            Job::AgentAttachment { .. } | Job::ExportImage(_) => {}
+            Job::AgentAttachment { .. } | Job::AgentImage { .. } | Job::ExportImage(_) => {}
             Job::Prepare { .. } | Job::StandaloneFile { .. } => {}
             Job::Browse { .. } => self.project_picker.loading = false,
             Job::List(path, _) => {
@@ -100,6 +100,8 @@ impl EditorApp {
                         error
                     };
                     self.abort_lifecycle(error, ctx);
+                } else if let Job::AgentImage { token, path } = job {
+                    self.agents.images.complete(token, &path, Err(error), ctx);
                 } else if let Job::AgentAttachment { token, .. } = job {
                     self.agents.files.finish(token, Err(error));
                 } else if matches!(job, Job::Browse { .. }) {
@@ -114,6 +116,14 @@ impl EditorApp {
                 }
             }
             Ok(response) => match job {
+                Job::AgentImage { token, path } => {
+                    self.agents.images.complete(
+                        token,
+                        &path,
+                        response.preview.ok_or_else(|| "Image data missing".into()),
+                        ctx,
+                    );
+                }
                 Job::AgentAttachment { token, .. } => {
                     self.agents.files.finish(
                         token,
