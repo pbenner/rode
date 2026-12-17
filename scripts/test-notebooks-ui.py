@@ -20,6 +20,7 @@ from ui_fixture import native_session, project_args
 from ui_harness import (
     ARTIFACTS,
     BINARY,
+    click,
     fixture_directory,
     fixture_environment,
     key,
@@ -643,6 +644,64 @@ def insertion(ui, label):
     assert (ui.project_root / "notes.txt").read_text() == "preserve text\ndirty_text"
 
 
+def scrolling(ui, label):
+    """Wide plots keep vertical wheel input and their size across texture eviction."""
+    encoded = base64.b64encode((ui.project_root / "exported-plot.png").read_bytes()).decode()
+    cells = []
+    for index in range(16):
+        cells.append(
+            dict(
+                cell_type="code",
+                metadata={},
+                execution_count=None,
+                source=f"# Scroll section {index}",
+                outputs=[dict(output_type="display_data", data={"image/png": encoded}, metadata={})]
+                if index in (0, 15)
+                else [],
+            )
+        )
+    source = ui.project_root / "scrolling.ipynb"
+    original = json.dumps(dict(nbformat=4, nbformat_minor=5, metadata={}, cells=cells))
+    source.write_text(original)
+    ui.open_file(source.name)
+    current = notebook(ui)["cells"]
+    first, last = current[0]["uid"], current[-1]["uid"]
+    image = f"notebook-output-image:{first}:0"
+    ready = f"notebook-output-image-ready:{first}:0"
+    ui.control(ready)
+    ui.click("notebook-image-actual")
+    ui.value("notebook-image-zoom-value", "100")
+    point = ui.control(image, hovered=True)
+    before = next(button["rect"][1] for button in ui.layout()["buttons"] if button["name"] == image)
+    click(*point, button=5)
+    ui.layout(
+        lambda state: any(
+            button["name"] == image and button["rect"][1] < before - 1
+            for button in state["buttons"]
+        ),
+        "A wide plot consumed the notebook's vertical wheel input",
+    )
+    ui.scroll_to_control(f"notebook-output-image-ready:{last}:0", over=image)
+    ui.absent(ready)
+    ui.scroll_to_control(
+        f"notebook-cell:{first}", over=f"notebook-output-image:{last}:0", direction="up"
+    )
+    ui.control(ready)
+    ui.value("notebook-image-zoom-value", "100")
+    settled = ui.layout(
+        lambda state: not state.get("scrolling", False), "Notebook scrolling did not settle"
+    )
+    top = next(button["rect"][1] for button in settled["buttons"] if button["name"] == image)
+    ui.control(ready, hovered=True)
+    later = ui.layout(
+        lambda state: state["pass"] > settled["pass"], "Notebook did not repaint its restored plot"
+    )
+    restored = next(button["rect"][1] for button in later["buttons"] if button["name"] == image)
+    assert abs(top - restored) <= 1, "A restored plot moved the notebook after scrolling stopped"
+    assert source.read_text() == original, "Scrolling changed the notebook's saved data"
+    screenshot(ui.window, label + "-stable-scroll.png")
+
+
 def run(remote=False):
     assert PYTHON.is_file(), (
         "Set RODE_TEST_JUPYTER to an interpreter with jupyter_client, ipykernel and matplotlib"
@@ -767,6 +826,7 @@ def run(remote=False):
                 insertion(ui, label)
                 execution_modes(ui, mode_source, secret, label)
                 execution_progress(ui, progress_source, label)
+                scrolling(ui, label)
         except BaseException:
             shutil.copyfile(source, ARTIFACTS / (label + "-failure.ipynb"))
             raise

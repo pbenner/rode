@@ -37,7 +37,9 @@ pub(super) fn is_path(path: &str) -> bool {
 
 /// Versioned custom-loader entry; ready textures retain their decoded-memory accounting.
 enum Image {
-    Pending,
+    Pending {
+        size: Option<egui::Vec2>,
+    },
     Ready {
         texture: egui::TextureHandle,
         _lease: Arc<crate::images::Lease>,
@@ -63,7 +65,7 @@ impl TextureLoader for Images {
             return Err(LoadError::NotSupported);
         }
         match self.0.lock().unwrap_or_else(|e| e.into_inner()).get(uri) {
-            Some(Image::Pending) => Ok(TexturePoll::Pending { size: None }),
+            Some(Image::Pending { size }) => Ok(TexturePoll::Pending { size: *size }),
             Some(Image::Ready { texture, .. }) => Ok(TexturePoll::Ready {
                 texture: SizedTexture::from_handle(texture),
             }),
@@ -214,7 +216,7 @@ impl Preview {
                         .0
                         .lock()
                         .unwrap()
-                        .insert(uri.clone(), Image::Pending);
+                        .insert(uri.clone(), Image::Pending { size: None });
                 }
                 prepared.images
             }
@@ -258,6 +260,37 @@ impl Preview {
     /// Expose the current preparation's cancellation flag to captured image workers.
     pub(in crate::app) fn cancelled(&self) -> Arc<AtomicBool> {
         self.cancelled.clone()
+    }
+    /// Keep only intrinsic sizes when a virtualized notebook releases this
+    /// preview. No texture, MIME payload or decoded-memory lease is retained.
+    pub(in crate::app) fn image_dimensions(&self) -> Vec<Option<egui::Vec2>> {
+        let images = self
+            .images
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.uris
+            .iter()
+            .map(|uri| match images.get(uri) {
+                Some(Image::Ready { texture, .. }) => Some(texture.size_vec2()),
+                Some(Image::Pending { size }) => *size,
+                _ => None,
+            })
+            .collect()
+    }
+    /// Reserve the same Markdown image rectangles while their replacement
+    /// textures load. URI order follows the unchanged cell source.
+    pub(in crate::app) fn reserve_image_dimensions(&self, dimensions: &[Option<egui::Vec2>]) {
+        let mut images = self
+            .images
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for (uri, dimension) in self.uris.iter().zip(dimensions) {
+            if let Some(Image::Pending { size }) = images.get_mut(uri) {
+                *size = *dimension;
+            }
+        }
     }
     /// Render prepared Markdown inline, suitable for a notebook cell whose parent owns scrolling.
     pub(in crate::app) fn inline_ui(

@@ -60,6 +60,8 @@ struct PictureJob {
     path: String,
     cancel: Arc<AtomicBool>,
 }
+const ESTIMATED_CELL_HEIGHT: f32 = 150.;
+
 /// Per-cell rendering measurements and optional Markdown preview, keyed by stable cell UID.
 struct CellUi {
     /// Rendering page size, independent of the number of retained output records.
@@ -67,6 +69,8 @@ struct CellUi {
     height: f32,
     previewing: bool,
     preview: Option<markdown::Preview>,
+    /// Source-versioned image sizes outlive disposable Markdown previews.
+    markdown_images: Option<(u64, Vec<Option<egui::Vec2>>)>,
     /// Image presentation outlives texture eviction but follows output identity.
     image_views: HashMap<usize, output_image::Presentation>,
 }
@@ -74,9 +78,10 @@ impl Default for CellUi {
     fn default() -> Self {
         Self {
             output_limit: 64,
-            height: 150.,
+            height: ESTIMATED_CELL_HEIGHT,
             previewing: true,
             preview: None,
+            markdown_images: None,
             image_views: HashMap::new(),
         }
     }
@@ -1143,5 +1148,7 @@ impl EditorApp {
 }
 #[cfg(test)]
 mod pictures_tests;
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod tests;

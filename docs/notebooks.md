@@ -135,7 +135,10 @@ See the [allocation workflow](slurm.md) and [GPU smoke-test notebook](../example
 
 Use **+ / −** or enter **1–1600%** above each plot. **100%** uses original dimensions;
 **Fit width** fills the cell width, while **Fit** restores the compact preview.
-Wide images scroll horizontally. Size choices affect display, not notebook data.
+Wide images pan with horizontal scrolling, **Shift+wheel**, or their scrollbar;
+ordinary vertical scrolling moves through the notebook. Size choices affect
+display, not notebook data. Reloading offscreen images preserves their space,
+so scrolling back to a plot keeps your reading position.
 
 Right-click a PNG/JPEG for **Save image as…** or **Copy image**; **Shift+F10** opens
 the same menu when focused. Save is also beside the size controls. Choose a folder

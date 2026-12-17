@@ -44,6 +44,9 @@ impl EditorApp {
             .unwrap_or_else(|| self.join_root("untitled.ipynb"));
         let mut action = self.notebook_toolbar(ui, ctx, index, &mut view);
         if !view.render.source_mode {
+            // Unconsumed horizontal input at a plot's edge must not become
+            // vertical notebook scrolling in the enclosing single-axis area.
+            ui.style_mut().always_scroll_the_only_direction = false;
             let mut visible = HashSet::new();
             // Cached heights can shrink when execution clears old output.
             // Keep revealing a pending source target until it actually renders.
@@ -74,15 +77,18 @@ impl EditorApp {
                             .cells
                             .get(&c.uid)
                             .map(|c| c.height)
-                            .unwrap_or(150.)
+                            .unwrap_or(ESTIMATED_CELL_HEIGHT)
                     })
                     .sum::<f32>()
             });
             let mut scroll = egui::ScrollArea::vertical()
                 .id_salt(("notebook", id))
+                // Commit geometry corrections before wheel input, so scrolling
+                // cannot cancel a queued correction or animate back to old content.
+                .animated(false)
                 .auto_shrink([false, false]);
             if let Some(y) = scroll_offset {
-                scroll = scroll.vertical_scroll_offset(y).animated(false);
+                scroll = scroll.vertical_scroll_offset(y);
             }
             let themes = &self.themes;
             let focus_cell = view.render.focus;
@@ -90,6 +96,19 @@ impl EditorApp {
             let running_uid = view.session.kernel().and_then(Kernel::running_uid);
             scroll.show_viewport(ui, |ui, viewport| {
                 ui.spacing_mut().item_spacing.y = 0.;
+                // Preserve the first visible cell and the reader's offset in it
+                // when a preceding cell is remeasured (images, output or wrapping).
+                // Explicit navigation owns its requested position instead.
+                let anchor = if reveal.is_none() {
+                    let mut bottom = 0.;
+                    view.book.cells.iter().position(|cell| {
+                        bottom += view.render.cells.get(&cell.uid).map_or(ESTIMATED_CELL_HEIGHT, |state| state.height);
+                        bottom > viewport.top()
+                    })
+                } else {
+                    None
+                };
+                let mut anchor_shift = 0.;
                 let mut y = 0.;
                 let cell_count = view.book.cells.len();
                 for at in 0..cell_count {
@@ -197,6 +216,12 @@ impl EditorApp {
                                     }
                                 }
                                 let requests = preview.prepare_embedded(cell.version, &path, &cell.source, &embedded);
+                                if let Some((version, dimensions)) = &state.markdown_images
+                                    && *version == cell.version
+                                {
+                                    preview.reserve_image_dimensions(dimensions);
+                                }
+                                state.markdown_images = Some((cell.version, preview.image_dimensions()));
                                 let token = preview.token;
                                 let cancel = preview.cancelled();
                                 for (uri, target) in requests {
@@ -258,28 +283,29 @@ impl EditorApp {
                                                 cancel: Arc::new(AtomicBool::new(false))
                                             });
                                         }
-                                        match view.render.pictures.get(&key).map(|cached| &cached.picture) {
-                                            Some(Picture::Ready(image)) => {
-                                                let presentation = state.image_views.entry(output_index)
-                                                    .or_insert_with(|| output_image::Presentation::new(view.render.pictures[&key].identity.clone()));
-                                                // A replacement output gets a fresh menu identity.
-                                                let requested = ui.push_id(("output-image", uid, presentation.identity.generation, output_index), |ui| {
-                                                    presentation.show(ui, image, at + 1, uid, output_index, copying_image)
-                                                }).inner;
-                                                if let Some(requested) = requested {
-                                                    match export::ImageExport::capture(id, &path, at + 1, output_index + 1, &output["data"]) {
-                                                        Ok(snapshot) => match requested {
-                                                            output_image::Action::Save => image_export = Some(snapshot),
-                                                            output_image::Action::Copy => image_copy = Some(snapshot),
-                                                        },
-                                                        Err(error) => view.render.error = error.to_string(),
-                                                    }
-                                                }
-
-                                            },
-                                            Some(Picture::Error(error)) => { ui.colored_label(palette.error, error); },
-                                            Some(Picture::Pending) => { ui.label("Loading image output…"); },
-                                            None => { ui.label("Only 16 output images are previewed at once; all data is preserved."); }
+                                        let identity = view.render.pictures.get(&key)
+                                            .map(|cached| cached.identity.clone())
+                                            .unwrap_or_else(|| output_image::Identity::new(output, cell.outputs_version));
+                                        let presentation = state.image_views.entry(output_index)
+                                            .or_insert_with(|| output_image::Presentation::new(identity));
+                                        let content = match view.render.pictures.get(&key).map(|cached| &cached.picture) {
+                                            Some(Picture::Ready(image)) => output_image::Content::Ready(image),
+                                            Some(Picture::Error(error)) => output_image::Content::Error(error),
+                                            Some(Picture::Pending) => output_image::Content::Pending,
+                                            None => output_image::Content::Deferred,
+                                        };
+                                        // Metadata and controls survive offscreen texture eviction.
+                                        let requested = ui.push_id(("output-image", uid, presentation.identity.generation, output_index), |ui| {
+                                            presentation.show(ui, content, at + 1, uid, output_index, copying_image)
+                                        }).inner;
+                                        if let Some(requested) = requested {
+                                            match export::ImageExport::capture(id, &path, at + 1, output_index + 1, &output["data"]) {
+                                                Ok(snapshot) => match requested {
+                                                    output_image::Action::Save => image_export = Some(snapshot),
+                                                    output_image::Action::Copy => image_copy = Some(snapshot),
+                                                },
+                                                Err(error) => view.render.error = error.to_string(),
+                                            }
                                         }
                                     } else {
                                         let text = output_text(output);
@@ -312,7 +338,14 @@ impl EditorApp {
                     // cached extent must match the allocated height so repeated
                     // short sections do not accumulate scroll/reveal drift.
                     state.height = (ui.cursor().top() - top).max(if reading { 1. } else { 60. });
+                    if anchor.is_some_and(|anchor| at < anchor) {
+                        anchor_shift += state.height - height;
+                    }
                     y += state.height;
+                }
+                if anchor_shift.abs() > 0.5 {
+                    ui.scroll_with_delta(egui::vec2(0., -anchor_shift));
+                    ctx.request_repaint();
                 }
             });
             for (uid, state) in &mut view.render.cells {

@@ -65,6 +65,14 @@ impl Identity {
 pub(super) struct Presentation {
     pub identity: Identity,
     scale: Scale,
+    // Geometry belongs to the output, not its disposable decoded texture.
+    original: Option<egui::Vec2>,
+}
+pub(super) enum Content<'a> {
+    Ready(&'a Image),
+    Pending,
+    Error(&'a str),
+    Deferred,
 }
 pub(super) enum Action {
     Save,
@@ -75,6 +83,7 @@ impl Presentation {
         Self {
             identity,
             scale: Scale::default(),
+            original: None,
         }
     }
     pub(super) fn matches(&self, output: &Arc<Value>) -> bool {
@@ -89,12 +98,33 @@ impl Presentation {
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
-        image: &Image,
+        content: Content<'_>,
         cell: usize,
         uid: u64,
         index: usize,
         copying: bool,
     ) -> Option<Action> {
+        let (image, message, color) = match content {
+            Content::Ready(image) => (Some(image), "", ui.visuals().weak_text_color()),
+            Content::Pending => (
+                None,
+                "Loading image output…",
+                ui.visuals().weak_text_color(),
+            ),
+            Content::Error(error) => (None, error, ui.visuals().error_fg_color),
+            Content::Deferred => (
+                None,
+                "Only 16 output images are previewed at once; all data is preserved.",
+                ui.visuals().weak_text_color(),
+            ),
+        };
+        if let Some(image) = image {
+            self.original = Some(image.original);
+        }
+        let Some(original) = self.original else {
+            ui.colored_label(color, message);
+            return None;
+        };
         let width = ui.available_width().max(1.);
         let previous = self.scale;
         let mut action = None;
@@ -144,9 +174,9 @@ impl Presentation {
                 let out = ui.add(compact_button("−")).on_hover_text("Zoom out");
                 ui_probe::button(ui, "notebook-image-zoom-out", &out);
                 if out.clicked() {
-                    self.zoom(self.scale.factor(image.original, width) / 1.25);
+                    self.zoom(self.scale.factor(original, width) / 1.25);
                 }
-                let mut percent = self.scale.factor(image.original, width) * 100.;
+                let mut percent = self.scale.factor(original, width) * 100.;
                 let zoom = ui
                     .add(crate::keyboard::named(
                         "Notebook image zoom",
@@ -166,13 +196,13 @@ impl Presentation {
                 let zoom_in = ui.add(compact_button("+")).on_hover_text("Zoom in");
                 ui_probe::button(ui, "notebook-image-zoom-in", &zoom_in);
                 if zoom_in.clicked() {
-                    self.zoom(self.scale.factor(image.original, width) * 1.25);
+                    self.zoom(self.scale.factor(original, width) * 1.25);
                 }
                 ui_probe::value(
                     ui,
                     "notebook-image-zoom-value",
                     &zoom,
-                    &format!("{:.0}", self.scale.factor(image.original, width) * 100.),
+                    &format!("{:.0}", self.scale.factor(original, width) * 100.),
                 );
                 let save = ui.add(compact_button("Save image as…")).on_hover_text(
                     "Save the original image on the project host, at its full resolution.",
@@ -186,7 +216,7 @@ impl Presentation {
         // Keep the entire wrapped toolbar clear of the plot, including the zoom
         // field's focus stroke. Image size and scroll position do not affect it.
         ui.add_space(ui.spacing().item_spacing.y.max(8.));
-        let size = image.original * self.scale.factor(image.original, width);
+        let size = original * self.scale.factor(original, width);
         let mut scroll = egui::ScrollArea::horizontal()
             .id_salt("notebook-image-pan")
             .max_width(width)
@@ -194,49 +224,74 @@ impl Presentation {
         if self.scale != previous {
             scroll = scroll.horizontal_scroll_offset(0.).animated(false);
         }
-        scroll.show(ui, |ui| {
-            let response = ui.add(
-                egui::Image::new(&image.texture)
-                    .fit_to_exact_size(size)
-                    .sense(Sense::click()),
-            );
-            if response.clicked() {
-                response.request_focus();
-            }
-            keyboard::target(
-                ui,
-                &format!("Notebook image, cell {cell}, output {}", index + 1),
-                &response,
-            );
-            ui_probe::button(ui, "notebook-output-image", &response);
-            ui_probe::button(
-                ui,
-                &format!("notebook-output-image:{uid}:{index}"),
-                &response,
-            );
-            ui_probe::value(
-                ui,
-                "notebook-image-size",
-                &response,
-                &format!("{:.0}x{:.0}", size.x, size.y),
-            );
-            keyboard::context_menu(&response, |ui| {
-                let save = crate::keyboard::button(ui, "Save image as…");
-                ui_probe::button(ui, "notebook-image-menu-save", &save);
-                if save.clicked() {
-                    action = Some(Action::Save);
-                    ui.close();
-                }
-                let copy = ui
-                    .add_enabled(!copying, crate::keyboard::Button::new("Copy image"))
-                    .on_hover_text(
-                        "Copy the image to the desktop clipboard at its original resolution.",
+        ui.scope(|ui| {
+            // A vertical wheel belongs to the notebook. Only horizontal (or
+            // Shift-wheel) input pans a wide plot; egui otherwise redirects Y to X.
+            ui.style_mut().always_scroll_the_only_direction = false;
+            scroll.show(ui, |ui| {
+                let response = if let Some(image) = image {
+                    ui.add(
+                        egui::Image::new(&image.texture)
+                            .fit_to_exact_size(size)
+                            .maintain_aspect_ratio(false)
+                            .sense(Sense::click()),
+                    )
+                } else {
+                    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        message,
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        color,
                     );
-                ui_probe::button(ui, "notebook-image-menu-copy", &copy);
-                if copy.clicked() {
-                    action = Some(Action::Copy);
-                    ui.close();
+                    response
+                };
+                if response.clicked() {
+                    response.request_focus();
                 }
+                keyboard::target(
+                    ui,
+                    &format!("Notebook image, cell {cell}, output {}", index + 1),
+                    &response,
+                );
+                ui_probe::button(ui, "notebook-output-image", &response);
+                ui_probe::button(
+                    ui,
+                    &format!("notebook-output-image:{uid}:{index}"),
+                    &response,
+                );
+                if image.is_some() {
+                    ui_probe::button(
+                        ui,
+                        &format!("notebook-output-image-ready:{uid}:{index}"),
+                        &response,
+                    );
+                }
+                ui_probe::value(
+                    ui,
+                    "notebook-image-size",
+                    &response,
+                    &format!("{:.0}x{:.0}", size.x, size.y),
+                );
+                keyboard::context_menu(&response, |ui| {
+                    let save = crate::keyboard::button(ui, "Save image as…");
+                    ui_probe::button(ui, "notebook-image-menu-save", &save);
+                    if save.clicked() {
+                        action = Some(Action::Save);
+                        ui.close();
+                    }
+                    let copy = ui
+                        .add_enabled(!copying, crate::keyboard::Button::new("Copy image"))
+                        .on_hover_text(
+                            "Copy the image to the desktop clipboard at its original resolution.",
+                        );
+                    ui_probe::button(ui, "notebook-image-menu-copy", &copy);
+                    if copy.clicked() {
+                        action = Some(Action::Copy);
+                        ui.close();
+                    }
+                });
             });
         });
         action

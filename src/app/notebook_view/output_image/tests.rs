@@ -46,7 +46,7 @@ fn zoom_uses_original_dimensions_and_keeps_controls_inside_narrow_cells() {
                             egui::CentralPanel::default().show(ctx, |ui| {
                                 bounds = ui.available_rect_before_wrap();
                                 egui::ScrollArea::vertical().show(ui, |ui| {
-                                    presentation.show(ui, &image, 1, 1, 0, false);
+                                    presentation.show(ui, Content::Ready(&image), 1, 1, 0, false);
                                     next = ui.label("Next cell").rect;
                                 });
                             });
