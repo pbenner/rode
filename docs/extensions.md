@@ -31,7 +31,7 @@ requires project opt-in. Stocks is an included independently built executable.
 | CPU/GPU statistics | [System monitor](monitor.md) |
 | Coding agents | [Chat](agents.md) and [setup](agent-setup.md) |
 | Python, formatters and project tools | [Project tools](project-tools.md) |
-| Images, PDF, PowerPoint and Word | [Images](images.md), [PDF](pdf.md), [PowerPoint](powerpoint.md), [Word](word.md) |
+| Images, PDF, PowerPoint, Word and spreadsheets | [Images](images.md), [PDF](pdf.md), [PowerPoint](powerpoint.md), [Word](word.md), [Spreadsheets](spreadsheets.md) |
 
 File transfers also supplies Shared folders. Disabling it must unshare active
 folders before completing; busy mounts keep the current workspace open.

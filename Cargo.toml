@@ -67,6 +67,8 @@ write-fonts = { version = "0.48", features = ["read"] }
 # rdocx feature so its font-source enum is exhaustive; Word still explicitly
 # uses layout_deterministic / to_pdf_deterministic (no system discovery).
 rdocx = { version = "=0.17.0", default-features = false, features = ["system-fonts"] }
+calamine = { version = "=0.40.0", default-features = false, features = ["dates"] }
+ssfmt = { version = "=0.1.2", default-features = false }
 
 [dev-dependencies]
 rand = "0.10"

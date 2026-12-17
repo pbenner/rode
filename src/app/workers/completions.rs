@@ -65,6 +65,9 @@ impl EditorApp {
                     if let Some(pdf) = doc.pdf_mut() {
                         pdf.reload_failed();
                     }
+                    if let Some(view) = doc.spreadsheet_mut() {
+                        view.loading = false;
+                    }
                 }
             }
         }

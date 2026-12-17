@@ -6,7 +6,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     collections::VecDeque,
     path::Path,
-    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -369,23 +368,6 @@ pub fn coordinator(path: &Path) -> Result<()> {
 /// Internal paged-document renderer entry point; never starts a GUI or host service.
 pub fn coordinator_for(path: &Path, format: Format) -> Result<()> {
     renderer::serve(path, format)
-}
-
-fn limit_process(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    // Bound the decoder's address space in addition to pixels and pipe output.
-    unsafe {
-        command.pre_exec(|| {
-            let limit = libc::rlimit {
-                rlim_cur: 1024 * 1024 * 1024,
-                rlim_max: 1024 * 1024 * 1024,
-            };
-            if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
 }
 
 #[cfg(test)]

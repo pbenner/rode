@@ -13,6 +13,13 @@ fn main() -> eframe::Result {
         std::process::exit(1);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 2 && args[0] == "--spreadsheet-helper" {
+        if let Err(error) = rode::spreadsheet::coordinator(std::path::Path::new(&args[1])) {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     #[cfg(unix)]
     let askpass_alias = std::env::args_os().next().is_some_and(|program| {
         std::path::Path::new(&program).file_name() == Some(std::ffi::OsStr::new("askpass"))

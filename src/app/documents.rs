@@ -304,6 +304,9 @@ impl Document {
     }
     /// Explain disabled saves without suggesting that a presentation has become editable text.
     pub(super) fn read_only_preview_notice(&self) -> &'static str {
+        if self.spreadsheet().is_some() {
+            return "Spreadsheet previews are read-only.";
+        }
         match self.pdf().map(|view| view.source.format) {
             Some(crate::pdf::Format::Docx) => "Word previews are read-only.",
             Some(crate::pdf::Format::Pptx) => "PowerPoint previews are read-only.",
@@ -316,6 +319,7 @@ impl Document {
     pub(super) fn preview_loading(&self) -> bool {
         self.image().is_some_and(|image| image.loading)
             || self.pdf().is_some_and(|pdf| pdf.image.loading)
+            || self.spreadsheet().is_some_and(|view| view.loading)
     }
     /// Native feature owning this paged preview; PDF, PPTX and DOCX can be enabled independently.
     pub(super) fn paged_feature(&self) -> Option<crate::extensions::Feature> {
@@ -443,7 +447,14 @@ impl Document {
         self.notebook_codec = response.notebook_codec.take();
         // A host read selects exactly one representation. Reloading a paged/image
         // view keeps its navigation state; changing kinds drops the old owner.
-        if let Some(loaded) = response.hex.take() {
+        if let Some(loaded) = response.spreadsheet.take() {
+            if let Some(view) = self.spreadsheet_mut() {
+                view.replace(loaded);
+            } else {
+                self.view =
+                    Representation::Spreadsheet(Box::new(spreadsheet_view::View::new(loaded)));
+            }
+        } else if let Some(loaded) = response.hex.take() {
             self.view = Representation::Binary(Box::new(binary_view::HexView::new(loaded)));
         } else if let Some(loaded) = response.pdf.take() {
             if let Some(view) = self.pdf_mut() {

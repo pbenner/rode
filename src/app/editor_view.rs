@@ -62,7 +62,7 @@ impl EditorApp {
                     .and_then(|p| p.strip_prefix('/'))
                     .unwrap_or(path);
                 let doc = &self.documents[self.documents.active_index()];
-                if doc.notebook().is_none() && doc.pdf().is_none() {
+                if doc.notebook().is_none() && doc.pdf().is_none() && doc.spreadsheet().is_none() {
                     egui::Frame::new()
                         .inner_margin(egui::Margin::symmetric(18, 7))
                         .show(ui, |ui| {
@@ -90,6 +90,10 @@ impl EditorApp {
                     return;
                 }
                 if self.hex_ui(ui, ctx) {
+                    return;
+                }
+                if self.spreadsheet_ui(ui, ctx) {
+                    self.editor.input.after_preview(ctx, self.documents.active().unwrap().id);
                     return;
                 }
                 if self.pdf_ui(ui, ctx) {

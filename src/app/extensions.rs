@@ -213,7 +213,11 @@ impl EditorApp {
             ui.label(
                 if matches!(
                     feature,
-                    Feature::Images | Feature::Pdf | Feature::Pptx | Feature::Docx
+                    Feature::Images
+                        | Feature::Pdf
+                        | Feature::Pptx
+                        | Feature::Docx
+                        | Feature::Spreadsheets
                 ) {
                     "The open preview is preserved. It remains read-only."
                 } else {

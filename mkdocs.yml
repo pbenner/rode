@@ -32,6 +32,7 @@ nav:
           - PDF previews: pdf.md
           - PowerPoint previews: powerpoint.md
           - Word previews: word.md
+          - Spreadsheet previews: spreadsheets.md
           - Hex and binary analysis: binary.md
           - Jupyter notebooks: notebooks.md
           - Markdown previews: markdown.md

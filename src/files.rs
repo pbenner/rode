@@ -56,6 +56,9 @@ pub struct Response {
     /// Desktop-only rendered PDF/PowerPoint/Word document and retained source snapshot.
     #[serde(skip)]
     pub pdf: Option<crate::pdf::Loaded>,
+    /// Desktop-only workbook snapshot; spreadsheet parsers never run on the host.
+    #[serde(skip)]
+    pub spreadsheet: Option<crate::spreadsheet::Loaded>,
     /// Desktop-only decoded raster pixels and budget lease.
     #[serde(skip)]
     pub preview: Option<crate::images::Decoded>,

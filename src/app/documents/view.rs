@@ -23,6 +23,7 @@ pub(super) enum Representation {
     Binary(Box<binary_view::HexView>),
     Image(Box<image_view::ImageView>),
     Paged(Box<pdf_view::PdfView>),
+    Spreadsheet(Box<spreadsheet_view::View>),
     /// The empty slot exists only while the UI temporarily borrows the boxed
     /// notebook together with document metadata. Its primary kind stays stable.
     Notebook(Option<Box<notebook_view::View>>),
@@ -68,6 +69,7 @@ impl Document {
             Representation::Binary(_) => Refresh::Read(Box::new(Request::ReadHex { path })),
             Representation::Image(_) => Refresh::Image,
             Representation::Paged(_) => Refresh::Paged,
+            Representation::Spreadsheet(_) => Refresh::Read(Box::new(Request::ReadBinary { path })),
         })
     }
     #[cfg(test)]
@@ -157,6 +159,18 @@ impl Document {
             _ => None,
         }
     }
+    pub(in crate::app) fn spreadsheet(&self) -> Option<&spreadsheet_view::View> {
+        match &self.view {
+            Representation::Spreadsheet(view) => Some(view),
+            _ => None,
+        }
+    }
+    pub(in crate::app) fn spreadsheet_mut(&mut self) -> Option<&mut spreadsheet_view::View> {
+        match &mut self.view {
+            Representation::Spreadsheet(view) => Some(view),
+            _ => None,
+        }
+    }
     pub(in crate::app) fn notebook(&self) -> Option<&notebook_view::View> {
         match &self.view {
             Representation::Notebook(view) => view.as_deref(),
@@ -225,7 +239,9 @@ impl Document {
     pub(in crate::app) fn rendered_preview(&self) -> bool {
         match &self.view {
             Representation::Source(_) => !self.source_visible(),
-            Representation::Image(_) | Representation::Paged(_) => true,
+            Representation::Image(_)
+            | Representation::Paged(_)
+            | Representation::Spreadsheet(_) => true,
             Representation::Binary(_) | Representation::Notebook(_) => false,
         }
     }
@@ -234,7 +250,7 @@ impl Document {
     pub(in crate::app) fn read_only(&self) -> bool {
         matches!(
             self.view,
-            Representation::Image(_) | Representation::Paged(_)
+            Representation::Image(_) | Representation::Paged(_) | Representation::Spreadsheet(_)
         )
     }
 
@@ -247,6 +263,7 @@ impl Document {
             Representation::Binary(_) => Some(Feature::Binary),
             Representation::Image(_) => Some(Feature::Images),
             Representation::Paged(_) => self.paged_feature(),
+            Representation::Spreadsheet(_) => Some(Feature::Spreadsheets),
             Representation::Notebook(_) => Some(Feature::Notebooks),
         }
     }

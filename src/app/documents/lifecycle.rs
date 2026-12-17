@@ -7,6 +7,9 @@ impl Document {
     /// Stop derived work while retaining editable buffers, undo history and
     /// notebook shutdown ownership. Reconnect may keep an existing paged view.
     pub(super) fn invalidate_previews(&mut self, include_pdf: bool) {
+        if let Some(view) = self.spreadsheet_mut() {
+            view.invalidate();
+        }
         if include_pdf && let Some(view) = self.pdf_mut() {
             view.invalidate();
         }
@@ -46,6 +49,9 @@ impl Document {
             Representation::Paged(view)
                 if paged_feature.is_some_and(|feature| id == feature.id()) =>
             {
+                view.invalidate();
+            }
+            Representation::Spreadsheet(view) if id == Feature::Spreadsheets.id() => {
                 view.invalidate();
             }
             _ => {}

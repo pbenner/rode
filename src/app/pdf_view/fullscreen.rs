@@ -26,7 +26,7 @@ impl EditorApp {
 
     /// Reader toolbar actions name their visible host even while another editor
     /// remains the remembered destination for commands issued by tool windows.
-    pub(super) fn toggle_pdf_fullscreen_in(
+    pub(in crate::app) fn toggle_pdf_fullscreen_in(
         &mut self,
         viewport: egui::ViewportId,
         ctx: &egui::Context,
@@ -39,11 +39,11 @@ impl EditorApp {
             let Some(document) = app
                 .documents
                 .active()
-                .filter(|doc| doc.pdf().is_some())
+                .filter(|doc| doc.pdf().is_some() || doc.spreadsheet().is_some())
                 .map(|doc| doc.id)
             else {
                 app.notify(
-                    "Open a PDF, PowerPoint or Word file to use fullscreen reading.",
+                    "Open a PDF, PowerPoint, Word or spreadsheet file to use fullscreen reading.",
                     false,
                 );
                 return;
@@ -54,7 +54,7 @@ impl EditorApp {
             if app
                 .documents
                 .active()
-                .and_then(|doc| doc.paged_feature())
+                .and_then(|doc| doc.feature())
                 .is_some_and(|feature| !app.feature(feature))
             {
                 app.notify(
@@ -133,7 +133,7 @@ impl EditorApp {
             && self
                 .documents
                 .active()
-                .is_some_and(|doc| doc.pdf().is_some())
+                .is_some_and(|doc| doc.pdf().is_some() || doc.spreadsheet().is_some())
         {
             self.consume_command(Command::PdfFullscreen, ctx);
         }
@@ -151,10 +151,8 @@ impl EditorApp {
                     .pdf_fullscreen
                     .as_ref()
                     .is_some_and(|state| state.document == doc.id)
-                    && doc.pdf().is_some()
-                    && doc
-                        .paged_feature()
-                        .is_some_and(|feature| self.feature(feature))
+                    && (doc.pdf().is_some() || doc.spreadsheet().is_some())
+                    && doc.feature().is_some_and(|feature| self.feature(feature))
             });
         if !valid {
             self.leave_pdf_fullscreen(ctx);
@@ -181,7 +179,9 @@ impl EditorApp {
                     ),
                 );
                 let mut content = self.pane_ui(ui, navigation::Pane::Editor);
-                self.pdf_ui(&mut content, ctx);
+                if !self.spreadsheet_ui(&mut content, ctx) {
+                    self.pdf_ui(&mut content, ctx);
+                }
                 if let Some(doc) = self.documents.active() {
                     self.editor.input.after_preview(ctx, doc.id);
                 }

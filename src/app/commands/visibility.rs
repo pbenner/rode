@@ -46,6 +46,7 @@ impl EditorApp {
             Command::ReloadPdf | Command::PdfFullscreen => Feature::Pdf,
             Command::PptxReload | Command::PptxFullscreen => Feature::Pptx,
             Command::DocxReload | Command::DocxFullscreen => Feature::Docx,
+            Command::SpreadsheetReload | Command::SpreadsheetFullscreen => Feature::Spreadsheets,
             Command::Python => Feature::Python,
             Command::Hex => Feature::Binary,
             Command::AgentSessions => Feature::Agents,

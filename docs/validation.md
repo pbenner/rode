@@ -44,7 +44,7 @@ is intended for disposable runners. Install workstation dependencies separately.
 | Mounted shares/encryption | SSHFS or gocryptfs, fusermount and usable `/dev/fuse` plus mount permissions |
 | Real Codex protocol | `RODE_TEST_CODEX` points to a complete supported runtime; see [agent compatibility](#real-agent-compatibility) |
 
-Bundled PDF, PowerPoint and Word readers need no external viewer. Bundled web
+Bundled PDF, PowerPoint, Word and spreadsheet readers need no external viewer. Bundled web
 formatters need no Node/npm; installed-tool tests still exercise configured
 formatter precedence. See the relevant user guide for application prerequisites.
 
@@ -215,7 +215,7 @@ local/remote and capability-required coverage.
 | Terminals and allocations | `--test sessions --test slurm` | `test-sessions-ui.py`, `test-slurm-ui.py` |
 | Notebook output/kernels | `--test notebooks --test runtimes`; library tests in `rode-runtime-core` and `rode-session` | `test-notebooks-ui.py`, `test-slurm-notebooks-ui.py` |
 | Debugger | `--test debugger --test runtimes` | `test-debugger-ui.py`, `runtimes` suite |
-| Images and paged documents | `--test images --test pdf`, `--lib pdf` | `test-images-ui.py`, `test-pdf-ui.py`, `test-pptx-ui.py`, `test-docx-ui.py` |
+| Images, paged documents and workbooks | `--test images --test pdf --test spreadsheets`, `--lib pdf` | `test-images-ui.py`, `test-pdf-ui.py`, `test-pptx-ui.py`, `test-docx-ui.py`, `test-spreadsheets-ui.py` |
 | Markdown/math | `--lib markdown`, `--lib math` | `test-markdown-ui.py`, `test-agent-markdown-ui.py` |
 | Language tools | `--test languages --test project` | `test-languages-ui.py`, `tools` suite |
 | LaTeX/Marp | `--test latex --test marp` | `test-latex-ui.py`, `test-marp-ui.py` |

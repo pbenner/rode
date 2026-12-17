@@ -95,6 +95,7 @@ CONTEXT_ENV = (
     "RODE_INSTALL_UI_PROVIDER",
     "RODE_PPTX_UI_CASE",
     "RODE_DOCX_UI_CASE",
+    "RODE_SPREADSHEETS_UI_CASE",
 )
 
 
@@ -280,6 +281,7 @@ SUITES = {
         ui("pdf", RODE_PDF_UI_CASE="local"),
         ui("pptx", RODE_PPTX_UI_CASE="local"),
         ui("docx", RODE_DOCX_UI_CASE="local"),
+        ui("spreadsheets", RODE_SPREADSHEETS_UI_CASE="local"),
         ui("marp"),
         ui("latex"),
         ui("vaults"),
@@ -306,6 +308,7 @@ SUITES = {
         ui("pdf", RODE_PDF_UI_CASE="ssh"),
         ui("pptx", RODE_PPTX_UI_CASE="ssh"),
         ui("docx", RODE_DOCX_UI_CASE="ssh"),
+        ui("spreadsheets", RODE_SPREADSHEETS_UI_CASE="ssh"),
         ui("marp", RODE_MARP_UI_REMOTE_ONLY="1"),
         ui("latex", RODE_LATEX_UI_REMOTE_ONLY="1"),
         ui("vaults", RODE_VAULT_UI_REMOTE_ONLY="1"),

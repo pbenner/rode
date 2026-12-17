@@ -78,6 +78,7 @@ mod saved_connections;
 mod sessions;
 mod sidebar;
 mod slurm_view;
+mod spreadsheet_view;
 mod terminal_colors;
 mod tool_windows;
 mod tools;
@@ -993,6 +994,9 @@ pub fn language(path: Option<&str>) -> &'static str {
 }
 
 fn file_icon(name: &str) -> &'static str {
+    if crate::spreadsheet::is_path(name) {
+        return "xls";
+    }
     if let Some(format) = crate::pdf::Format::for_path(name) {
         return match format {
             crate::pdf::Format::Pdf => "pdf",

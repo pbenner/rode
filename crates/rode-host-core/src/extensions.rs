@@ -60,6 +60,8 @@ pub enum Feature {
     Pptx,
     /// Read-only native Word document previews.
     Docx,
+    /// Read-only native Excel and OpenDocument workbook previews.
+    Spreadsheets,
     /// Hex editing and static binary analysis.
     Binary,
     /// Native notebook cells and explicitly started kernels.
@@ -89,6 +91,7 @@ impl Feature {
             Self::Pdf => "rode.pdf",
             Self::Pptx => "rode.pptx",
             Self::Docx => "rode.docx",
+            Self::Spreadsheets => "rode.spreadsheets",
             Self::Binary => "rode.binary",
             Self::Notebooks => "rode.notebooks",
             Self::Marp => "rode.marp",
@@ -262,6 +265,12 @@ impl Registry {
                 "Word previews",
                 "Bundled native DOCX reader with cached pages, zoom and fullscreen.",
                 "Opened DOCX",
+            ),
+            (
+                Feature::Spreadsheets,
+                "Spreadsheet previews",
+                "Native Excel/OpenDocument sheets with selection, search and resizable columns.",
+                "Opened workbook",
             ),
             (
                 Feature::Binary,

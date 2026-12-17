@@ -67,6 +67,8 @@ pub(in crate::app) enum Command {
     PptxFullscreen,
     DocxReload,
     DocxFullscreen,
+    SpreadsheetReload,
+    SpreadsheetFullscreen,
     PersistentTerminal,
     NewTerminal,
     Sessions,
@@ -165,6 +167,8 @@ impl Command {
         Self::PptxFullscreen,
         Self::DocxReload,
         Self::DocxFullscreen,
+        Self::SpreadsheetReload,
+        Self::SpreadsheetFullscreen,
         Self::NewTerminal,
         Self::Panel(Panel::Slurm),
         Self::Panel(Panel::Models),
@@ -312,6 +316,12 @@ impl Command {
             Self::PptxFullscreen => Definition::new("PPTX: Toggle fullscreen", Icon::Files),
             Self::DocxReload => Definition::new("Word: Reload preview", Icon::Refresh),
             Self::DocxFullscreen => Definition::new("Word: Toggle fullscreen", Icon::Files),
+            Self::SpreadsheetReload => {
+                Definition::new("Spreadsheet: Reload preview", Icon::Refresh)
+            }
+            Self::SpreadsheetFullscreen => {
+                Definition::new("Spreadsheet: Toggle fullscreen", Icon::Files)
+            }
             Self::NewTerminal => Definition::new("Terminal: New terminal", Icon::Terminal),
             Self::PersistentTerminal => {
                 Definition::new("Terminal: New persistent terminal", Icon::Terminal)
@@ -484,9 +494,10 @@ impl EditorApp {
             Command::Connect => self.dialog == Dialog::Connect,
             Command::Terminal => self.terminal_any_visible(),
             Command::WordWrap => self.word_wrap,
-            Command::PdfFullscreen | Command::PptxFullscreen | Command::DocxFullscreen => {
-                self.editor.pdf_fullscreen.is_some()
-            }
+            Command::PdfFullscreen
+            | Command::PptxFullscreen
+            | Command::DocxFullscreen
+            | Command::SpreadsheetFullscreen => self.editor.pdf_fullscreen.is_some(),
             Command::Extensions => self.dialog == Dialog::Extensions,
             _ => false,
         }
@@ -557,6 +568,14 @@ impl EditorApp {
                 self.set_explorer_visible(viewport, !visible);
             }
             Command::Find => {
+                if let Some(view) = self
+                    .documents
+                    .active_mut()
+                    .and_then(|doc| doc.spreadsheet_mut())
+                {
+                    view.find();
+                    return;
+                }
                 if let Some(view) = self.documents.active_mut().and_then(|doc| doc.pdf_mut())
                     && view.source.format.supports_text()
                 {
@@ -618,9 +637,15 @@ impl EditorApp {
                     self.reload_pdf(doc.id, ctx);
                 }
             }
-            Command::PdfFullscreen | Command::PptxFullscreen | Command::DocxFullscreen => {
-                self.toggle_pdf_fullscreen(ctx)
+            Command::SpreadsheetReload => {
+                if let Some(doc) = self.documents.active() {
+                    self.reload_spreadsheet(doc.id, ctx);
+                }
             }
+            Command::PdfFullscreen
+            | Command::PptxFullscreen
+            | Command::DocxFullscreen
+            | Command::SpreadsheetFullscreen => self.toggle_pdf_fullscreen(ctx),
             Command::Panel(panel) => self.toggle_panel(panel, ctx),
             Command::UiScaleStep(step) => self.set_ui_scale(self.ui_scale + step, ctx),
             Command::UiScaleReset => self.set_ui_scale(1., ctx),

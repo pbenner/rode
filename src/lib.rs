@@ -49,12 +49,14 @@ pub mod runtime;
 pub mod sandbox;
 pub mod sessions;
 pub mod slurm;
+pub mod spreadsheet;
 pub mod ssh;
 pub mod terminal;
 pub mod theme;
 pub(crate) mod transfers;
 pub mod vault;
 
+mod document_worker;
 mod keyboard;
 mod pipe;
 pub(crate) mod shared_folders;

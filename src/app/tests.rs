@@ -883,19 +883,7 @@ fn late_folder_browse_cannot_overwrite_another_dialog_or_user_input() {
     app.dialog_input = "keep-this.rs".into();
     let response = files::Response {
         path: "/old/folder".into(),
-        image: None,
-        binary: None,
-        pdf: None,
-        hex: None,
-        attachment: None,
-        notebook_codec: None,
-        notebook: None,
-        preview: None,
-        entries: vec![],
-        text: String::new(),
-        revision: String::new(),
-        project: None,
-        tool: None,
+        ..Default::default()
     };
     app.workers
         .workspace(&ctx)

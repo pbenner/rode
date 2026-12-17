@@ -2,15 +2,13 @@
 //! a private source snapshot, pipe bounds and a killable process retain the
 //! preview's cancellation, memory and deadline guarantees for malformed documents.
 use super::*;
+use crate::document_worker::{Snapshot, desktop_executable, limit_process};
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::net::UnixStream,
-    },
-    process::{Child, Stdio},
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    process::{Child, Command, Stdio},
     time::Instant,
 };
 
@@ -60,71 +58,6 @@ pub(super) struct Renderer {
     format: Format,
 }
 
-/// Linux passes a sealed anonymous memory file, avoiding plaintext temporary
-/// filesystem snapshots. The descriptor is released once the child acknowledges parsing it.
-enum Snapshot {
-    #[cfg(target_os = "linux")]
-    Memory(std::fs::File),
-    #[cfg(not(target_os = "linux"))]
-    Private(tempfile::NamedTempFile),
-}
-impl Snapshot {
-    fn new(bytes: &[u8]) -> Result<Self> {
-        #[cfg(target_os = "linux")]
-        {
-            // SAFETY: the name is NUL terminated; a successful descriptor is
-            // immediately transferred to its sole File owner.
-            let fd = unsafe {
-                libc::memfd_create(
-                    c"rode-pdf".as_ptr(),
-                    libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
-                )
-            };
-            ensure!(
-                fd >= 0,
-                "Cannot create PDF memory snapshot: {}",
-                std::io::Error::last_os_error()
-            );
-            let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
-            file.write_all(bytes)?;
-            // SAFETY: File owns a valid memfd, and this command accepts an
-            // integer mask. Sealing makes the byte snapshot immutable.
-            let sealed = unsafe {
-                libc::fcntl(
-                    file.as_raw_fd(),
-                    libc::F_ADD_SEALS,
-                    libc::F_SEAL_WRITE
-                        | libc::F_SEAL_GROW
-                        | libc::F_SEAL_SHRINK
-                        | libc::F_SEAL_SEAL,
-                )
-            };
-            ensure!(
-                sealed == 0,
-                "Cannot seal PDF memory snapshot: {}",
-                std::io::Error::last_os_error()
-            );
-            Ok(Self::Memory(file))
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let mut file = tempfile::Builder::new().prefix("rode-pdf-").tempfile()?;
-            file.write_all(bytes)?;
-            file.flush()?;
-            Ok(Self::Private(file))
-        }
-    }
-    fn path(&self) -> std::path::PathBuf {
-        match self {
-            #[cfg(target_os = "linux")]
-            Self::Memory(file) => {
-                format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd()).into()
-            }
-            #[cfg(not(target_os = "linux"))]
-            Self::Private(file) => file.path().to_path_buf(),
-        }
-    }
-}
 impl Drop for Renderer {
     fn drop(&mut self) {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
@@ -162,10 +95,11 @@ impl Renderer {
             .stdin(Stdio::from(stdin))
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::null());
-        super::limit_process(&mut command);
+        limit_process(&mut command);
         let child = command
             .spawn()
             .context("Cannot start the bundled Rust document renderer")?;
+        drop(command);
         let mut renderer = Self {
             child,
             stream,
@@ -312,22 +246,6 @@ impl Renderer {
         page.validate()?;
         Ok(page)
     }
-}
-
-fn desktop_executable() -> Result<std::path::PathBuf> {
-    let executable = std::env::current_exe()?;
-    // Cargo and the CI bundle place test executables in deps/ or tests/.
-    // Their sibling editor implements the same private renderer entry point.
-    if executable
-        .parent()
-        .and_then(Path::file_name)
-        .is_some_and(|n| n == "deps" || n == "tests")
-    {
-        return Ok(std::env::var_os("RODE_TEST_BINARY")
-            .map(Into::into)
-            .unwrap_or_else(|| executable.parent().unwrap().parent().unwrap().join("rode")));
-    }
-    rode_host_core::command::current_executable()
 }
 
 /// Validate in both processes before page geometry reaches rendering or the UI.

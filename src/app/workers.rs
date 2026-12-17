@@ -316,7 +316,18 @@ impl EditorApp {
                             !extension_cancel.load(Ordering::Acquire),
                             "Extension settings changed; reopen the document."
                         );
-                        if matches!(&request, Request::ReadHex { .. } | Request::ReadAuto { .. }) {
+                        if let Request::ReadBinary { path } = &request
+                            && crate::spreadsheet::is_path(path)
+                        {
+                            response.spreadsheet = Some(crate::spreadsheet::load(
+                                &encoded,
+                                &image_budget,
+                                &extension_cancel,
+                            )?);
+                        } else if matches!(
+                            &request,
+                            Request::ReadHex { .. } | Request::ReadAuto { .. }
+                        ) {
                             response.hex =
                                 Some(crate::binary::Loaded::decode(&encoded, &image_budget)?);
                         } else {
@@ -439,6 +450,9 @@ impl EditorApp {
             }
             let request = if let Some(format) = crate::pdf::Format::for_path(&path) {
                 self.status = format!("Opening {} preview…", format.label());
+                Request::ReadBinary { path: path.clone() }
+            } else if crate::spreadsheet::is_path(&path) {
+                self.status = "Opening spreadsheet preview…".into();
                 Request::ReadBinary { path: path.clone() }
             } else if crate::images::format_for(&path).is_some() {
                 Request::ReadImage { path: path.clone() }
