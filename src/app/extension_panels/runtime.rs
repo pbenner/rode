@@ -70,9 +70,7 @@ impl Instance {
         );
         let action = self
             .view
-            .actions
-            .iter()
-            .chain(self.view.action_groups.iter().flat_map(|g| &g.actions))
+            .all_actions()
             .find(|a| a.id == id && a.enabled)
             .context("Panel action is no longer available")?
             .clone();
@@ -93,9 +91,7 @@ impl Instance {
             && pending.settings == self.settings
             && self
                 .view
-                .actions
-                .iter()
-                .chain(self.view.action_groups.iter().flat_map(|g| &g.actions))
+                .all_actions()
                 .any(|a| *a == pending.action && a.enabled)
     }
     pub(super) fn confirm_action(&mut self) -> Result<()> {

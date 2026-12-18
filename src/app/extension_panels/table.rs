@@ -92,18 +92,30 @@ fn single_line(text: &str) -> Cow<'_, str> {
 
 /// Virtual rows bound native layout work even for the largest accepted table.
 /// Keyed identities survive insertions and renames; legacy tables use their index.
-pub(super) fn render_table(ui: &mut egui::Ui, id: (&str, usize), table: &protocol::Table) -> usize {
+pub(super) fn render_table(
+    ui: &mut egui::Ui,
+    id: (&str, usize),
+    table: &protocol::Table,
+    ready: bool,
+    chosen: &mut Option<String>,
+) -> usize {
     if !table.key.is_empty() {
         return ui
             .scope_builder(
                 egui::UiBuilder::new().id(("extension-table", id.0, &table.key)),
-                |ui| render_table_inner(ui, id, table),
+                |ui| render_table_inner(ui, id, table, ready, chosen),
             )
             .inner;
     }
-    render_table_inner(ui, id, table)
+    render_table_inner(ui, id, table, ready, chosen)
 }
-fn render_table_inner(ui: &mut egui::Ui, id: (&str, usize), table: &protocol::Table) -> usize {
+fn render_table_inner(
+    ui: &mut egui::Ui,
+    id: (&str, usize),
+    table: &protocol::Table,
+    ready: bool,
+    chosen: &mut Option<String>,
+) -> usize {
     let stable_id = (
         id.0,
         if table.key.is_empty() {
@@ -152,6 +164,7 @@ fn render_table_inner(ui: &mut egui::Ui, id: (&str, usize), table: &protocol::Ta
     let spacing = ui.spacing().item_spacing.x;
     let total_width = widths.iter().sum::<f32>() + spacing * widths.len().saturating_sub(1) as f32;
     let mut headers = Vec::new();
+    let mut rows = Vec::new();
     let frame = egui::Frame::new().inner_margin(4).show(ui, |ui| {
         egui::ScrollArea::both()
             .id_salt(("extension-table-scroll", &stable_id))
@@ -166,6 +179,13 @@ fn render_table_inner(ui: &mut egui::Ui, id: (&str, usize), table: &protocol::Ta
                     if index % 2 == 1 {
                         ui.painter()
                             .rect_filled(rect, 0., ui.visuals().faint_bg_color);
+                    }
+                    if let Some(row) = index.checked_sub(1)
+                        && row < table.row_actions.len()
+                    {
+                        // Reserve the background before painting text. Interactions
+                        // are registered after the table frame and cell labels.
+                        rows.push((row, rect, ui.painter().add(egui::Shape::Noop)));
                     }
                     let mut left = rect.left();
                     let header = index == 0;
@@ -264,7 +284,17 @@ fn render_table_inner(ui: &mut egui::Ui, id: (&str, usize), table: &protocol::Ta
             .iter()
             .any(|(_, rect)| grip_rect(*rect).contains(pos))
     });
-    if !on_grip && response.contains_pointer() && ui.input(|i| i.pointer.primary_pressed()) {
+    let row_pointer = ui
+        .input(|input| input.pointer.interact_pos())
+        .is_some_and(|pos| {
+            rows.iter()
+                .any(|(_, rect, _)| rect.intersect(output.inner_rect).contains(pos))
+        });
+    if !on_grip
+        && !row_pointer
+        && response.contains_pointer()
+        && ui.input(|i| i.pointer.primary_pressed())
+    {
         response.request_focus();
     }
     // Register after scroll/cell interactions, clipped to the actual viewport.
@@ -364,6 +394,50 @@ fn render_table_inner(ui: &mut egui::Ui, id: (&str, usize), table: &protocol::Ta
             "middle"
         },
     );
+    for (row, rect, background) in rows {
+        let target = rect.intersect(output.inner_rect);
+        if !target.is_positive() {
+            continue;
+        }
+        let action = &table.row_actions[row];
+        let row_id = egui::Id::new(("extension-table-row", &stable_id, &action.id));
+        let response = ui.add_enabled(ready && action.enabled, |ui: &mut egui::Ui| {
+            ui.interact(
+                target,
+                row_id,
+                keyboard::button_sense(ui, &action.label, Sense::click()),
+            )
+        });
+        keyboard::target(ui, &action.label, &response);
+        if response.hovered() || response.has_focus() || action.selected {
+            let fill = if action.selected {
+                ui.visuals().selection.bg_fill
+            } else {
+                ui.visuals().widgets.hovered.bg_fill
+            };
+            ui.painter()
+                .set(background, egui::Shape::rect_filled(rect, 2., fill));
+        }
+        if response.has_focus() {
+            ui.painter().with_clip_rect(output.inner_rect).rect_stroke(
+                rect.shrink(0.5),
+                2.,
+                ui.visuals().selection.stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        ui_probe::button(
+            ui,
+            &format!("extension-table-row:{}:{}:{}", id.0, table.key, action.id),
+            &response,
+        );
+        if response.clicked() {
+            response.request_focus();
+            keyboard::consume_activation(&response);
+            *chosen = Some(action.id.clone());
+        }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
     response.on_hover_text("Focus table: arrow keys, Page Up/Down, Home/End");
     output.inner
 }

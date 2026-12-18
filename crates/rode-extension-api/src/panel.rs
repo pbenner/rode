@@ -163,6 +163,10 @@ pub struct Table {
     pub title: String,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// Protocol 3: one native activation action per row, or empty for a read-only table.
+    /// IDs are stable record identities; these actions are placed by the table itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_actions: Vec<Action>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -179,6 +183,13 @@ pub struct Action {
     pub selected: bool,
 }
 impl View {
+    /// Every declared action shares validation, readiness and confirmation rules.
+    pub fn all_actions(&self) -> impl Iterator<Item = &Action> {
+        self.actions
+            .iter()
+            .chain(self.action_groups.iter().flat_map(|group| &group.actions))
+            .chain(self.tables.iter().flat_map(|table| &table.row_actions))
+    }
     /// Reject capabilities unavailable in the negotiated protocol, rather than
     /// accidentally accepting version-2 controls from a version-1 provider.
     pub fn validate_version(&self, api: u32) -> anyhow::Result<()> {
@@ -193,10 +204,13 @@ impl View {
                         && !s.collapsible
                         && s.default_open.is_none())
                     && self.metrics.iter().all(|x| x.key.is_empty())
-                    && self.tables.iter().all(|x| x.key.is_empty())
+                    && self
+                        .tables
+                        .iter()
+                        .all(|x| x.key.is_empty() && x.row_actions.is_empty())
                     && self.links.iter().all(|x| x.key.is_empty())
                     && self.action_groups.iter().all(|x| x.key.is_empty()),
-                "Panel protocol 3 required for composition and layout preferences"
+                "Panel protocol 3 required for composition, layout preferences and table row actions"
             );
         }
         if api == 1 {
@@ -330,11 +344,7 @@ impl View {
             );
         }
         keys.clear();
-        for a in self
-            .actions
-            .iter()
-            .chain(self.action_groups.iter().flat_map(|g| &g.actions))
-        {
+        for a in self.all_actions() {
             ensure!(
                 valid_key(&a.id)
                     && !lifecycle_action(&a.id)
@@ -344,7 +354,16 @@ impl View {
                 "Panel contains invalid actions"
             );
         }
-        ensure!(keys.len() <= 128, "Panel has too many actions");
+        ensure!(
+            self.actions.len()
+                + self
+                    .action_groups
+                    .iter()
+                    .map(|g| g.actions.len())
+                    .sum::<usize>()
+                <= 128,
+            "Panel has too many actions"
+        );
         for group in &self.action_groups {
             ensure!(text(&group.title), "Invalid action-group title");
         }
@@ -449,6 +468,7 @@ impl View {
                     && (1..=16).contains(&t.columns.len())
                     && t.columns.iter().all(|s| text(s))
                     && t.rows.len() <= 4096
+                    && (t.row_actions.is_empty() || t.row_actions.len() == t.rows.len())
                     && t.rows
                         .iter()
                         .all(|r| r.len() == t.columns.len() && r.iter().all(|s| text(s))),
@@ -718,6 +738,7 @@ mod tests {
                 title: "Events".into(),
                 columns: vec!["Event".into()],
                 rows: vec![],
+                row_actions: vec![],
             },
         );
         renamed.content.push(Content::Table {
@@ -735,6 +756,67 @@ mod tests {
         view.validate_version(2).unwrap();
         view.validate_version(3).unwrap();
         assert!(view.validate_version(1).is_err());
+    }
+    #[test]
+    fn table_row_actions_require_protocol_three_and_unambiguous_record_actions() {
+        let value = serde_json::json!({
+            "title":"Orders",
+            "tables":[{"key":"orders","title":"Orders","columns":["Order"],
+                "rows":[["123"],["456"]],"row_actions":[
+                    {"id":"order:123","label":"Open order 123","enabled":true},
+                    {"id":"order:456","label":"Open order 456","enabled":true,"confirm":"Open?"}
+                ]}],
+            "content":[{"kind":"table","key":"orders"}]
+        });
+        let view: View = serde_json::from_value(value).unwrap();
+        view.validate_version(3).unwrap();
+        assert!(view.validate_version(2).is_err());
+        assert!(view.validate_version(1).is_err());
+        assert_eq!(view.all_actions().count(), 2);
+        // Check row-action negotiation independently of keyed composition.
+        let mut automatic = view.clone();
+        automatic.content.clear();
+        automatic.tables[0].key.clear();
+        automatic.validate_version(3).unwrap();
+        assert!(automatic.validate_version(2).is_err());
+        automatic.tables[0].row_actions.clear();
+        automatic.validate_version(2).unwrap();
+        for case in 0..5 {
+            let mut view = view.clone();
+            match case {
+                0 => {
+                    view.tables[0].row_actions.pop();
+                }
+                1 => view.tables[0].row_actions[1].id = "order:123".into(),
+                2 => view.tables[0].row_actions[0].id = "tick".into(),
+                3 => view.tables[0].row_actions[0].label = "x".repeat(8193),
+                _ => {
+                    view.actions
+                        .push(Action::new("order:123", "Repeated action", true));
+                    view.content.push(Content::Actions {
+                        keys: vec!["order:123".into()],
+                    });
+                }
+            }
+            assert!(view.validate().is_err(), "case {case}");
+        }
+        let mut read_only = view;
+        read_only.tables[0].row_actions.clear();
+        let encoded = serde_json::to_value(read_only).unwrap();
+        assert!(encoded["tables"][0].get("row_actions").is_none());
+
+        // Table rows retain their own bound rather than the toolbar-action cap.
+        let mut large = automatic;
+        large.tables[0].rows = vec![vec!["Record".into()]; 4096];
+        large.tables[0].row_actions = (0..4096)
+            .map(|row| Action::new(&format!("record:{row}"), "Open record", true))
+            .collect();
+        large.validate_version(3).unwrap();
+        large.tables[0].rows.push(vec!["One too many".into()]);
+        large.tables[0]
+            .row_actions
+            .push(Action::new("record:4096", "Open record", true));
+        assert!(large.validate().is_err());
     }
     #[test]
     fn protocol_three_retains_settings_and_rejects_unknown_versions() {

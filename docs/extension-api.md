@@ -251,6 +251,16 @@ handle: drag it or focus it and use Up/Down. Double-click or press Home to resto
 automatic height. Manual heights are remembered per provider and stable table
 identity across refreshes and restarts. In automatic mode, short tables shrink
 to fit their rows.
+Protocol-3 tables can supply `row_actions`, with one ordinary action object per
+row, in the same order as `rows`. Clicking anywhere in a row or activating it by
+keyboard sends that action ID with the current form values. Use stable record
+IDs rather than row offsets. These actions share the normal enabled, selected
+and confirmation behaviour and need no separate buttons or layout references.
+Their IDs must be unique across the whole view. Omit `row_actions` for a read-only
+table; a nonempty list must match the row count (at most 4096 per table).
+For example: `"row_actions": [{"id":"order:123","label":"Open order 123","enabled":true}]`
+for a one-row table. This optional capability requires a host with row-action
+support; existing tables retain their wire format and scrolling behaviour.
 Columns start with content-based widths. Drag a header's right edge to resize
 that column, or focus its divider with Tab/keyboard hints and use Left/Right.
 Double-click the divider or press Home while it is focused to restore automatic

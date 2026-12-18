@@ -122,7 +122,7 @@ impl EditorApp {
                         .iter()
                         .any(|s| s.tables.contains(&index))
                     {
-                        render_table(ui, (&state.id, index), table);
+                        render_table(ui, (&state.id, index), table, state.ready(), &mut chosen);
                     }
                 }
                 for plot in &state.view.charts {
@@ -247,7 +247,7 @@ fn render_content(
                     .enumerate()
                     .find(|(_, t)| &t.key == key)
                 {
-                    render_table(ui, (&state.id, index), table);
+                    render_table(ui, (&state.id, index), table, state.ready(), chosen);
                 }
             }
             Content::Chart { key } => {
@@ -301,7 +301,13 @@ fn section_body(
         return;
     }
     for index in &section.tables {
-        render_table(ui, (&state.id, *index), &state.view.tables[*index]);
+        render_table(
+            ui,
+            (&state.id, *index),
+            &state.view.tables[*index],
+            state.ready(),
+            chosen,
+        );
     }
     render_fields(ui, state, false, chosen, Some(&section.fields));
     ui.horizontal_wrapped(|ui| {

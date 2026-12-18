@@ -11,6 +11,13 @@ Enter submission, links, and host-owned, field-merged settings. Declare
 in a legacy API-1 panel manifest) to use it. The included Stocks
 executable and separately installed providers use the same host and contracts.
 
+Protocol 3 adds keyed, ordered native layouts. Tables can declare `row_actions`:
+one ordinary `panel::Action` per row, with a unique, stable record ID. The host
+supports mouse and keyboard activation and applies the same readiness and
+confirmation rules as other actions. The table places its own row actions;
+they require no entries in `view.actions` or `content`. Existing read-only tables
+omit this optional field. Row actions require an updated host supporting them.
+
 `panel::Request` and `panel::Reply` carry one request at a time per provider.
 `server::serve` implements bounded serial JSON-line transport and validates
 requests before domain dispatch, then reply identities and negotiated view
