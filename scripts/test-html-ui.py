@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Browser HTML: CSS/assets, JavaScript, input, navigation and editable fallback."""
+
+import contextlib
+import hashlib
+import http.server
+import os
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/html-ui")
+from test_capabilities import html_browser, skip
+from ui_fixture import native_session, project_args
+from ui_harness import fixture_directory, fixture_environment, key, mouse_button, text
+
+HTML = """<!doctype html><meta charset="utf-8"><title>RODE HTML fixture</title>
+<link rel="stylesheet" href="assets/style.css">
+<button id="action">Change color</button><input id="entry" aria-label="Entry">
+<textarea aria-label="Multiline entry" style="position:absolute;left:240px;top:75px;width:200px;height:60px"></textarea>
+<p id="status">Starting JavaScript</p><p id="data">Loading local data</p>
+<p><a href="details.html">Local details</a></p>
+<p><a href="https://example.com/">External link</a></p>
+<svg width="120" height="50"><rect width="120" height="50" fill="orange"/></svg>
+<script src="assets/app.js"></script><img src="escape.txt" alt=""><img src="hidden-alias.txt" alt="">
+<div style="height:1800px"></div><p>End of HTML document</p>"""
+CSS = """body {margin:20px; background:rgb(24,44,74); color:white; font:20px sans-serif}
+button,input {display:block; width:180px; height:40px; margin-bottom:15px; box-sizing:border-box}
+a {color:white} body.changed {background:rgb(24,134,54)}"""
+JS = """let actions=0; document.querySelector('#action').onclick=()=>{
+    document.body.classList.add('changed'); document.querySelector('#action').textContent='Action '+(++actions);
+};
+document.querySelector('#status').textContent='JavaScript is working';
+Promise.all([fetch('assets/data.json').then(r=>r.json()),fetch('hidden-alias.txt')]).then(([d,r])=>document.querySelector('#data').textContent=d.message+' / '+(r.status===403?'Hidden alias blocked':'Hidden alias allowed'));"""
+
+
+def background(pixels, green=False):
+    return (
+        sum(
+            count
+            for (r, g, b), count in pixels.colors().items()
+            if r < 50 and (g > 100 and b < 90 if green else 25 < g < 70 and b > 55)
+        )
+        > pixels.width * pixels.height // 2
+    )
+
+
+def click_page(ui, x, y, button=1):
+    rect = next(b["rect"] for b in ui.layout()["buttons"] if b["name"] == "html-preview")
+    x, y = round(rect[0] + x), round(rect[1] + y)
+    ui.move_pointer(x, y)
+    mouse_button(x, y, button, True)
+    mouse_button(x, y, button, False)
+    if button == 1:
+        ui.control("html-preview", focused=True)
+    else:
+        ui.control("html-copy")
+
+
+def find_and_copy(ui, value):
+    key("f", ("Control_L",))
+    ui.control("html-find", focused=True)
+    ui.edit("html-find", value)
+    key("Return")
+    ui.control("html-preview", focused=True)
+    key("c", ("Control_L",))
+    ui.wait(lambda: ui.clipboard() == value, "Find/copy did not select " + value)
+
+
+@contextlib.contextmanager
+def external_stylesheet():
+    requests = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css")
+            self.end_headers()
+            self.wfile.write(b"body {background:rgb(174,24,124) !important}")
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield server.server_port, requests
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+
+
+def run():
+    browser = html_browser()
+    remote = os.environ.get("RODE_HTML_UI_CASE") == "ssh"
+    label = "ssh" if remote else "local"
+    with (
+        external_stylesheet() as (port, requests),
+        fixture_directory(prefix="rode-html-ui-") as base,
+    ):
+        project = base / "project"
+        (project / "assets").mkdir(parents=True)
+        path = project / "index.HTML"
+        html = HTML.replace(
+            '<link rel="stylesheet" href="assets/style.css">',
+            f'<link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="http://127.0.0.1:{port}/remote.css">',
+        )
+        path.write_text(html)
+        outside = base / "secret.txt"
+        outside.write_text("This must stay outside the HTML preview")
+        (project / "escape.txt").symlink_to(outside)
+        (project / ".secret.txt").write_text("Hidden asset must not be served")
+        (project / "hidden-alias.txt").symlink_to(project / ".secret.txt")
+        (project / "assets/style.css").write_text(CSS)
+        (project / "assets/app.js").write_text(JS)
+        (project / "assets/data.json").write_text('{"message":"Local data loaded"}')
+        (project / "details.html").write_text(
+            '<body style="background:rgb(24,134,54)">Local details page</body>'
+        )
+        env = fixture_environment(base)
+        # Missing runtimes must leave a usable editor, independent of optional coverage.
+        env["RODE_HTML_BROWSER"] = str(base / "missing-browser")
+        with native_session(
+            project_args(project, remote=remote), env, project, label + "-missing"
+        ) as ui:
+            ui.open_file(path.name)
+            ui.control("html-error")
+            ui.click("html-edit")
+            ui.source(html)
+        if not browser:
+            skip("html-browser", "Install Chromium or set RODE_HTML_BROWSER", test="test-html-ui")
+            return
+        env["RODE_HTML_BROWSER"] = browser
+        with native_session(
+            project_args(project, remote=remote, sandbox=True), env, project, label
+        ) as ui:
+            ui.open_file(path.name)
+            ui.control("html-ready")
+            ui.control("html-resource-error")
+            ui.wait_pixels("initial.png", "html-preview", background, "Linked CSS was not rendered")
+            click_page(ui, 60, 22, button=3)
+            ui.click("html-copy")
+            ui.absent("html-copy")
+            click_page(ui, 60, 35)
+            ui.wait_pixels(
+                "interactive.png",
+                "html-preview",
+                lambda p: background(p, True),
+                "JavaScript did not handle the button click",
+            )
+            find_and_copy(ui, "Action 1")
+            click_page(ui, 60, 90)
+            text("Interactive entry")
+            key("a", ("Control_L",))
+            key("c", ("Control_L",))
+            ui.wait(
+                lambda: ui.clipboard() == "Interactive entry",
+                "HTML input could not select/copy text",
+            )
+            key("Tab")
+            ui.control("html-preview", focused=True)
+            text("Line one")
+            key("Return")
+            text("Line two")
+            key("a", ("Control_L",))
+            key("c", ("Control_L",))
+            ui.wait(
+                lambda: ui.clipboard() == "Line one\nLine two", "HTML Tab or multiline input failed"
+            )
+            find_and_copy(ui, "Hidden alias blocked")
+            find_and_copy(ui, "Local data loaded")
+            click_page(ui, 500, 350)
+            key("a", ("Control_L",))
+            key("c", ("Control_L",))
+            ui.wait(
+                lambda: "JavaScript is working" in (ui.clipboard() or ""),
+                "Document text was not selectable",
+            )
+            click_page(ui, 70, 235)
+            ui.control("html-location:" + hashlib.sha256(b"/details.html").hexdigest())
+            ui.click("html-back")
+            ui.control("html-location:" + hashlib.sha256(b"/index.HTML").hexdigest())
+            ui.click("html-forward")
+            ui.control("html-location:" + hashlib.sha256(b"/details.html").hexdigest())
+            ui.click("html-home")
+            ui.control("html-location:" + hashlib.sha256(b"/index.HTML").hexdigest())
+            ui.wait_pixels(
+                "home.png", "html-preview", background, "Home did not reload the original document"
+            )
+            click_page(ui, 70, 280)
+            ui.control("html-external")
+            ui.wait_pixels(
+                "external.png",
+                "html-preview",
+                background,
+                "An external link discarded the document",
+            )
+            ui.click("html-preview", mouse_button=3)
+            ui.click("html-copy")
+            key("F11")
+            ui.control("pdf-fullscreen")
+            ui.absent("menu-file")
+            key("Escape")
+            ui.absent("pdf-fullscreen")
+            ui.resize(640, 900)
+            ui.control("html-fullscreen-toggle")
+            ui.resize(1380, 900)
+            ui.click("html-edit")
+            ui.source(html)
+            key("End", ("Control_L",))
+            text("\nunsaved HTML edit")
+            expected = html + "\nunsaved HTML edit"
+            ui.source(expected)
+            ui.click("html-show")
+            ui.control("html-ready")
+            ui.click("html-edit")
+            ui.source(expected)
+            ui.command("Save file")
+            ui.wait(lambda: "unsaved HTML edit" in path.read_text(), "HTML source did not save")
+            ui.source(path.read_text())
+            ui.click("html-show")
+            ui.click("html-scripts")
+            ui.wait_pixels(
+                "no-script.png",
+                "html-preview",
+                background,
+                "Disabling JavaScript broke the stylesheet",
+            )
+            ui.click("html-reload")
+            ui.control("html-ready")
+            assert not requests, "External resources were fetched without opting in"
+            ui.click("html-network")
+            ui.wait_pixels(
+                "web-resources.png",
+                "html-preview",
+                lambda pixels: (
+                    sum(
+                        count
+                        for (r, g, b), count in pixels.colors().items()
+                        if r > 130 and g < 70 and b > 90
+                    )
+                    > pixels.width * pixels.height // 2
+                ),
+                "Opted-in external CSS did not load",
+            )
+            assert requests
+
+        print(label + ": HTML assets, CSS, JavaScript, editing, copy, find and fullscreen passed.")
+
+
+if __name__ == "__main__":
+    run()

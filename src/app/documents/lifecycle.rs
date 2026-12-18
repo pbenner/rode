@@ -7,6 +7,9 @@ impl Document {
     /// Stop derived work while retaining editable buffers, undo history and
     /// notebook shutdown ownership. Reconnect may keep an existing paged view.
     pub(super) fn invalidate_previews(&mut self, include_pdf: bool) {
+        if let Some(view) = self.html_mut() {
+            view.stop();
+        }
         if let Some(view) = self.spreadsheet_mut() {
             view.invalidate();
         }
@@ -28,6 +31,11 @@ impl Document {
         let paged_feature = self.paged_feature();
         match &mut self.view {
             Representation::Source(views) => {
+                if id == Feature::Html.id()
+                    && let Some(view) = &mut views.html
+                {
+                    view.stop();
+                }
                 if id == Feature::Marp.id()
                     && let Some(view) = &mut views.marp
                 {
@@ -84,6 +92,9 @@ impl Documents {
     pub(in crate::app) fn close_readers(&mut self) -> Vec<crate::app::pdf_view::ReaderCleanup> {
         let mut jobs = Vec::new();
         for doc in &mut self.items {
+            if let Some(view) = doc.html_mut() {
+                view.stop();
+            }
             if let Some(view) = doc.pdf_mut() {
                 jobs.push(view.close_readers());
             }

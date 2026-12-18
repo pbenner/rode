@@ -32,7 +32,7 @@ Quarto is disabled by default.
 | CPU/GPU statistics | [System monitor](monitor.md) |
 | Coding agents | [Chat](agents.md) and [setup](agent-setup.md) |
 | Python, formatters and project tools | [Project tools](project-tools.md) |
-| Images, PDF, PowerPoint, Word and spreadsheets | [Images](images.md), [PDF](pdf.md), [PowerPoint](powerpoint.md), [Word](word.md), [Spreadsheets](spreadsheets.md) |
+| Images, PDF, HTML, PowerPoint, Word and spreadsheets | [Images](images.md), [PDF](pdf.md), [HTML](html.md), [PowerPoint](powerpoint.md), [Word](word.md), [Spreadsheets](spreadsheets.md) |
 
 File transfers also supplies Shared folders. Disabling it must unshare active
 folders before completing; busy mounts keep the current workspace open.

@@ -215,7 +215,7 @@ local/remote and capability-required coverage.
 | Terminals and allocations | `--test sessions --test slurm` | `test-sessions-ui.py`, `test-slurm-ui.py` |
 | Notebook output/kernels | `--test notebooks --test runtimes`; library tests in `rode-runtime-core` and `rode-session` | `test-notebooks-ui.py`, `test-slurm-notebooks-ui.py` |
 | Debugger | `--test debugger --test runtimes` | `test-debugger-ui.py`, `runtimes` suite |
-| Images, paged documents and workbooks | `--test images --test pdf --test spreadsheets`, `--lib pdf` | `test-images-ui.py`, `test-pdf-ui.py`, `test-pptx-ui.py`, `test-docx-ui.py`, `test-spreadsheets-ui.py` |
+| Images, HTML, paged documents and workbooks | `--test images --test pdf --test spreadsheets`, `--lib pdf`, `--lib html` | `test-images-ui.py`, `test-pdf-ui.py`, `test-pptx-ui.py`, `test-docx-ui.py`, `test-spreadsheets-ui.py`, `test-html-ui.py` |
 | Markdown/math | `--lib markdown`, `--lib math` | `test-markdown-ui.py`, `test-agent-markdown-ui.py` |
 | Language tools | `--test languages --test project` | `test-languages-ui.py`, `tools` suite |
 | LaTeX/Marp | `--test latex --test marp` | `test-latex-ui.py`, `test-marp-ui.py` |
@@ -224,6 +224,12 @@ local/remote and capability-required coverage.
 | Shares and encrypted projects | `--test vaults`, `--lib vaults`, `--lib project_bookmarks` | `test-shared-folders-ui.py`, `test-vaults-ui.py` |
 | Extension contracts/panels | `--test extensions`; `-p rode-extension-api --lib` | `test-extension-panels-ui.py`, `test-extension-charts-ui.py` |
 | Process ownership | `-p rode-runtime-core --lib process`, `-p rode-host-core --lib command::` | `test-desktop-lifetime-ui.py`, service/SSH integration suites |
+
+The document and remote document lanes provision a checksum-verified Chrome for
+Testing with `scripts/html_test_browser.py`. Its fixture-only launcher disables
+the browser sandbox for CI hosts without user namespaces; production previews
+keep Chromium's sandbox enabled. Set `RODE_HTML_BROWSER` when running HTML UI
+tests locally. Missing-runtime editing is tested independently of browser availability.
 
 Exact test names and assertions belong in the test sources. Preserve focused
 coverage for stale results, cancellation and acknowledged cleanup when refactoring

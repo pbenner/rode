@@ -33,6 +33,8 @@ pub enum Kind {
     Connection,
     /// Marp output and browser scratch, respecting encrypted source storage.
     Preview,
+    /// An isolated HTML renderer's disposable browser profile.
+    Browser,
     /// A temporary bare Git repository used to prepare agent undo.
     Undo,
     /// An incomplete, unpublished runtime installation.
@@ -45,6 +47,7 @@ impl Kind {
             Self::State => "rode-state-",
             Self::Connection => "r-",
             Self::Preview => ".rode-marp-",
+            Self::Browser => "rode-html-",
             Self::Undo => "rode-undo-",
             Self::RuntimeStage => ".incoming-",
         }
@@ -65,11 +68,14 @@ impl Kind {
                         suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_alphanumeric())
                     })
                 }
-                Self::Preview | Self::Undo | Self::RuntimeStage => false,
+                Self::Preview | Self::Browser | Self::Undo | Self::RuntimeStage => false,
             }
     }
     fn tree(self) -> bool {
-        matches!(self, Self::Preview | Self::Undo | Self::RuntimeStage)
+        matches!(
+            self,
+            Self::Preview | Self::Browser | Self::Undo | Self::RuntimeStage
+        )
     }
 }
 
@@ -297,6 +303,7 @@ fn named(name: &str) -> Option<(Kind, u32)> {
         Kind::Helper,
         Kind::State,
         Kind::Preview,
+        Kind::Browser,
         Kind::Undo,
         Kind::RuntimeStage,
     ]
@@ -749,7 +756,7 @@ mod tests {
         let root = private_root();
         let outside = private_root();
         fs::write(outside.path().join("keep"), "important").unwrap();
-        for kind in [Kind::Preview, Kind::Undo, Kind::RuntimeStage] {
+        for kind in [Kind::Preview, Kind::Browser, Kind::Undo, Kind::RuntimeStage] {
             let scratch = Directory::at(root.path(), kind).unwrap();
             let path = scratch.path().to_owned();
             fs::create_dir(path.join("nested")).unwrap();

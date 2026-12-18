@@ -54,6 +54,8 @@ pub enum Feature {
     Images,
     /// Native Markdown rendering and inline images.
     Markdown,
+    /// Rich HTML/CSS and optional JavaScript in a private browser renderer.
+    Html,
     /// Read-only PDF document previews.
     Pdf,
     /// Read-only native PowerPoint presentation previews.
@@ -90,6 +92,7 @@ impl Feature {
             Self::Agents => "rode.agents",
             Self::Images => "rode.images",
             Self::Markdown => "rode.markdown",
+            Self::Html => "rode.html",
             Self::Pdf => "rode.pdf",
             Self::Pptx => "rode.pptx",
             Self::Docx => "rode.docx",
@@ -251,6 +254,12 @@ impl Registry {
                 "Markdown previews",
                 "Native rendering from the current unsaved buffer.",
                 "Preview action",
+            ),
+            (
+                Feature::Html,
+                "HTML previews",
+                "HTML/CSS, images and interactive JavaScript using Chromium.",
+                "Opened HTML / Preview action",
             ),
             (
                 Feature::Pdf,

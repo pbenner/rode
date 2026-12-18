@@ -292,3 +292,41 @@ fn unchanged_text_notebook_reloads_retain_live_outputs_and_cell_identity() {
     assert_eq!(cell.outputs().len(), 1);
     assert!(!doc.dirty());
 }
+
+#[test]
+fn html_source_survives_feature_changes_renaming_and_reload() {
+    let images = Arc::new(markdown::Images::default());
+    let shutdowns = notebook_view::Shutdowns::default();
+    let mut docs = Documents::default();
+    docs.open(
+        Response {
+            path: "/project/page.html".into(),
+            text: "<h1>Original</h1>".into(),
+            ..Default::default()
+        },
+        &images,
+        &shutdowns,
+    );
+    assert!(docs.active().unwrap().html().unwrap().showing);
+    assert!(!docs.active().unwrap().source_visible());
+    docs.disable_feature(crate::extensions::Feature::Html.id());
+    let doc = docs.active_mut().unwrap();
+    assert!(doc.source_visible());
+    assert_eq!(doc.text, "<h1>Original</h1>");
+    doc.reload(
+        Response {
+            path: "/project/page.html".into(),
+            text: "<h1>Reloaded</h1>".into(),
+            ..Default::default()
+        },
+        &images,
+        &shutdowns,
+    );
+    assert!(!doc.html().unwrap().showing);
+    assert_eq!(doc.text, "<h1>Reloaded</h1>");
+    doc.html_mut().unwrap().showing = true;
+    doc.renamed("/project/page.txt".into());
+    assert!(doc.html().is_none());
+    assert!(doc.source_visible());
+    assert!(!doc.read_only());
+}

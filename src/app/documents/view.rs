@@ -13,6 +13,7 @@ pub(in crate::app) struct NotebookParse {
 #[derive(Default)]
 pub(in crate::app) struct SourceViews {
     pub markdown: Option<markdown::Preview>,
+    pub html: Option<html_view::View>,
     pub marp: Option<marp_view::View>,
 }
 
@@ -89,6 +90,21 @@ impl Document {
             Representation::Source(views) => Some(views),
             _ => None,
         }
+    }
+    /// Whether the current document presentation uses the shared fullscreen reader.
+    pub(in crate::app) fn fullscreen_reader(&self) -> bool {
+        self.pdf().is_some()
+            || self.spreadsheet().is_some()
+            || self.html().is_some_and(|view| view.showing)
+    }
+    pub(in crate::app) fn html(&self) -> Option<&html_view::View> {
+        match &self.view {
+            Representation::Source(views) => views.html.as_ref(),
+            _ => None,
+        }
+    }
+    pub(in crate::app) fn html_mut(&mut self) -> Option<&mut html_view::View> {
+        self.source_views_mut()?.html.as_mut()
     }
     pub(in crate::app) fn markdown(&self) -> Option<&markdown::Preview> {
         match &self.view {
@@ -228,6 +244,7 @@ impl Document {
             Representation::Source(views) => {
                 !views.markdown.as_ref().is_some_and(|view| view.showing)
                     && !views.marp.as_ref().is_some_and(|view| view.showing)
+                    && !views.html.as_ref().is_some_and(|view| view.showing)
             }
             Representation::Notebook(view) => view.as_ref().is_some_and(|view| view.source_mode()),
             _ => false,
@@ -259,7 +276,11 @@ impl Document {
     pub(in crate::app) fn feature(&self) -> Option<crate::extensions::Feature> {
         use crate::extensions::Feature;
         match &self.view {
-            Representation::Source(_) => None,
+            Representation::Source(views) => views
+                .html
+                .as_ref()
+                .filter(|v| v.showing)
+                .map(|_| Feature::Html),
             Representation::Binary(_) => Some(Feature::Binary),
             Representation::Image(_) => Some(Feature::Images),
             Representation::Paged(_) => self.paged_feature(),

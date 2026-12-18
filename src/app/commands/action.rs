@@ -52,6 +52,8 @@ pub(in crate::app) enum Command {
     Breakpoint,
     ReloadImage,
     Markdown,
+    Html,
+    HtmlFullscreen,
     MarpNew,
     MarpSlides,
     LatexBuild,
@@ -160,6 +162,8 @@ impl Command {
         Self::Breakpoint,
         Self::ReloadImage,
         Self::Markdown,
+        Self::Html,
+        Self::HtmlFullscreen,
         Self::Build,
         Self::ReloadPdf,
         Self::PdfFullscreen,
@@ -305,6 +309,8 @@ impl Command {
             Self::Breakpoint => Definition::new("Toggle breakpoint", Icon::Check)
                 .palette("Debug: Toggle breakpoint"),
             Self::ReloadImage => Definition::new("Image: Reload preview", Icon::Refresh),
+            Self::Html => Definition::new("HTML: Toggle preview", Icon::Files),
+            Self::HtmlFullscreen => Definition::new("HTML: Toggle fullscreen", Icon::Files),
             Self::Markdown => {
                 Definition::new("Markdown preview", Icon::Files).palette("Markdown: Toggle preview")
             }
@@ -399,6 +405,7 @@ impl Command {
             Self::DebugStop => (egui::Modifiers::SHIFT, Key::F5),
             Self::Breakpoint => (egui::Modifiers::NONE, Key::F9),
             Self::Markdown => (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::R),
+            Self::HtmlFullscreen => (egui::Modifiers::NONE, Key::F11),
             Self::PdfFullscreen => (egui::Modifiers::NONE, Key::F11),
             Self::Extensions => (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::X),
             Self::NotebookRun => (egui::Modifiers::SHIFT, Key::Enter),
@@ -439,7 +446,7 @@ impl Command {
                             }
                         }
                         consumed
-                    } else if matches!(self, Self::DebugOver | Self::PdfFullscreen) {
+                    } else if matches!(self, Self::DebugOver | Self::PdfFullscreen | Self::HtmlFullscreen) {
                         // Context menus and debugger stepping own modified function
                         // keys; these commands require exact modifier matching.
                         let mut consumed = false;
@@ -494,7 +501,8 @@ impl EditorApp {
             Command::Connect => self.dialog == Dialog::Connect,
             Command::Terminal => self.terminal_any_visible(),
             Command::WordWrap => self.word_wrap,
-            Command::PdfFullscreen
+            Command::HtmlFullscreen
+            | Command::PdfFullscreen
             | Command::PptxFullscreen
             | Command::DocxFullscreen
             | Command::SpreadsheetFullscreen => self.editor.pdf_fullscreen.is_some(),
@@ -571,6 +579,15 @@ impl EditorApp {
                 if let Some(view) = self
                     .documents
                     .active_mut()
+                    .and_then(|d| d.html_mut())
+                    .filter(|v| v.showing)
+                {
+                    view.find_focus = true;
+                    return;
+                }
+                if let Some(view) = self
+                    .documents
+                    .active_mut()
                     .and_then(|doc| doc.spreadsheet_mut())
                 {
                     view.find();
@@ -605,6 +622,7 @@ impl EditorApp {
                 }
             }
             Command::Markdown => self.toggle_markdown(ctx),
+            Command::Html => self.toggle_html(ctx),
             Command::MarpNew => self.submit_editor_operation(
                 editor_operations::Operation::Create {
                     viewport: self.command_editor(ctx),
@@ -642,7 +660,8 @@ impl EditorApp {
                     self.reload_spreadsheet(doc.id, ctx);
                 }
             }
-            Command::PdfFullscreen
+            Command::HtmlFullscreen
+            | Command::PdfFullscreen
             | Command::PptxFullscreen
             | Command::DocxFullscreen
             | Command::SpreadsheetFullscreen => self.toggle_pdf_fullscreen(ctx),

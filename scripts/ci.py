@@ -95,6 +95,8 @@ CONTEXT_ENV = (
     "RODE_INSTALL_UI_PROVIDER",
     "RODE_PPTX_UI_CASE",
     "RODE_DOCX_UI_CASE",
+    "RODE_HTML_UI_CASE",
+    "RODE_HTML_BROWSER",
     "RODE_SPREADSHEETS_UI_CASE",
     "RODE_NOTEBOOK_FORMAT_CASE",
 )
@@ -280,6 +282,7 @@ SUITES = {
             for batched in ("0", "1")
         ],
         ui("pdf", RODE_PDF_UI_CASE="local"),
+        ui("html", RODE_HTML_UI_CASE="local"),
         ui("pptx", RODE_PPTX_UI_CASE="local"),
         ui("docx", RODE_DOCX_UI_CASE="local"),
         ui("spreadsheets", RODE_SPREADSHEETS_UI_CASE="local"),
@@ -307,6 +310,7 @@ SUITES = {
             for batched in ("0", "1")
         ],
         ui("pdf", RODE_PDF_UI_CASE="ssh"),
+        ui("html", RODE_HTML_UI_CASE="ssh"),
         ui("pptx", RODE_PPTX_UI_CASE="ssh"),
         ui("docx", RODE_DOCX_UI_CASE="ssh"),
         ui("spreadsheets", RODE_SPREADSHEETS_UI_CASE="ssh"),
@@ -786,6 +790,8 @@ def suite_environment(name):
             "RODE_TEST_REQUIRED_CAPABILITIES",
         ):
             env.pop(key, None)
+    if name in ("documents", "remote", "remote-documents"):
+        env["RODE_TEST_REQUIRED_CAPABILITIES"] = "html-browser"
     if name in ("runtimes", "remote-runtimes"):
         env["RODE_TEST_REQUIRED_CAPABILITIES"] = "jupyter,debugpy,lldb"
     if name in ("ssh", "remote-smoke"):

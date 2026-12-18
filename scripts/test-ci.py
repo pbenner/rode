@@ -858,7 +858,7 @@ class DependencySetupTests(unittest.TestCase):
         for name in ("dirname", "env"):
             (self.tools / name).symlink_to(shutil.which(name))
         self.bash = shutil.which("bash")
-        for name in ("sudo", "apt-get", "npm", "uv", "uvx"):
+        for name in ("sudo", "apt-get", "npm", "uv", "uvx", "python3"):
             self.tool(name)
 
     def tool(self, name):
@@ -871,6 +871,7 @@ class DependencySetupTests(unittest.TestCase):
             "with Path('calls.jsonl').open('a') as log:\n"
             " log.write(json.dumps(dict(name=name,args=sys.argv[1:],frontend=os.environ.get('DEBIAN_FRONTEND')))+'\\n')\n"
             "if name=='uvx': sys.stdin.read()\n"
+            "if name=='python3': print('/fixture/html-browser')\n"
             "if name=='apt-get' and os.environ.get('FAIL_APT_PHASE') in sys.argv[1:]: sys.exit(100)\n"
         )
         path.chmod(0o755)
@@ -990,7 +991,15 @@ class DependencySetupTests(unittest.TestCase):
             with self.subTest(suite=suite):
                 result, calls = self.run_setup(suite)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual([call["name"] for call in calls], ["apt-get", "apt-get"])
+                expected = ["apt-get", "apt-get"]
+                if suite in ("documents", "remote"):
+                    expected.append("python3")
+                    self.assertEqual(calls[-1]["args"], ["scripts/html_test_browser.py"])
+                    self.assertIn(
+                        "RODE_HTML_BROWSER=/fixture/html-browser",
+                        (self.root / "exports").read_text(),
+                    )
+                self.assertEqual([call["name"] for call in calls], expected)
                 self.assertFalse(
                     any(arg.startswith("golang-") for call in calls for arg in call["args"])
                 )

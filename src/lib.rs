@@ -35,6 +35,7 @@ pub mod environment;
 pub mod extensions;
 pub mod files;
 mod host;
+pub mod html;
 pub mod images;
 pub mod languages;
 pub mod latex;

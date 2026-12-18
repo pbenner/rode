@@ -36,6 +36,9 @@ case "$suite" in
     documents|remote|runtimes) packages+=(gocryptfs) ;;
 esac
 if [[ "$suite" == runtimes ]]; then packages+=(lldb-19); fi
+case "$suite" in
+    documents|remote) packages+=(libnss3 libnspr4 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libgbm1) ;;
+esac
 # Bound each connection/read; the CI command also has an overall 600-second deadline.
 # APT retries individual downloads, retaining completed archives; do not retry
 # dpkg installation or silently continue with incomplete package indexes.
@@ -90,5 +93,12 @@ if [[ -n "${GITHUB_ENV:-}" ]]; then
         echo "RODE_TEST_RUFF=$PWD/target/test-tools/bin/ruff" >> "$GITHUB_ENV"
         echo "RODE_TEST_LLDB=/usr/bin/lldb-dap-19" >> "$GITHUB_ENV"
         echo "RODE_TEST_JUPYTER=$PWD/target/notebook-env/bin/python" >> "$GITHUB_ENV"
+    fi
+fi
+
+if [[ "$suite" == documents || "$suite" == remote ]]; then
+    browser=$(python3 scripts/html_test_browser.py)
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+        echo "RODE_HTML_BROWSER=$browser" >> "$GITHUB_ENV"
     fi
 fi

@@ -205,7 +205,7 @@ impl EditorApp {
         let Some(doc) = self.documents.active() else {
             return false;
         };
-        let feature = doc.feature();
+        let feature = doc.feature().filter(|feature| *feature != Feature::Html);
         if let Some(feature) = feature
             && !self.feature(feature)
         {

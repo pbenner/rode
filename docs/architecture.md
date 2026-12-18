@@ -56,6 +56,7 @@ Start with the owner of the behavior being changed:
 | Host runtime registration, attachment/replay and execution | `crates/rode-session/src/runtimes/` |
 | Project tools and Git | `src/app/workbench/`, `src/app/git_gutter/` |
 | Documents and notebook views | `src/app/pdf_view.rs`, `src/app/notebook_view.rs`, `src/notebook.rs` |
+| HTML browser previews | `src/html/`, `src/app/html_view.rs` |
 | Notebook kernel coordination | `src/app/notebook_view/session.rs`, `src/app/notebook_view/shutdowns.rs` |
 | File manager and shared folders | `src/app/transfers/`, `src/transfers/`, `src/shared_folders.rs` |
 | Allocations and compute targets | `src/app/slurm_view.rs`, `crates/rode-host-core/src/slurm/` |
