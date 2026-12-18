@@ -113,6 +113,160 @@ fn browser_renders_css_javascript_and_cleans_up_its_process() {
 }
 
 #[test]
+#[ignore = "requires RODE_HTML_BROWSER pointing to Chromium"]
+fn browser_typesets_offline_math_and_copies_latex_with_document_scripts_on_or_off() {
+    fn copy(
+        renderer: &Renderer,
+        context: &egui::Context,
+        wakes: &mpsc::Receiver<()>,
+        accept: impl Fn(&str) -> bool,
+    ) -> String {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let _ = context.run(egui::RawInput::default(), |_| {});
+            {
+                let mut state = renderer.state();
+                assert!(state.error.is_none(), "{:?}", state.error);
+                assert!(state.problems.is_empty(), "{:?}", state.problems);
+                if let Some(value) = state.selection.take() {
+                    if accept(&value) {
+                        return value;
+                    }
+                    assert!(Instant::now() < deadline, "Unexpected clipboard: {value:?}");
+                }
+            }
+            assert!(renderer.send("rode.selection", json!({})));
+            wakes
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("HTML math or clipboard never became ready");
+        }
+    }
+    for scripts in [true, false] {
+        let context = egui::Context::default();
+        let (wake, ready) = mpsc::channel();
+        context.set_request_repaint_callback(move |_| {
+            let _ = wake.send(());
+        });
+        let source = r#"<!doctype html><meta charset="utf-8">
+<span id="inline">Before \(\frac{1}{2}+\sqrt{x}\) after<script>void 'INVISIBLE_SCRIPT';</script><style>#absent{color:red}</style><span hidden>INVISIBLE_COPY</span></span>
+<div id="display">\[\int_0^1 x^2\,dx=\frac{1}{3}\]</div>
+<p id="dollar">$x^2$ and $$y^2$$</p>
+<pre id="code">\(code stays literal\)</pre>
+<span class="no-math" id="literal">$not math$</span>
+<mjx-container id="existing">\(already rendered\)</mjx-container>
+<math id="native"><mfrac><mn>1</mn><mn>2</mn></mfrac></math>
+<p id="invalid">$\frac{1}$</p>
+<script>window.katex={marker:'document renderer'};
+window.MathJax={startup:{promise:Promise.resolve()}};</script>"#;
+        let site = Site::new(source.into(), "/project/math.html", Some("/project")).unwrap();
+        let reader: ReadAsset = Arc::new(|path| bail!("Unexpected math asset read: {path}"));
+        let renderer = Renderer::start(
+            site,
+            reader,
+            scripts,
+            false,
+            Arc::new(crate::images::Budget::default()),
+            context.clone(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !renderer.state().loaded {
+            let _ = context.run(egui::RawInput::default(), |_| {});
+            assert!(
+                renderer.state().error.is_none(),
+                "{:?}",
+                renderer.state().error
+            );
+            ready
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("HTML math page did not load");
+        }
+        // Run after the fallback's DOM work and actual font loading. Report via
+        // the same copy bridge as the GUI; no test-only browser protocol exists.
+        assert!(renderer.send(
+            "Runtime.evaluate",
+            json!({"expression":r#"
+document.body.getBoundingClientRect();
+document.fonts.ready.then(() => {
+    const report = {
+        inline: document.querySelector('#inline annotation')?.textContent,
+        display: !!document.querySelector('#display .katex-display'),
+        dollar: document.querySelectorAll('#dollar .katex').length,
+        code: document.querySelector('#code').innerHTML,
+        literal: document.querySelector('#literal').innerHTML,
+        existing: document.querySelector('#existing').innerHTML,
+        native: document.querySelector('#native mfrac')?.textContent,
+        invalid: !!document.querySelector('#invalid .katex-error'),
+        font: document.fonts.check('16px KaTeX_Main'),
+        ownRenderer: window.katex?.marker || null,
+    };
+    const result = document.createElement('p');
+    result.textContent = JSON.stringify(report);
+    document.body.append(result);
+    getSelection().selectAllChildren(result);
+});"#})
+        ));
+        let report = copy(&renderer, &context, &ready, |value| value.starts_with('{'));
+        let report: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(report["inline"], r"\frac{1}{2}+\sqrt{x}");
+        assert_eq!(report["display"], true);
+        assert_eq!(report["dollar"], 2);
+        assert_eq!(report["code"], r"\(code stays literal\)");
+        assert_eq!(report["literal"], "$not math$");
+        assert_eq!(report["existing"], r"\(already rendered\)");
+        assert_eq!(report["native"], "12");
+        assert_eq!(report["invalid"], true);
+        assert_eq!(report["font"], true);
+        assert_eq!(
+            report["ownRenderer"].as_str(),
+            scripts.then_some("document renderer")
+        );
+        assert!(renderer.send(
+            "Runtime.evaluate",
+            json!({"expression":
+            "getSelection().selectAllChildren(document.querySelector('#inline'))"})
+        ));
+        assert_eq!(
+            copy(&renderer, &context, &ready, |value| value
+                .starts_with("Before")),
+            r"Before $\frac{1}{2}+\sqrt{x}$ after"
+        );
+        assert!(renderer.send("Runtime.evaluate", json!({"expression":r#"
+(() => {
+    const node = document.createTreeWalker(document.querySelector('#inline .katex-html'), NodeFilter.SHOW_TEXT).nextNode();
+    const range = document.createRange(); range.selectNodeContents(node);
+    getSelection().removeAllRanges(); getSelection().addRange(range);
+    window.beforeCopy = {node, start: getSelection().anchorOffset, end: getSelection().focusOffset};
+})();"#})));
+        assert_eq!(
+            copy(&renderer, &context, &ready, |value| value.starts_with('$')),
+            r"$\frac{1}{2}+\sqrt{x}$"
+        );
+        assert!(renderer.send("Runtime.evaluate", json!({"expression":r#"
+window.keptSelection = getSelection().anchorNode === beforeCopy.node
+    && getSelection().focusNode === beforeCopy.node
+    && getSelection().anchorOffset === beforeCopy.start && getSelection().focusOffset === beforeCopy.end;
+document.body.innerHTML = '<span class="katex" id="pretypeset">Already rendered</span>';
+document.head.querySelectorAll('style').forEach(node => node.remove());
+const style = document.createElement('style'); style.textContent = '.katex {font-size:31px}'; document.head.append(style);
+"#})));
+        assert!(renderer.send(
+            "Runtime.evaluate",
+            json!({"expression":super::math::script()})
+        ));
+        assert!(renderer.send("Runtime.evaluate", json!({"expression":r#"
+const report = document.createElement('p');
+report.textContent = `kept:${keptSelection}|styles:${document.querySelectorAll('style').length}|size:${getComputedStyle(document.querySelector('#pretypeset')).fontSize}`;
+document.body.append(report); getSelection().selectAllChildren(report);
+"#})));
+        assert_eq!(
+            copy(&renderer, &context, &ready, |value| value
+                .starts_with("kept:")),
+            "kept:true|styles:1|size:31px"
+        );
+    }
+}
+
+#[test]
 fn hidden_paths_control_bytes_and_other_origins_are_rejected() {
     let site = Site::new(String::new(), "/project/index.html", Some("/project")).unwrap();
     for suffix in [

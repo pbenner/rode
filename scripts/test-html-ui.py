@@ -12,25 +12,35 @@ ROOT = Path(__file__).resolve().parent.parent
 os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/html-ui")
 from test_capabilities import html_browser, skip
 from ui_fixture import native_session, project_args
-from ui_harness import fixture_directory, fixture_environment, key, mouse_button, text
+from ui_harness import click, fixture_directory, fixture_environment, key, mouse_button, text
 
-HTML = """<!doctype html><meta charset="utf-8"><title>RODE HTML fixture</title>
+HTML = r"""<!doctype html><meta charset="utf-8"><title>RODE HTML fixture</title>
 <link rel="stylesheet" href="assets/style.css">
 <button id="action">Change color</button><input id="entry" aria-label="Entry">
 <textarea aria-label="Multiline entry" style="position:absolute;left:240px;top:75px;width:200px;height:60px"></textarea>
+<div style="position:fixed;left:300px;top:20px;font:20px monospace;line-height:30px">Select this text.</div>
+<div style="position:fixed;left:300px;top:165px">Formula \(\frac{1}{2}+\sqrt{x}\) end.
+<div>\[\int_0^1 x^2\,dx=\frac{1}{3}\]</div>
+<pre>Code \(leave this alone\)</pre><span hidden>INVISIBLE_COPY</span>
+<script>void 'INVISIBLE_SCRIPT';</script></div>
 <p id="status">Starting JavaScript</p><p id="data">Loading local data</p>
 <p><a href="details.html">Local details</a></p>
 <p><a href="https://example.com/">External link</a></p>
 <svg width="120" height="50"><rect width="120" height="50" fill="orange"/></svg>
 <script src="assets/app.js"></script><img src="escape.txt" alt=""><img src="hidden-alias.txt" alt="">
-<div style="height:1800px"></div><p>End of HTML document</p>"""
+<div style="height:1800px;width:1800px"></div><p>End of HTML document</p>"""
 CSS = """body {margin:20px; background:rgb(24,44,74); color:white; font:20px sans-serif}
 button,input {display:block; width:180px; height:40px; margin-bottom:15px; box-sizing:border-box}
-a {color:white} body.changed {background:rgb(24,134,54)}"""
+a {color:white} body.changed {background:rgb(24,134,54)}
+body.scrolled {background:rgb(134,34,144)} body.sideways {background:rgb(24,134,144)}"""
 JS = """let actions=0; document.querySelector('#action').onclick=()=>{
     document.body.classList.add('changed'); document.querySelector('#action').textContent='Action '+(++actions);
 };
 document.querySelector('#status').textContent='JavaScript is working';
+addEventListener('scroll',()=>{
+    document.body.classList.toggle('scrolled',scrollY>=20);
+    document.body.classList.toggle('sideways',scrollX>=20);
+});
 Promise.all([fetch('assets/data.json').then(r=>r.json()),fetch('hidden-alias.txt')]).then(([d,r])=>document.querySelector('#data').textContent=d.message+' / '+(r.status===403?'Hidden alias blocked':'Hidden alias allowed'));"""
 
 
@@ -57,6 +67,50 @@ def click_page(ui, x, y, button=1):
         ui.control("html-copy")
 
 
+def scroll_page(ui):
+    point = ui.control("html-preview", hovered=True)
+    click(*point, button=5)
+    ui.wait_pixels(
+        "wheel-down.png",
+        "html-preview",
+        lambda pixels: (
+            sum(
+                count
+                for (r, g, b), count in pixels.colors().items()
+                if r > 100 and g < 70 and b > 100
+            )
+            > pixels.width * pixels.height // 2
+        ),
+        "A wheel notch did not scroll the HTML page by a usable distance",
+    )
+    click(*point, button=4)
+    ui.wait_pixels(
+        "wheel-up.png", "html-preview", background, "The HTML page did not scroll back to the top"
+    )
+    click(*point, button=7)
+    ui.wait_pixels(
+        "wheel-right.png",
+        "html-preview",
+        lambda pixels: (
+            sum(
+                count
+                for (r, g, b), count in pixels.colors().items()
+                if r < 70 and g > 100 and b > 100
+            )
+            > pixels.width * pixels.height // 2
+        ),
+        "Horizontal wheel input did not scroll the HTML page",
+    )
+    click(*point, button=6)
+    ui.wait_pixels(
+        "wheel-left.png",
+        "html-preview",
+        background,
+        "The HTML page did not scroll back to the left",
+    )
+    ui.layout(lambda state: not state.get("scrolling", False), "HTML wheel input did not settle")
+
+
 def find_and_copy(ui, value):
     key("f", ("Control_L",))
     ui.control("html-find", focused=True)
@@ -65,6 +119,46 @@ def find_and_copy(ui, value):
     ui.control("html-preview", focused=True)
     key("c", ("Control_L",))
     ui.wait(lambda: ui.clipboard() == value, "Find/copy did not select " + value)
+
+
+def drag_text(ui):
+    rect = next(b["rect"] for b in ui.layout()["buttons"] if b["name"] == "html-preview")
+    start = round(rect[0] + 300), round(rect[1] + 35)
+    # End inside the last glyph. Overshooting a fixed-position block asks the
+    # browser for the body caret, whose document order is unrelated to that row.
+    end = round(rect[0] + 503), start[1]
+    ui.move_pointer(*start)
+    mouse_button(*start, 1, True)
+    ui.move_pointer(*end)
+    mouse_button(*end, 1, False)
+    ui.control("html-preview", focused=True)
+    key("c", ("Control_L",))
+    ui.wait(lambda: ui.clipboard() == "Select this text.", "Dragging did not select HTML text")
+
+
+def copy_math(ui):
+    click_page(ui, 900, 400)
+    key("a", ("Control_L",))
+    ui.click("html-preview", mouse_button=3)
+    ui.click("html-copy")
+
+    def copied():
+        value = ui.clipboard() or ""
+        return not any(
+            marker in value for marker in ("INVISIBLE_COPY", "INVISIBLE_SCRIPT")
+        ) and all(
+            part in value
+            for part in (
+                r"Formula $\frac{1}{2}+\sqrt{x}$ end.",
+                r"$$\int_0^1 x^2\,dx=\frac{1}{3}$$",
+                r"Code \(leave this alone\)",
+            )
+        )
+
+    ui.wait(
+        copied,
+        "Offline math did not render/copy as LaTeX, or changed a code block",
+    )
 
 
 @contextlib.contextmanager
@@ -117,7 +211,13 @@ def run():
         (project / "assets/app.js").write_text(JS)
         (project / "assets/data.json").write_text('{"message":"Local data loaded"}')
         (project / "details.html").write_text(
-            '<body style="background:rgb(24,134,54)">Local details page</body>'
+            """<!doctype html><style>.katex {font-size:30px}</style>
+<body style="background:rgb(24,134,54)">Local details page
+<span class="katex" id="owned-math">Already rendered math</span>
+<script>new MutationObserver(()=>{
+    if(getComputedStyle(document.querySelector('#owned-math')).fontSize!=='30px')
+        document.body.style.background='rgb(174,24,24)';
+}).observe(document.head,{childList:true});</script></body>"""
         )
         env = fixture_environment(base)
         # Missing runtimes must leave a usable editor, independent of optional coverage.
@@ -140,6 +240,9 @@ def run():
             ui.control("html-ready")
             ui.control("html-resource-error")
             ui.wait_pixels("initial.png", "html-preview", background, "Linked CSS was not rendered")
+            scroll_page(ui)
+            drag_text(ui)
+            copy_math(ui)
             click_page(ui, 60, 22, button=3)
             ui.click("html-copy")
             ui.absent("html-copy")
@@ -180,6 +283,12 @@ def run():
             )
             click_page(ui, 70, 235)
             ui.control("html-location:" + hashlib.sha256(b"/details.html").hexdigest())
+            ui.wait_pixels(
+                "document-math.png",
+                "html-preview",
+                lambda p: background(p, True),
+                "The HTML fallback overrode the document's own math styles",
+            )
             ui.click("html-back")
             ui.control("html-location:" + hashlib.sha256(b"/index.HTML").hexdigest())
             ui.click("html-forward")
@@ -230,6 +339,8 @@ def run():
             )
             ui.click("html-reload")
             ui.control("html-ready")
+            drag_text(ui)
+            copy_math(ui)
             assert not requests, "External resources were fetched without opting in"
             ui.click("html-network")
             ui.wait_pixels(
@@ -247,7 +358,10 @@ def run():
             )
             assert requests
 
-        print(label + ": HTML assets, CSS, JavaScript, editing, copy, find and fullscreen passed.")
+        print(
+            label
+            + ": HTML assets, CSS, JavaScript, scrolling, selection, math, editing, copy, find and fullscreen passed."
+        )
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ pub(super) struct View {
     pointer: egui::Pos2,
     input_error: Option<String>,
     focus_preview: bool,
+    input_frame: Option<(egui::ViewportId, u64)>,
 }
 impl Default for View {
     fn default() -> Self {
@@ -41,6 +42,7 @@ impl Default for View {
             pointer: egui::Pos2::ZERO,
             input_error: None,
             focus_preview: false,
+            input_frame: None,
         }
     }
 }
@@ -90,7 +92,10 @@ impl View {
             self.pending.pop_front();
         }
     }
-    fn find(&mut self, backwards: bool) {
+    fn find(&mut self, ctx: &egui::Context, backwards: bool) {
+        // The native find control owns Enter, even after it transfers focus to
+        // the page. Replaying that press can submit a form or click its button.
+        ctx.input_mut(|input| input.consume_key(input.modifiers, Key::Enter));
         let query = serde_json::to_string(&self.query).unwrap();
         self.enqueue("Runtime.evaluate",json!({"expression":format!("document.activeElement?.blur();window.find({query},false,{backwards},true,false,false,false)"),"returnByValue":true}));
         self.focus_preview = true;
@@ -360,13 +365,15 @@ impl EditorApp {
                 find.request_focus();
                 view.find_focus = false;
             }
-            if keyboard::button(ui, "Previous").clicked() {
-                view.find(true);
+            let previous = keyboard::button(ui, "Previous");
+            if previous.clicked() {
+                keyboard::consume_activation(&previous);
+                view.find(ctx, true);
             }
-            if keyboard::button(ui, "Next").clicked()
-                || find.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-            {
-                view.find(false);
+            let next = keyboard::button(ui, "Next");
+            if next.clicked() || find.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                keyboard::consume_activation(&next);
+                view.find(ctx, false);
             }
         });
         if view.key.as_ref() != Some(&(version, path.clone())) {

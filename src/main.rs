@@ -167,6 +167,10 @@ fn main() -> eframe::Result {
             "JetBrains Mono 2.304 — The JetBrains Mono Project Authors\nUpstream: https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304\n\n{}\n",
             include_str!("../assets/fonts/JetBrainsMono-OFL.txt")
         );
+        print!(
+            "KaTeX 0.19.1 — Khan Academy and other contributors (HTML math engine, extensions and fonts)\nUpstream: https://github.com/KaTeX/KaTeX/releases/tag/v0.19.1\n\n{}\n",
+            include_str!("../assets/katex/LICENSE")
+        );
         for license in two_face::acknowledgement::listing().for_themes() {
             println!("{}\n{}\n", license.rel_path.display(), license.text);
         }

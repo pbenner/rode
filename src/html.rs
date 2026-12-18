@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod browser;
+mod math;
 mod site;
 pub(crate) use site::Site;
 #[cfg(test)]

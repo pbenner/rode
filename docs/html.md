@@ -16,6 +16,12 @@ installed on the computer running RODE; SSH hosts need no browser. Set
   to return to 100%. **Fullscreen** / **F11** expands the viewer; **Escape** exits.
 - Use **Find in page** / **Ctrl+F**, then **Previous** or **Next**.
 
+TeX formulas in `$…$`, `$$…$$`, `\(…\)` and `\[…\]` render offline using bundled
+KaTeX, including when document JavaScript is disabled. Code blocks are left as
+written. Native MathML and formulas already rendered by the document remain
+available. Selecting and copying KaTeX formulas returns their LaTeX source,
+alongside any selected text. Previewing never changes the HTML source.
+
 Relative stylesheets, scripts, images and data are read through the current
 project's file-access policy, on the local or SSH host. Their paths must stay
 inside the project directory (or the HTML file's parent when outside a project).

@@ -6,6 +6,13 @@ The native Word viewer uses the MIT-licensed [rdocx engine](https://github.com/t
 
 Spreadsheet previews use [Calamine](https://github.com/tafia/calamine) and [ssfmt](https://docs.rs/ssfmt/). Their dependency licenses are included in the generated package notices.
 
+HTML previews embed the unmodified engine, auto-render and copy-TeX extensions,
+stylesheet and WOFF2 fonts from [KaTeX 0.19.1](https://github.com/KaTeX/KaTeX/releases/tag/v0.19.1)
+under its MIT license. `assets/katex/manifest.json` pins the archive, revision and
+individual files. The complete upstream notice is embedded in
+`rode --theme-licenses` and included in Debian third-party notices. At runtime,
+font URLs become embedded data URLs; no CDN or runtime download is needed.
+
 The native PowerPoint viewer uses the Apache-2.0 licensed [BetterOffice](https://github.com/openooxml/betteroffice) Rust crates, pinned through `Cargo.lock`. Distribution dependency notices include their upstream license texts. It reuses the unmodified bundled Inter face and its existing SIL Open Font License notice; no Microsoft Office fonts or proprietary presentation engine are redistributed. Embedded EOT/MTX decoding uses the MPL-2.0 [eotrs crate](https://github.com/reductoai/eotrs), a pure Rust port of libeot. Dependency notices include its upstream license and attribution. Fonts embedded in user presentations retain their own terms and remain in the private preview worker.
 
 The Sumi-e pine/crane, bamboo/bird and plum-blossom illustrations and the Samurai

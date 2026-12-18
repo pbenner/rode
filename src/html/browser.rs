@@ -153,6 +153,12 @@ impl Browser {
                 }
             }
             "Page.loadEventFired" => {
+                // Trusted, bundled typesetting also works when document scripts
+                // are disabled. It adds no external resource access.
+                self.send(
+                    "Runtime.evaluate",
+                    json!({"expression":super::math::script()}),
+                )?;
                 self.state.lock().unwrap_or_else(|e| e.into_inner()).loaded = true;
                 self.start_frames()?;
                 self.ctx.request_repaint();
@@ -431,7 +437,7 @@ pub(super) fn run(
                     "rode.selection" => {
                         let result = browser.call(
                             "Runtime.evaluate",
-                            json!({"expression":"(()=>{const e=document.activeElement; return e && typeof e.selectionStart==='number' && e.type!=='password' ? e.value.slice(e.selectionStart,e.selectionEnd) : getSelection().toString()})()","returnByValue":true}),
+                            json!({"expression":super::math::selection(),"returnByValue":true}),
                         )?;
                         browser
                             .state
