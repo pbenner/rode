@@ -22,7 +22,8 @@ manager remain available.
 Most optional native features are enabled by default: Git, agent chat, document
 previews, notebooks, language tools, Python environments, debugger, monitor and
 project bookmarks. [Mise](mise.md) is bundled but disabled by default and also
-requires project opt-in. Stocks is an included independently built executable.
+requires project opt-in. Stocks and Quarto use included provider executables;
+Quarto is disabled by default.
 
 | Feature | Guide |
 | --- | --- |
@@ -51,8 +52,10 @@ to an SSH host. Inspect its execution scope and arguments before enabling.
 The manager stores manifests under `$XDG_CONFIG_HOME/rode/extensions/`
 (default `~/.config/rode/extensions/`). You can manage that directory manually and
 choose **Reload manifests**. Removing a manifest and reloading uninstalls it.
-Installed extensions start disabled. Settings and saved data are separate from
-executable installation.
+Installed extensions start disabled. An installed manifest with an included
+provider's ID replaces that executable contribution while retaining its saved
+preferences. Native editor features cannot be replaced this way. Settings and
+saved data are separate from executable installation.
 
 For format/check adapters, the first enabled match in manifest filename order
 wins; disable competing adapters to choose another. Arguments are literal, not
@@ -112,11 +115,12 @@ host or edits project files.
 
 ## Quarto
 
-The independent `rode-quarto` extension adds `.qmd` notebook cells and Quarto
-render/preview commands. Its source is maintained in a separate repository (a
-local checkout can live at `extensions/rode-quarto/`). Run `cargo xtask install`
-in that checkout, then reload manifests and enable **Quarto**. Install the provider and Quarto on the
-project host for SSH work. Enabling a format provider allows it to decode matching
+The included `rode-quarto` provider adds `.qmd` notebook cells and Quarto
+render/preview commands. Its source lives in `crates/rode-quarto` in the RODE
+repository and ships with normal source/package installations. Enable **Quarto**
+in **Extensions**. For SSH work, install the provider and Quarto on the project
+host too. Rendering and previews require the Quarto CLI; editing `.qmd` cells
+works without it. Enabling a format provider allows it to decode matching
 files when opened; opening a document does not start a kernel or renderer.
 
 Code cells use the existing notebook controls, including interpreter, sandbox and
@@ -127,5 +131,5 @@ uses Jupyter; full Quarto rendering handles its publishing engines and options.
 Save first, then use **Quarto: Render document**, an explicit output-format action,
 or **Live preview document** in the palette. Builds and previews have their own
 project terminal. Open the preview URL printed there; for SSH, forward its port
-through **Active Tunnels**. See the extension's README for installation, settings,
+through **Active Tunnels**. See [the provider README](https://github.com/pbenner/rode/tree/main/crates/rode-quarto) for installation, settings,
 engine requirements and current limitations.

@@ -442,7 +442,12 @@ class DebianPackage(unittest.TestCase):
                     self.assertEqual(path, helper)
                 else:
                     self.assertIn(
-                        path, [root / "target/release/rode", root / "target/release/rode-stocks"]
+                        path,
+                        [
+                            root / "target/release/rode",
+                            root / "target/release/rode-stocks",
+                            root / "target/release/rode-quarto",
+                        ],
                     )
 
             def output(*command):
@@ -465,6 +470,7 @@ class DebianPackage(unittest.TestCase):
                 self.assertEqual((name, version), ("rode", "1.2.3-1"))
                 self.assertFalse(any("codex" in name.lower() for name in files))
                 self.assertEqual(files["usr/bin/rode-stocks"], root / "target/release/rode-stocks")
+                self.assertEqual(files["usr/bin/rode-quarto"], root / "target/release/rode-quarto")
                 return root / "rode.deb"
 
             with (

@@ -66,6 +66,8 @@ pub enum Feature {
     Binary,
     /// Native notebook cells and explicitly started kernels.
     Notebooks,
+    /// Optional Quarto source notebooks and publishing commands; disabled by default.
+    Quarto,
     /// Marp slide previews and exports.
     Marp,
     /// LaTeX compiler/format/check tools.
@@ -94,6 +96,8 @@ impl Feature {
             Self::Spreadsheets => "rode.spreadsheets",
             Self::Binary => "rode.binary",
             Self::Notebooks => "rode.notebooks",
+            // Retain existing notebooks and preferences when adopting the included provider.
+            Self::Quarto => "pbenner.quarto",
             Self::Marp => "rode.marp",
             Self::Latex => "rode.latex",
             Self::Debugger => "rode.debugger",
@@ -285,6 +289,12 @@ impl Registry {
                 "Opened notebook / explicit Run",
             ),
             (
+                Feature::Quarto,
+                "Quarto",
+                "Edit .qmd as notebook cells and publish through Quarto on the project host.",
+                "Enabled .qmd document / explicit publishing command",
+            ),
+            (
                 Feature::Marp,
                 "Marp presentations",
                 "Accurate native slide previews and HTML/PDF/PowerPoint exports using installed project-host Marp tools.",
@@ -309,10 +319,14 @@ impl Registry {
                 description: description.into(),
                 activation,
                 feature: Some(feature),
-                manifest: (feature == Feature::Stocks).then(|| serde_json::from_value(serde_json::json!({
+                manifest: match feature {
+                    Feature::Stocks => Some(serde_json::from_value(serde_json::json!({
                     "api":1,"id":feature.id(),"name":name,"version":"0.1.0","description":description,
                     "contributions":[{"kind":"panel","host":"desktop","protocol":2,"icon":"chart","tool":{"program":"rode-stocks","args":["--stdio"]}}]
-                })).expect("bundled manifest is valid")),
+                    })).expect("bundled manifest is valid")),
+                    Feature::Quarto => Some(serde_json::from_str(include_str!("../../rode-quarto/manifest.json")).expect("bundled Quarto manifest is valid")),
+                    _ => None,
+                },
             });
         }
         if let Ok(scan) = std::fs::read_dir(directory) {
@@ -337,8 +351,8 @@ impl Registry {
             }
             for path in paths {
                 match read_manifest(&path) {
-                    Ok(manifest) if !registry.entries.iter().any(|e| e.id == manifest.id) => {
-                        registry.entries.push(Entry {
+                    Ok(manifest) => {
+                        let entry = Entry {
                             id: manifest.id.clone(),
                             name: manifest.name.clone(),
                             description: manifest.description.clone(),
@@ -351,11 +365,28 @@ impl Registry {
                             },
                             feature: None,
                             manifest: Some(manifest),
-                        })
+                        };
+                        if let Some(index) = registry.entries.iter().position(|e| e.id == entry.id)
+                        {
+                            // An explicit manifest can replace an included executable.
+                            // Native controllers cannot be replaced this way; the first
+                            // installed manifest still wins in filename order.
+                            if registry.entries[index].included()
+                                && registry.entries[index].manifest.is_some()
+                            {
+                                // Installed replacements keep installed defaults
+                                // and filename ordering, with the same saved ID.
+                                registry.entries.remove(index);
+                                registry.entries.push(entry);
+                            } else {
+                                registry
+                                    .warnings
+                                    .push(format!("Duplicate extension: {}", path.display()));
+                            }
+                        } else {
+                            registry.entries.push(entry);
+                        }
                     }
-                    Ok(_) => registry
-                        .warnings
-                        .push(format!("Duplicate extension: {}", path.display())),
                     Err(error) => registry
                         .warnings
                         .push(format!("{}: {error:#}", path.display())),
@@ -367,10 +398,10 @@ impl Registry {
     /// Return the effective enabled state for an identifier.
     pub fn enabled(&self, id: &str) -> bool {
         self.entries.iter().find(|e| e.id == id).is_some_and(|e| {
-            self.preferences
-                .get(id)
-                .and_then(|p| p.enabled)
-                .unwrap_or(e.feature.is_some_and(|feature| feature != Feature::Mise))
+            self.preferences.get(id).and_then(|p| p.enabled).unwrap_or(
+                e.feature
+                    .is_some_and(|feature| !matches!(feature, Feature::Mise | Feature::Quarto)),
+            )
         })
     }
     /// One contribution inventory for menus, activity buttons and execution.
@@ -595,6 +626,31 @@ pub fn read_manifest(path: &Path) -> Result<Manifest> {
     manifest.validate()?;
     Ok(manifest)
 }
+
+/// Locate an included executable on the host which will run it. Development and
+/// package installs keep providers beside the editor/helper; PATH is the fallback.
+pub fn included_program(program: &str) -> String {
+    if Path::new(program).components().count() == 1
+        && let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        let candidate = parent.join(format!("{program}{}", std::env::consts::EXE_SUFFIX));
+        if candidate.is_file() {
+            return candidate.to_string_lossy().into_owned();
+        }
+    }
+    program.into()
+}
+
+/// Resolve the included project provider on its execution host; explicit paths
+/// and third-party programs keep their declared command unchanged.
+pub fn project_program(invocation: &Invocation) -> String {
+    if invocation.extension == Feature::Quarto.id() && invocation.program == "rode-quarto" {
+        included_program(&invocation.program)
+    } else {
+        invocation.program.clone()
+    }
+}
 /// Explicitly install a validated manifest into the desktop registry; executable
 /// deployment/installation remains user-managed.
 pub fn install(source: &Path, directory: &Path) -> Result<()> {
@@ -639,7 +695,7 @@ pub fn run_cancellable(
         document: invocation.document.clone(),
         settings: invocation.settings.clone(),
     };
-    let mut command = Command::new(&invocation.program);
+    let mut command = Command::new(project_program(invocation));
     command.args(&invocation.args).current_dir(&root);
     let output = crate::command::run_controlled(
         command,

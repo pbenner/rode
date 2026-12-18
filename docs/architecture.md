@@ -22,7 +22,8 @@ the owning modules' Rust documentation.
 | `rode-session` | Native host gateway and persistent terminal, agent and runtime service |
 | `rode-bwrap` | Pinned bubblewrap/libcap build and native sandbox fallback |
 | `rode-extension-api` | GUI-independent manifest, tool and panel contracts |
-| `rode-stocks` | Independently replaceable market-data extension |
+| `rode-stocks` | Included market-data provider executable |
+| `rode-quarto` | Included Quarto source-notebook and publishing provider executable |
 
 The native helper links no desktop UI libraries. General host operations need no
 Python; interpreter inspection and the Jupyter bridge remain language-specific

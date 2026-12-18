@@ -1,0 +1,31 @@
+---
+title: "A Quarto notebook in RODE"
+jupyter: python3
+format:
+  html:
+    toc: true
+    code-fold: true
+---
+
+# Explore
+
+Edit this text as a Markdown cell. Equations work in the notebook preview:
+
+$$E = mc^2$$
+
+```{python}
+#| label: first-calculation
+values = [2, 4, 8, 16]
+sum(values)
+```
+
+# Continue
+
+Cells share their kernel state. Use Shift+Enter to run and advance, or Run all.
+
+```{python}
+#| label: shared-state
+print(f"The mean is {sum(values) / len(values):g}")
+```
+
+Save the source, then choose **Quarto: Render document as HTML** to publish it.

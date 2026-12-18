@@ -91,8 +91,8 @@ incremental = false
 
 [workspace]
 exclude = ["vendor/vt100", "vendor/russh", "vendor/ssh-key"]
-members = ["crates/rode-extension-api", "crates/rode-stocks", "crates/rode-host-protocol", "crates/rode-host-core", "crates/rode-session", "crates/rode-agent-core", "crates/rode-runtime-core", "crates/rode-bwrap", "xtask"]
-default-members = ["crates/rode-extension-api", "crates/rode-stocks", "crates/rode-host-protocol", "crates/rode-host-core", ".", "crates/rode-session", "crates/rode-agent-core", "crates/rode-runtime-core"]
+members = ["crates/rode-extension-api", "crates/rode-stocks", "crates/rode-quarto", "crates/rode-host-protocol", "crates/rode-host-core", "crates/rode-session", "crates/rode-agent-core", "crates/rode-runtime-core", "crates/rode-bwrap", "xtask"]
+default-members = ["crates/rode-extension-api", "crates/rode-stocks", "crates/rode-quarto", "crates/rode-host-protocol", "crates/rode-host-core", ".", "crates/rode-session", "crates/rode-agent-core", "crates/rode-runtime-core"]
 
 # The editor and host service share the same vendored implementations.
 [workspace.dependencies]

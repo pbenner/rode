@@ -729,7 +729,7 @@ class RunnerTests(unittest.TestCase):
     def test_bundle_uses_cargo_paths_and_retains_executable_modes(self):
         build = self.root / "target/ci"
         build.mkdir(parents=True)
-        for name in ["rode", "rode-sessiond", "rode-stocks"]:
+        for name in ["rode", "rode-sessiond", "rode-stocks", "rode-quarto"]:
             (build / name).write_text(name)
             (build / name).chmod(0o755)
         helper = self.root / "target/release/rode-sessiond-static"
@@ -758,11 +758,13 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(archive.extractfile("target/ci/rode").read(), b"rode")
             self.assertEqual(archive.extractfile("target/ci/rode-stocks").read(), b"rode-stocks")
             self.assertEqual(archive.getmember("target/ci/rode-stocks").mode, 0o755)
+            self.assertEqual(archive.extractfile("target/ci/rode-quarto").read(), b"rode-quarto")
+            self.assertEqual(archive.getmember("target/ci/rode-quarto").mode, 0o755)
             self.assertEqual(archive.extractfile("target/ci/tools/ruff").read(), b"pinned ruff")
             self.assertEqual(archive.getmember("target/ci/tools/ruff").mode, 0o755)
 
     def test_workspace_requires_the_transferred_stocks_provider_before_running_cases(self):
-        for name in ["rode", "rode-sessiond-static", "rode-stocks"]:
+        for name in ["rode", "rode-sessiond-static", "rode-stocks", "rode-quarto"]:
             path = self.root / "target/ci" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture")
@@ -775,6 +777,24 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "Stocks provider"):
                 ci.run_suite("workspace")
             run.assert_not_called()
+
+    def test_runtime_suites_require_the_included_quarto_provider(self):
+        for name in [
+            "rode",
+            "rode-sessiond-static",
+            "rode-quarto",
+            "tools/ruff",
+            "tests/ssh_roundtrip",
+        ]:
+            path = self.root / "target/ci" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture")
+            path.chmod(0o755)
+        with patch.dict(os.environ, {}, clear=True):
+            ci.suite_environment("runtimes")
+            (self.root / "target/ci/rode-quarto").unlink()
+            with self.assertRaisesRegex(SystemExit, "Quarto provider"):
+                ci.suite_environment("runtimes")
 
     def test_remote_documents_receive_bundled_ruff_and_fail_early_if_it_is_missing(self):
         for name in ["rode", "rode-sessiond-static", "tools/ruff"]:

@@ -69,13 +69,15 @@ pub(super) fn install(workspace: &Workspace, destination: PathBuf) -> Result<()>
     publish(&helper, &binaries.join("rode-sessiond-static"), || {
         // Included extensions are independently installed executables, sharing
         // only the versioned protocol with the GUI.
-        run(workspace
-            .cargo()
-            .args(["install", "--locked", "--path"])
-            .arg(workspace.root.join("crates/rode-stocks"))
-            .arg("--root")
-            .arg(&destination)
-            .args(["--force", "--bins"]))?;
+        for extension in ["rode-stocks", "rode-quarto"] {
+            run(workspace
+                .cargo()
+                .args(["install", "--locked", "--path"])
+                .arg(workspace.root.join("crates").join(extension))
+                .arg("--root")
+                .arg(&destination)
+                .args(["--force", "--bins"]))?;
+        }
         run(workspace
             .cargo()
             .args(["install", "--locked", "--path"])
@@ -85,7 +87,7 @@ pub(super) fn install(workspace: &Workspace, destination: PathBuf) -> Result<()>
             .args(["--force", "--bins"]))
     })?;
     println!(
-        "Installed RODE, Stocks and its static SSH helper in {}",
+        "Installed RODE, Stocks, Quarto and the static SSH helper in {}",
         binaries.display()
     );
     Ok(())

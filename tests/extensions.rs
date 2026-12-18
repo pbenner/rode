@@ -31,6 +31,12 @@ fn registry_keeps_bundled_features_and_never_activates_installed_tools_implicitl
     assert!(registry.feature(Feature::Git));
     assert!(registry.feature(Feature::Binary));
     assert!(!registry.feature(Feature::Mise));
+    assert!(!registry.feature(Feature::Quarto));
+    assert!(
+        registry
+            .notebook_provider("/project/report.qmd", None)
+            .is_none()
+    );
     assert!(!registry.enabled("test.adapter"));
     assert_eq!(
         registry
@@ -60,6 +66,79 @@ fn registry_keeps_bundled_features_and_never_activates_installed_tools_implicitl
     bad = manifest;
     bad.tool.as_mut().unwrap().program = "./from-project".into();
     assert!(bad.validate().is_err());
+}
+
+#[test]
+fn included_quarto_is_opt_in_and_explicit_provider_overrides_keep_their_saved_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = Registry::load(dir.path(), Default::default());
+    registry.set_enabled(Feature::Quarto.id(), true);
+    let quarto = registry
+        .notebook_provider("/project/report.QMD", None)
+        .unwrap()
+        .clone();
+    quarto.validate().unwrap();
+    assert_eq!(quarto.id, "pbenner.quarto");
+    assert_eq!(quarto.project_tool().unwrap().program, "rode-quarto");
+    assert_eq!(
+        registry
+            .commands()
+            .iter()
+            .filter(|(id, _, _)| id == &quarto.id)
+            .count(),
+        9
+    );
+    assert!(quarto.project_scoped());
+    assert!(quarto.panel().is_none());
+
+    let mut custom = quarto.clone();
+    let extensions::Manifest { contributions, .. } = &mut custom;
+    let rode_extension_api::manifest::Contribution::ProjectTool { tool, .. } =
+        &mut contributions[0]
+    else {
+        panic!()
+    };
+    tool.program = "/custom/bin/rode-quarto".into();
+    fs::write(
+        dir.path().join("a-quarto.json"),
+        serde_json::to_vec(&custom).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("z-quarto.json"),
+        serde_json::to_vec(&quarto).unwrap(),
+    )
+    .unwrap();
+    let mut native_override = manifest();
+    native_override.id = Feature::Git.id().into();
+    fs::write(
+        dir.path().join("native.json"),
+        serde_json::to_vec(&native_override).unwrap(),
+    )
+    .unwrap();
+    let mut restored = Registry::load(dir.path(), registry.preferences);
+    assert_eq!(
+        restored
+            .notebook_provider("report.qmd", None)
+            .unwrap()
+            .project_tool()
+            .unwrap()
+            .program,
+        "/custom/bin/rode-quarto"
+    );
+    assert_eq!(restored.warnings.len(), 2);
+    assert!(
+        restored
+            .entries
+            .iter()
+            .find(|e| e.id == Feature::Git.id())
+            .unwrap()
+            .manifest
+            .is_none()
+    );
+    restored.set_enabled(Feature::Quarto.id(), false);
+    assert!(restored.notebook_provider("report.qmd", None).is_none());
+    assert!(!Registry::load(dir.path(), Default::default()).enabled(Feature::Quarto.id()));
 }
 #[test]
 fn adapters_format_unsaved_snapshots_and_match_the_headless_helper_without_saving_files() {

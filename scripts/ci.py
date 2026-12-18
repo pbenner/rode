@@ -96,6 +96,7 @@ CONTEXT_ENV = (
     "RODE_PPTX_UI_CASE",
     "RODE_DOCX_UI_CASE",
     "RODE_SPREADSHEETS_UI_CASE",
+    "RODE_NOTEBOOK_FORMAT_CASE",
 )
 
 
@@ -324,6 +325,7 @@ SUITES = {
         ui("debugger"),
         ui("notebooks"),
         ui("notebook-formats"),
+        ui("notebook-formats", RODE_NOTEBOOK_FORMAT_CASE="quarto"),
         ui("slurm-notebooks"),
         remote("remote-runtimes", transport=True),
     ],
@@ -331,6 +333,7 @@ SUITES = {
         ui("debugger", RODE_DEBUGGER_UI_REMOTE_ONLY="1"),
         ui("notebooks", RODE_NOTEBOOK_UI_REMOTE_ONLY="1"),
         ui("notebook-formats", RODE_NOTEBOOK_FORMAT_REMOTE="1"),
+        ui("notebook-formats", RODE_NOTEBOOK_FORMAT_REMOTE="1", RODE_NOTEBOOK_FORMAT_CASE="quarto"),
     ],
     "sandbox": [
         rust("private_tmp", RODE_TEST_REQUIRE_SANDBOX="1"),
@@ -818,6 +821,12 @@ def suite_environment(name):
             raise SystemExit(
                 f"Missing executable Stocks provider {stocks}; build the CI bundle first"
             )
+    if name in {"runtimes", "remote-runtimes"}:
+        quarto = Path(env["RODE_TEST_BINARY"]).with_name("rode-quarto")
+        if not os.access(quarto, os.X_OK):
+            raise SystemExit(
+                f"Missing executable Quarto provider {quarto}; build the CI bundle first"
+            )
     # Do not accidentally add remote cases to a local-only shard.
     if name in FAST + EXTENDED + ["reliability"]:
         env.pop("RODE_TEST_SSH_CONFIG", None)
@@ -951,6 +960,7 @@ def bundle():
             "rode-sessiond",
             "rode-sessiond-static",
             "rode-stocks",
+            "rode-quarto",
             "tests",
             "tools",
         ]:

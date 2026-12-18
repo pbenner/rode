@@ -13,7 +13,7 @@ const HELP: &str = "RODE developer tasks
 Usage: cargo xtask install [--root PREFIX]
        cargo xtask build-helper [x86_64|aarch64]
 
-install       Build/install the editor and an automatically discovered static helper.
+install       Build/install the editor, included providers and static helper.
 build-helper  Build/verify a musl helper and print its absolute artifact path.
               Defaults to the current architecture; cross builds need a linker.
 

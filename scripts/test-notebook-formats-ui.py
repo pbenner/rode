@@ -7,9 +7,19 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/notebook-formats-ui")
+QUARTO = (
+    bool(os.environ.get("RODE_NOTEBOOK_FORMAT_PROVIDER"))
+    or os.environ.get("RODE_NOTEBOOK_FORMAT_CASE") == "quarto"
+)
+REMOTE = os.environ.get("RODE_NOTEBOOK_FORMAT_REMOTE") == "1"
+os.environ["RODE_UI_ARTIFACTS"] = str(
+    ROOT
+    / "target/notebook-formats-ui"
+    / ("quarto" if QUARTO else "codec")
+    / ("ssh" if REMOTE else "local")
+)
 from ui_fixture import native_session, project_args
-from ui_harness import fixture_directory, fixture_environment, key, screenshot
+from ui_harness import BINARY, fixture_directory, fixture_environment, key, screenshot
 
 
 def run():
@@ -27,11 +37,17 @@ def run():
         manifest = base / "config/rode/extensions/test.notebook.json"
         manifest.parent.mkdir(parents=True)
         provider = os.environ.get("RODE_NOTEBOOK_FORMAT_PROVIDER")
-        if provider:
-            # The independent Quarto repository reuses this actual editor workflow.
-            import subprocess
+        quarto = QUARTO
+        if quarto:
+            if not provider and REMOTE:
+                # The private SSH fixture shares this source tree. An installed
+                # override selects the transferred build instead of host tools.
+                provider = str(BINARY.with_name("rode-quarto"))
+            # Optional explicit providers also exercise installed overrides.
+            if provider:
+                import subprocess
 
-            manifest.write_bytes(subprocess.check_output([provider, "--manifest"], timeout=20))
+                manifest.write_bytes(subprocess.check_output([provider, "--manifest"], timeout=20))
             extension = "pbenner.quarto"
             source = project / "demo.qmd"
             original = "---\ntitle: Notebook codec\njupyter: python3\n---\n\n```{python}\nprint('format codec execution')\n```\n"
@@ -61,7 +77,7 @@ def run():
                 )
             )
         with native_session(
-            project_args(project, remote=os.environ.get("RODE_NOTEBOOK_FORMAT_REMOTE") == "1"),
+            project_args(project, remote=REMOTE),
             env,
             project,
             "formats",
@@ -69,13 +85,13 @@ def run():
             key("x", ("Control_L", "Shift_L"))
             ui.fill("extension-filter", extension)
             ui.click(f"extension-toggle:{extension}")
-            if provider and renderer:
+            if quarto and renderer:
                 ui.click(f"extension-edit-settings:{extension}")
                 ui.click("extension-settings-json")
                 ui.fill("extension-settings-json", json.dumps({"quarto": renderer}))
                 ui.click("extension-save-settings")
             key("Escape")
-            if provider:
+            if quarto:
                 ui.open_file(source.name)
             else:
                 ui.command("Open file by path")
@@ -121,7 +137,7 @@ def run():
                 "print('format codec execution')", "print('edited codec cell')"
             )
             # Native TextEdit leaves the changed cell without its original final newline.
-            if not provider:
+            if not quarto:
                 original = original.rstrip("\n")
             assert source.read_text() == original
             screenshot(ui.window, "text-notebook.png")
@@ -161,7 +177,7 @@ def run():
                 "Re-enabled codec did not save",
             )
             assert source.read_text() == original
-            if provider and renderer:
+            if quarto and renderer:
                 ui.command("Quarto: Render document as HTML")
                 html = source.with_suffix(".html")
                 ui.wait(
@@ -173,7 +189,7 @@ def run():
                     "Quarto did not render the open notebook",
                     timeout=60,
                 )
-            if not provider:
+            if not quarto:
                 ui.command("Notebook codec: Run task")
                 ui.wait(
                     (project / "extension-task.done").exists,

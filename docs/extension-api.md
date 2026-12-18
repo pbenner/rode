@@ -410,8 +410,9 @@ shared Rust ABI or plugin-specific code to link into RODE.
 An installed project tool can declare `"notebooks": ["qmd"]` (up to sixteen
 lowercase alphanumeric suffixes). Native `ipynb` is reserved. Enabling this
 capability authorizes the provider to run when a matching text file opens, locally
-or on SSH under its project policy. When multiple providers match, filename order
-selects the first enabled provider; a document's subsequent saves stay pinned to
+or on SSH under its project policy. Included providers are considered first;
+installed providers follow manifest filename order. RODE selects the first enabled
+match; a document's subsequent saves stay pinned to
 the provider that decoded it. Canonical symlink targets and renamed files retain
 that format for ordinary saves and reloads; Save As a different `.ipynb` path
 explicitly exports the native notebook format.
@@ -459,6 +460,6 @@ settings invalidates a prepared command before launch.
 
 These are additive capabilities in current API 1. Older RODE versions reject a
 manifest containing `notebooks`, and older project helpers reject unsupported
-replies; update the editor/helper before installing such providers. An independent
-example is the separate `rode-quarto` repository, which supplies parsing and commands;
+replies; update the editor/helper before installing such providers. The included
+`crates/rode-quarto` provider supplies parsing and commands;
 its publishing engine remains the separately installed Quarto CLI.
