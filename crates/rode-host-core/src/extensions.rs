@@ -62,7 +62,7 @@ pub enum Feature {
     Pptx,
     /// Read-only native Word document previews.
     Docx,
-    /// Read-only native Excel and OpenDocument workbook previews.
+    /// Native Excel/OpenDocument previews and editable CSV/TSV tables.
     Spreadsheets,
     /// Hex editing and static binary analysis.
     Binary,
@@ -282,7 +282,7 @@ impl Registry {
             (
                 Feature::Spreadsheets,
                 "Spreadsheet previews",
-                "Native Excel/OpenDocument sheets with selection, search and resizable columns.",
+                "Native Excel/OpenDocument previews and editable CSV/TSV tables with search and resizable columns.",
                 "Opened workbook",
             ),
             (

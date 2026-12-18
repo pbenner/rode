@@ -4,7 +4,7 @@ RODE's own code is covered by the repository's [MIT license](https://github.com/
 
 The native Word viewer uses the MIT-licensed [rdocx engine](https://github.com/tensorbee/rdocx), pinned in `Cargo.lock`. Its bundled substitute fonts retain their own licenses and notices. Debian dependency notices include the upstream engine license, font licenses, font notices and subset descriptions; no Microsoft Office fonts are redistributed.
 
-Spreadsheet previews use [Calamine](https://github.com/tafia/calamine) and [ssfmt](https://docs.rs/ssfmt/). Their dependency licenses are included in the generated package notices.
+Spreadsheet previews use [Calamine](https://github.com/tafia/calamine) and [ssfmt](https://docs.rs/ssfmt/); CSV/TSV parsing uses the Rust [csv reader](https://docs.rs/csv/). Their dependency licenses are included in the generated package notices.
 
 HTML previews embed the unmodified engine, auto-render and copy-TeX extensions,
 stylesheet and WOFF2 fonts from [KaTeX 0.19.1](https://github.com/KaTeX/KaTeX/releases/tag/v0.19.1)

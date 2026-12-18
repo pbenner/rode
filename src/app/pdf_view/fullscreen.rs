@@ -188,7 +188,10 @@ impl EditorApp {
                     ),
                 );
                 let mut content = self.pane_ui(ui, navigation::Pane::Editor);
-                if !self.spreadsheet_ui(&mut content, ctx) && !self.html_ui(&mut content, ctx) {
+                if !self.spreadsheet_ui(&mut content, ctx)
+                    && !self.html_ui(&mut content, ctx)
+                    && !self.csv_ui(&mut content, ctx)
+                {
                     self.pdf_ui(&mut content, ctx);
                 }
                 if let Some(doc) = self.documents.active() {

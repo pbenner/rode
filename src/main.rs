@@ -13,6 +13,18 @@ fn main() -> eframe::Result {
         std::process::exit(1);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 3 && args[0] == "--csv-helper" {
+        let result = serde_json::from_str(&args[2])
+            .map_err(anyhow::Error::from)
+            .and_then(|options| {
+                rode::spreadsheet::coordinator_csv(std::path::Path::new(&args[1]), options)
+            });
+        if let Err(error) = result {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.len() == 2 && args[0] == "--spreadsheet-helper" {
         if let Err(error) = rode::spreadsheet::coordinator(std::path::Path::new(&args[1])) {
             eprintln!("{error:#}");

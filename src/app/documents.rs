@@ -274,7 +274,7 @@ impl Document {
     }
     /// A successful rename changes host identity and invalidates source-derived previews.
     pub(super) fn renamed(&mut self, path: String) {
-        self.html_path_changed(&path);
+        self.source_path_changed(&path);
         self.content.path = Some(path);
         self.edit_version = self.edit_version.wrapping_add(1);
         if let Some(preview) = self.markdown_mut() {
@@ -354,10 +354,16 @@ impl Document {
         }
         self.acknowledge_binding(path, revision);
     }
-    /// Rebinding retires the captured asset policy and drops HTML-only state
-    /// when the document becomes an ordinary source file.
-    fn html_path_changed(&mut self, path: &str) {
+    /// Rebinding retires path-specific source previews without replacing the text buffer.
+    fn source_path_changed(&mut self, path: &str) {
         if let Some(views) = self.source_views_mut() {
+            if !super::markdown::is_path(path) {
+                views.markdown = None;
+                views.marp = None;
+            }
+            if !crate::spreadsheet::delimited::is_path(path) {
+                views.csv = None;
+            }
             if crate::html::is_path(path) {
                 if let Some(view) = &mut views.html {
                     view.invalidate();
@@ -369,7 +375,7 @@ impl Document {
     }
     fn acknowledge_binding(&mut self, path: String, revision: String) {
         if self.path.as_deref() != Some(&path) {
-            self.html_path_changed(&path);
+            self.source_path_changed(&path);
         }
         self.content.path = Some(path);
         self.recovery = None;

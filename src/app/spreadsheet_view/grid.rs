@@ -58,8 +58,26 @@ pub(super) fn copy_to_clipboard(ui: &egui::Ui, sheet: &Sheet, state: &mut SheetV
     }
 }
 
-fn copy_menu(response: &egui::Response, sheet: &Sheet, state: &mut SheetView) {
+fn cell_menu(
+    response: &egui::Response,
+    sheet: &Sheet,
+    state: &mut SheetView,
+    editable: bool,
+    actions: &mut super::Actions,
+) {
     crate::keyboard::context_menu(response, |ui| {
+        if editable {
+            let edit = ui.add_enabled(
+                state.selected.is_some(),
+                crate::keyboard::Button::new("Edit cell…"),
+            );
+            ui_probe::button(ui, "csv-edit-cell-menu", &edit);
+            if edit.clicked() {
+                crate::keyboard::consume_activation(&edit);
+                actions.edit = state.selected.map(|(_, cell)| cell);
+                ui.close();
+            }
+        }
         let copy = ui.add_enabled(
             state.selected.is_some(),
             crate::keyboard::Button::new("Copy selection"),
@@ -79,8 +97,15 @@ pub(super) struct Grid {
     pub jump: Option<Position>,
     pub focus: bool,
     pub palette: theme::Palette,
+    pub editable: bool,
 }
-pub(super) fn grid(ui: &mut egui::Ui, sheet: &Sheet, state: &mut SheetView, config: Grid) {
+pub(super) fn grid(
+    ui: &mut egui::Ui,
+    sheet: &Sheet,
+    state: &mut SheetView,
+    config: Grid,
+    actions: &mut super::Actions,
+) {
     let Grid {
         id,
         zoom,
@@ -88,6 +113,7 @@ pub(super) fn grid(ui: &mut egui::Ui, sheet: &Sheet, state: &mut SheetView, conf
         jump,
         focus,
         palette,
+        editable,
     } = config;
     state.widths.resize(sheet.columns as usize, 140.);
     let row_height = (ui.text_style_height(&egui::TextStyle::Body) * zoom + 10.).max(22.);
@@ -224,6 +250,9 @@ pub(super) fn grid(ui: &mut egui::Ui, sheet: &Sheet, state: &mut SheetView, conf
                     }
                     response.request_focus();
                 }
+                if editable && hit.double_clicked() {
+                    actions.edit = Some((row, col as u32));
+                }
                 if hit.hovered()
                     && ui.input(|input| input.pointer.primary_down())
                     && let Some((start, _)) = state.selected
@@ -241,7 +270,7 @@ pub(super) fn grid(ui: &mut egui::Ui, sheet: &Sheet, state: &mut SheetView, conf
                         state.selected = Some((cell, cell));
                     }
                 }
-                copy_menu(&hit, sheet, state);
+                cell_menu(&hit, sheet, state, editable, actions);
                 if let Some(cell) = cell {
                     hit.on_hover_ui(|ui| {
                         ui.label(address);
@@ -312,8 +341,28 @@ pub(super) fn grid(ui: &mut egui::Ui, sheet: &Sheet, state: &mut SheetView, conf
             0.,
             egui::Color32::from_gray(230),
         );
-        copy_menu(&response, sheet, state);
-        if response.has_focus()
+        cell_menu(&response, sheet, state, editable, actions);
+        if editable && ui.is_enabled() && response.has_focus() {
+            if ui.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, Key::F2)
+                    || input.consume_key(egui::Modifiers::NONE, Key::Enter)
+            }) {
+                actions.edit = state.selected.map(|(_, cell)| cell);
+            }
+            if let Some(redo) = ui.input_mut(|input| {
+                if input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z) {
+                    Some(true)
+                } else if input.consume_key(egui::Modifiers::COMMAND, Key::Z) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }) {
+                actions.undo = Some(redo);
+            }
+        }
+        if ui.is_enabled()
+            && response.has_focus()
             && ui.input(|input| {
                 input
                     .events

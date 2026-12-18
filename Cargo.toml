@@ -23,6 +23,8 @@ rode-runtime-core = { path = "crates/rode-runtime-core" }
 anyhow = "1"
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 base64 = "0.22"
+csv = "1.4"
+csv-core = "0.1.13"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico", "tiff", "pnm", "tga"] }
 libc = "0.2"
 libloading = "0.8.9"

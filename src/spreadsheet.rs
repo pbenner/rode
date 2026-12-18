@@ -1,12 +1,13 @@
-//! Native, read-only workbook data. Parsing runs in a bounded desktop helper;
+//! Native workbook and CSV snapshots. Parsing runs in a bounded desktop helper;
 //! project hosts transfer original bytes and never need Office software.
 use anyhow::{Context, Result, ensure};
 use calamine::{Data, Reader};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Cursor, path::Path, sync::Arc};
 
+pub mod delimited;
 mod worker;
-pub use worker::{coordinator, load};
+pub use worker::{coordinator, coordinator_csv, load, load_csv};
 
 const MAX_CELLS: usize = 1_000_000;
 const MAX_TEXT: usize = 64 * 1024 * 1024;
@@ -36,6 +37,9 @@ pub struct Loaded {
 pub struct Workbook {
     /// Named worksheets, including empty sheets and per-sheet errors.
     pub sheets: Vec<Sheet>,
+    /// CSV source coordinates for targeted edits; absent for binary workbooks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delimited: Option<delimited::Source>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 /// Sparse cell data with absolute Excel row and column coordinates.
@@ -295,7 +299,10 @@ fn parse(bytes: Vec<u8>) -> Result<Workbook> {
             error: None,
         });
     }
-    Ok(Workbook { sheets })
+    Ok(Workbook {
+        sheets,
+        delimited: None,
+    })
 }
 
 #[cfg(test)]

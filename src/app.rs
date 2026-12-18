@@ -35,6 +35,7 @@ mod chrome;
 mod commands;
 mod connections;
 mod crash_recovery;
+mod csv_view;
 mod debugging;
 mod dialogs;
 mod diff_view;
@@ -173,6 +174,7 @@ enum Dialog {
     AgentAttachLocal,
     AgentAttachHost,
     Save(u64),
+    CsvCell(u64),
     NotebookImage(Box<notebook_view::export::ImageExport>),
     Commands,
     Sessions,

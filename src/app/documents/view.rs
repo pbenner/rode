@@ -9,11 +9,12 @@ pub(in crate::app) struct NotebookParse {
     version: u64,
 }
 
-/// The source buffer remains authoritative while Markdown or Marp is displayed.
+/// Source buffers remain authoritative while their derived previews are displayed.
 #[derive(Default)]
 pub(in crate::app) struct SourceViews {
     pub markdown: Option<markdown::Preview>,
     pub html: Option<html_view::View>,
+    pub csv: Option<csv_view::View>,
     pub marp: Option<marp_view::View>,
 }
 
@@ -96,6 +97,7 @@ impl Document {
         self.pdf().is_some()
             || self.spreadsheet().is_some()
             || self.html().is_some_and(|view| view.showing)
+            || self.csv().is_some_and(|view| view.showing)
     }
     pub(in crate::app) fn html(&self) -> Option<&html_view::View> {
         match &self.view {
@@ -105,6 +107,15 @@ impl Document {
     }
     pub(in crate::app) fn html_mut(&mut self) -> Option<&mut html_view::View> {
         self.source_views_mut()?.html.as_mut()
+    }
+    pub(in crate::app) fn csv(&self) -> Option<&csv_view::View> {
+        match &self.view {
+            Representation::Source(views) => views.csv.as_ref(),
+            _ => None,
+        }
+    }
+    pub(in crate::app) fn csv_mut(&mut self) -> Option<&mut csv_view::View> {
+        self.source_views_mut()?.csv.as_mut()
     }
     pub(in crate::app) fn markdown(&self) -> Option<&markdown::Preview> {
         match &self.view {
@@ -245,6 +256,7 @@ impl Document {
                 !views.markdown.as_ref().is_some_and(|view| view.showing)
                     && !views.marp.as_ref().is_some_and(|view| view.showing)
                     && !views.html.as_ref().is_some_and(|view| view.showing)
+                    && !views.csv.as_ref().is_some_and(|view| view.showing)
             }
             Representation::Notebook(view) => view.as_ref().is_some_and(|view| view.source_mode()),
             _ => false,
@@ -263,7 +275,7 @@ impl Document {
         }
     }
 
-    /// Only image and paged readers lack an editable source representation.
+    /// Rendered documents and binary workbooks have no editable source representation.
     pub(in crate::app) fn read_only(&self) -> bool {
         matches!(
             self.view,
@@ -280,7 +292,14 @@ impl Document {
                 .html
                 .as_ref()
                 .filter(|v| v.showing)
-                .map(|_| Feature::Html),
+                .map(|_| Feature::Html)
+                .or_else(|| {
+                    views
+                        .csv
+                        .as_ref()
+                        .filter(|v| v.showing)
+                        .map(|_| Feature::Spreadsheets)
+                }),
             Representation::Binary(_) => Some(Feature::Binary),
             Representation::Image(_) => Some(Feature::Images),
             Representation::Paged(_) => self.paged_feature(),

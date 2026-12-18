@@ -10,6 +10,9 @@ impl Document {
         if let Some(view) = self.html_mut() {
             view.stop();
         }
+        if let Some(view) = self.csv_mut() {
+            view.stop();
+        }
         if let Some(view) = self.spreadsheet_mut() {
             view.invalidate();
         }
@@ -31,6 +34,11 @@ impl Document {
         let paged_feature = self.paged_feature();
         match &mut self.view {
             Representation::Source(views) => {
+                if id == Feature::Spreadsheets.id()
+                    && let Some(view) = &mut views.csv
+                {
+                    view.stop();
+                }
                 if id == Feature::Html.id()
                     && let Some(view) = &mut views.html
                 {

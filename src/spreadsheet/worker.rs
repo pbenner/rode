@@ -28,28 +28,68 @@ pub fn load(
 ) -> Result<Loaded> {
     ensure!(
         !cancel.load(Ordering::Acquire),
-        "Workbook preview cancelled"
+        "Spreadsheet preview cancelled"
     );
     let bytes = STANDARD
         .decode(encoded)
         .context("Invalid workbook transfer")?;
     let snapshot = Snapshot::new(&bytes)?;
     drop(bytes);
+    load_snapshot(snapshot, None, budget, cancel)
+}
+
+/// Decode the current CSV source through the same bounded desktop worker.
+pub fn load_csv(
+    source: &str,
+    options: delimited::Options,
+    budget: &Arc<crate::images::Budget>,
+    cancel: &AtomicBool,
+) -> Result<Loaded> {
+    ensure!(
+        source.len() <= MAX_TEXT,
+        "CSV source exceeds the 64 MiB preview allowance"
+    );
+    ensure!(!cancel.load(Ordering::Acquire), "CSV preview cancelled");
+    load_snapshot(
+        Snapshot::new(source.as_bytes())?,
+        Some(options),
+        budget,
+        cancel,
+    )
+}
+
+fn load_snapshot(
+    snapshot: Snapshot,
+    options: Option<delimited::Options>,
+    budget: &Arc<crate::images::Budget>,
+    cancel: &AtomicBool,
+) -> Result<Loaded> {
+    ensure!(
+        !cancel.load(Ordering::Acquire),
+        "Spreadsheet preview cancelled"
+    );
     let (mut stream, child_stream) = UnixStream::pair()?;
     stream.set_read_timeout(Some(Duration::from_millis(50)))?;
     let output: OwnedFd = child_stream.into();
     let mut command = Command::new(desktop_executable()?);
     command
-        .arg("--spreadsheet-helper")
+        .arg(if options.is_some() {
+            "--csv-helper"
+        } else {
+            "--spreadsheet-helper"
+        })
         .arg(snapshot.path())
         .stdin(Stdio::null())
         .stdout(Stdio::from(output))
         .stderr(Stdio::null());
+    if let Some(options) = options {
+        command.arg(serde_json::to_string(&options)?);
+    }
     limit_process(&mut command);
     let _worker = Worker(
         command
             .spawn()
-            .context("Cannot start the bundled workbook decoder")?,
+            .context("Cannot start the bundled spreadsheet decoder")?,
     );
     // Command retains configured Stdio descriptors across spawn. Release the
     // parent's write end so a crashed decoder produces EOF immediately.
@@ -60,15 +100,15 @@ pub fn load(
         while offset < bytes.len() {
             ensure!(
                 !cancel.load(Ordering::Acquire),
-                "Workbook preview cancelled"
+                "Spreadsheet preview cancelled"
             );
             ensure!(
                 start.elapsed() < Duration::from_secs(30),
-                "Workbook preview timed out"
+                "Spreadsheet preview timed out"
             );
             match stream.read(&mut bytes[offset..]) {
                 Ok(0) => anyhow::bail!(
-                    "Workbook decoder stopped; this file may be corrupt or exceed its memory allowance"
+                    "Spreadsheet decoder stopped; this file may be corrupt or exceed its memory allowance"
                 ),
                 Ok(n) => offset += n,
                 Err(error)
@@ -88,17 +128,17 @@ pub fn load(
     let length = usize::try_from(u64::from_be_bytes(length))?;
     ensure!(
         length <= MAX_RESULT,
-        "Workbook preview exceeds its memory allowance"
+        "Spreadsheet preview exceeds its memory allowance"
     );
     let lease = Arc::new(budget.reserve_source(length)?);
     let mut data = vec![0; length];
     read(&mut data)?;
     let result: Result<Workbook, String> =
-        serde_json::from_slice(&data).context("Invalid workbook decoder response")?;
+        serde_json::from_slice(&data).context("Invalid spreadsheet decoder response")?;
     let book = result.map_err(anyhow::Error::msg)?;
     ensure!(
         !book.sheets.is_empty() && book.sheets.len() <= 1000,
-        "Invalid workbook sheet count"
+        "Invalid spreadsheet sheet count"
     );
     Ok(Loaded {
         book: Arc::new(book),
@@ -108,21 +148,33 @@ pub fn load(
 
 /// Internal decoder entry point; returns before GUI or project initialization.
 pub fn coordinator(path: &Path) -> Result<()> {
+    coordinator_for(path, None)
+}
+
+/// Internal CSV decoder entry point; no project or GUI is initialized.
+pub fn coordinator_csv(path: &Path, options: delimited::Options) -> Result<()> {
+    coordinator_for(path, Some(options))
+}
+
+fn coordinator_for(path: &Path, options: Option<delimited::Options>) -> Result<()> {
     let result = std::panic::catch_unwind(|| {
         std::fs::read(path)
-            .context("Cannot read workbook snapshot")
-            .and_then(parse)
+            .context("Cannot read spreadsheet snapshot")
+            .and_then(|bytes| match options {
+                Some(options) => delimited::parse(&bytes, options),
+                None => parse(bytes),
+            })
     })
     .unwrap_or_else(|_| {
         Err(anyhow::anyhow!(
-            "Workbook decoder failed; this file may be corrupt"
+            "Spreadsheet decoder failed; this file may be corrupt"
         ))
     })
     .map_err(|error| format!("{error:#}"));
     let data = serde_json::to_vec(&result)?;
     ensure!(
         data.len() <= MAX_RESULT,
-        "Workbook preview exceeds its memory allowance"
+        "Spreadsheet preview exceeds its memory allowance"
     );
     let mut output = std::io::stdout().lock();
     output.write_all(&(data.len() as u64).to_be_bytes())?;

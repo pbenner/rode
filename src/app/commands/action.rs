@@ -579,6 +579,15 @@ impl EditorApp {
                 if let Some(view) = self
                     .documents
                     .active_mut()
+                    .and_then(|d| d.csv_mut())
+                    .filter(|v| v.showing)
+                {
+                    view.find();
+                    return;
+                }
+                if let Some(view) = self
+                    .documents
+                    .active_mut()
                     .and_then(|d| d.html_mut())
                     .filter(|v| v.showing)
                 {
