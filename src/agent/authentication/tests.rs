@@ -159,7 +159,8 @@ for line in sys.stdin:
     if message['method'] == 'initialize':
         print(json.dumps({'id': message['id'], 'result': {}}), flush=True)
     elif message['method'] == 'account/login/start':
-        pathlib.Path('waiting').write_text(str(os.getpid()))
+        pathlib.Path('waiting.tmp').write_text(str(os.getpid()))
+        pathlib.Path('waiting.tmp').replace('waiting')
 "##,
     )
     .unwrap();

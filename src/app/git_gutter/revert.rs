@@ -67,30 +67,7 @@ impl EditorApp {
         let Some((range, replacement)) = self.editor.git_gutter.replacement(doc, &request) else {
             return;
         };
-        let id = egui::Id::new(("document", doc.id));
-        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-        let cursor = state.cursor.char_range().unwrap_or_else(|| {
-            egui::text::CCursorRange::one(egui::text::CCursor::new(doc.last_cursor))
-        });
-        let mut undo = state.undoer();
-        undo.add_undo(&(cursor, doc.text.clone()));
-        let point = doc.text[..range.start].chars().count();
-        let row = doc.text[..range.start]
-            .bytes()
-            .filter(|b| *b == b'\n')
-            .count()
-            + 1;
-        doc.edit_source(|source| source.replace_range(range, &replacement));
-        let cursor = egui::text::CCursorRange::one(egui::text::CCursor::new(point));
-        let after = (cursor, doc.text.clone());
-        undo.feed_state(ctx.input(|input| input.time), &after);
-        undo.add_undo(&after);
-        state.set_undoer(undo);
-        state.cursor.set_char_range(Some(cursor));
-        state.store(ctx, id);
-        doc.selection = Some((point, point));
-        doc.last_cursor = point;
-        doc.cursor = (row, 1);
+        doc.replace_range_undo(ctx, range, &replacement);
         self.editor.git_gutter.peek = None;
         self.focus_editor(ctx);
         self.status = "Change reverted in editor · Save to update the file".into();

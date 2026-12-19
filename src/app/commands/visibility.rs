@@ -42,6 +42,7 @@ impl EditorApp {
             }
             Command::LatexBuild | Command::LatexOutput | Command::LatexStop => Feature::Latex,
             Command::Markdown => Feature::Markdown,
+            Command::Html | Command::HtmlFullscreen => Feature::Html,
             Command::ReloadImage => Feature::Images,
             Command::ReloadPdf | Command::PdfFullscreen => Feature::Pdf,
             Command::PptxReload | Command::PptxFullscreen => Feature::Pptx,
@@ -191,6 +192,7 @@ mod tests {
                 ],
             ),
             (Feature::Markdown, vec![Command::Markdown]),
+            (Feature::Html, vec![Command::Html, Command::HtmlFullscreen]),
             (
                 Feature::Marp,
                 vec![

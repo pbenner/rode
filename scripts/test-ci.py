@@ -729,7 +729,7 @@ class RunnerTests(unittest.TestCase):
     def test_bundle_uses_cargo_paths_and_retains_executable_modes(self):
         build = self.root / "target/ci"
         build.mkdir(parents=True)
-        for name in ["rode", "rode-sessiond", "rode-stocks"]:
+        for name in ["rode", "rode-sessiond", "rode-stocks", "rode-quarto"]:
             (build / name).write_text(name)
             (build / name).chmod(0o755)
         helper = self.root / "target/release/rode-sessiond-static"
@@ -758,11 +758,13 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(archive.extractfile("target/ci/rode").read(), b"rode")
             self.assertEqual(archive.extractfile("target/ci/rode-stocks").read(), b"rode-stocks")
             self.assertEqual(archive.getmember("target/ci/rode-stocks").mode, 0o755)
+            self.assertEqual(archive.extractfile("target/ci/rode-quarto").read(), b"rode-quarto")
+            self.assertEqual(archive.getmember("target/ci/rode-quarto").mode, 0o755)
             self.assertEqual(archive.extractfile("target/ci/tools/ruff").read(), b"pinned ruff")
             self.assertEqual(archive.getmember("target/ci/tools/ruff").mode, 0o755)
 
     def test_workspace_requires_the_transferred_stocks_provider_before_running_cases(self):
-        for name in ["rode", "rode-sessiond-static", "rode-stocks"]:
+        for name in ["rode", "rode-sessiond-static", "rode-stocks", "rode-quarto"]:
             path = self.root / "target/ci" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture")
@@ -775,6 +777,24 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "Stocks provider"):
                 ci.run_suite("workspace")
             run.assert_not_called()
+
+    def test_runtime_suites_require_the_included_quarto_provider(self):
+        for name in [
+            "rode",
+            "rode-sessiond-static",
+            "rode-quarto",
+            "tools/ruff",
+            "tests/ssh_roundtrip",
+        ]:
+            path = self.root / "target/ci" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture")
+            path.chmod(0o755)
+        with patch.dict(os.environ, {}, clear=True):
+            ci.suite_environment("runtimes")
+            (self.root / "target/ci/rode-quarto").unlink()
+            with self.assertRaisesRegex(SystemExit, "Quarto provider"):
+                ci.suite_environment("runtimes")
 
     def test_remote_documents_receive_bundled_ruff_and_fail_early_if_it_is_missing(self):
         for name in ["rode", "rode-sessiond-static", "tools/ruff"]:
@@ -838,7 +858,7 @@ class DependencySetupTests(unittest.TestCase):
         for name in ("dirname", "env"):
             (self.tools / name).symlink_to(shutil.which(name))
         self.bash = shutil.which("bash")
-        for name in ("sudo", "apt-get", "npm", "uv", "uvx"):
+        for name in ("sudo", "apt-get", "npm", "uv", "uvx", "python3"):
             self.tool(name)
 
     def tool(self, name):
@@ -851,6 +871,7 @@ class DependencySetupTests(unittest.TestCase):
             "with Path('calls.jsonl').open('a') as log:\n"
             " log.write(json.dumps(dict(name=name,args=sys.argv[1:],frontend=os.environ.get('DEBIAN_FRONTEND')))+'\\n')\n"
             "if name=='uvx': sys.stdin.read()\n"
+            "if name=='python3': print('/fixture/html-browser')\n"
             "if name=='apt-get' and os.environ.get('FAIL_APT_PHASE') in sys.argv[1:]: sys.exit(100)\n"
         )
         path.chmod(0o755)
@@ -970,7 +991,15 @@ class DependencySetupTests(unittest.TestCase):
             with self.subTest(suite=suite):
                 result, calls = self.run_setup(suite)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual([call["name"] for call in calls], ["apt-get", "apt-get"])
+                expected = ["apt-get", "apt-get"]
+                if suite in ("documents", "remote"):
+                    expected.append("python3")
+                    self.assertEqual(calls[-1]["args"], ["scripts/html_test_browser.py"])
+                    self.assertIn(
+                        "RODE_HTML_BROWSER=/fixture/html-browser",
+                        (self.root / "exports").read_text(),
+                    )
+                self.assertEqual([call["name"] for call in calls], expected)
                 self.assertFalse(
                     any(arg.startswith("golang-") for call in calls for arg in call["args"])
                 )

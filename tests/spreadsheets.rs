@@ -4,6 +4,29 @@ use rode::{images, spreadsheet};
 use std::sync::{Arc, atomic::AtomicBool};
 
 #[test]
+fn csv_uses_the_bounded_decoder_without_interpreting_values_as_formulas() {
+    use spreadsheet::delimited::{Delimiter, Options};
+    let budget = Arc::new(images::Budget::default());
+    let options = Options {
+        delimiter: Delimiter::Tab,
+        header: false,
+        ..Options::default()
+    };
+    let source = "code\tvalue\n00123\t=SUM(A1:A2)\n";
+    let loaded = spreadsheet::load_csv(source, options, &budget, &AtomicBool::new(false)).unwrap();
+    let sheet = &loaded.book.sheets[0];
+    assert_eq!(sheet.cell(1, 0).unwrap().text, "00123");
+    assert_eq!(sheet.cell(1, 1).unwrap().text, "=SUM(A1:A2)");
+    assert!(sheet.cell(1, 1).unwrap().formula.is_empty());
+    assert!(!sheet.cell(0, 0).unwrap().bold);
+    assert!(budget.used() > 0);
+    drop(loaded);
+    assert_eq!(budget.used(), 0);
+    assert!(spreadsheet::load_csv(source, options, &budget, &AtomicBool::new(true)).is_err());
+    assert_eq!(budget.used(), 0);
+}
+
+#[test]
 fn native_workbook_decoder_preserves_original_bytes_and_releases_owned_memory() {
     let bytes = include_bytes!("fixtures/workbook.xlsx");
     let budget = Arc::new(images::Budget::default());
@@ -49,7 +72,7 @@ fn decoder_exit_reports_a_closed_pipe_instead_of_waiting_for_a_timeout() {
         )
         .unwrap_err();
         assert!(
-            error.to_string().contains("Workbook decoder stopped"),
+            error.to_string().contains("Spreadsheet decoder stopped"),
             "{error}"
         );
         assert_eq!(budget.used(), 0);

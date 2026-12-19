@@ -35,3 +35,7 @@ new binaries, retaining persistent sessions when needed.
 The included Stocks extension runs from /usr/bin/rode-stocks through the same
 versioned panel API as separately installed providers. Opening a catalogue or
 enabling the extension starts no market requests; opening its panel does.
+
+The included Quarto provider runs from /usr/bin/rode-quarto. Enable Quarto in
+Extensions to open .qmd files as native notebook cells. Install the Quarto CLI
+on the project host for publishing; it is not required for editing source cells.

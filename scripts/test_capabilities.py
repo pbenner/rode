@@ -102,6 +102,25 @@ def landlock_probe(environment):
         return False, str(error)
 
 
+def html_browser(environment=None):
+    """Use the same explicit executable or PATH names as the desktop viewer."""
+    env = os.environ if environment is None else environment
+    return env.get("RODE_HTML_BROWSER") or next(
+        (
+            path
+            for name in (
+                "chromium",
+                "chromium-browser",
+                "google-chrome",
+                "google-chrome-stable",
+                "chrome-headless-shell",
+            )
+            if (path := shutil.which(name, path=env.get("PATH")))
+        ),
+        None,
+    )
+
+
 def inventory(environment=None):
     """Report availability separately from proof that a feature's tests ran."""
     env = os.environ if environment is None else environment
@@ -152,6 +171,12 @@ def inventory(environment=None):
             record(name, available, detail or python)
         else:
             record(name, False, f"Set {variable} to an interpreter with {imports}")
+    browser = html_browser(env)
+    record(
+        "html-browser",
+        bool(browser and os.access(browser, os.X_OK)),
+        browser or "Install Chromium or set RODE_HTML_BROWSER",
+    )
     bwrap = shutil.which("bwrap", path=env.get("PATH"))
     helper = env.get("RODE_TEST_SESSION_HELPER")
     launcher = [bwrap] if bwrap else [helper, "--bwrap-launch"] if helper else ["bwrap"]

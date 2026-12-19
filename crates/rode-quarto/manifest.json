@@ -1,0 +1,69 @@
+{
+  "api": 1,
+  "id": "pbenner.quarto",
+  "name": "Quarto",
+  "version": "0.1.0",
+  "description": "Edit .qmd as native notebook cells; render and live-preview documents and projects using Quarto on the project host.",
+  "contributions": [
+    {
+      "kind": "project-tool",
+      "host": "project",
+      "tool": {
+        "program": "rode-quarto",
+        "args": [
+          "--stdio"
+        ],
+        "notebooks": [
+          "qmd"
+        ],
+        "commands": [
+          {
+            "id": "quarto.render",
+            "title": "Render document",
+            "input": "file"
+          },
+          {
+            "id": "quarto.render-html",
+            "title": "Render document as HTML",
+            "input": "file"
+          },
+          {
+            "id": "quarto.render-pdf",
+            "title": "Render document as PDF",
+            "input": "file"
+          },
+          {
+            "id": "quarto.render-docx",
+            "title": "Render document as Word",
+            "input": "file"
+          },
+          {
+            "id": "quarto.render-slides",
+            "title": "Render document as Reveal.js slides",
+            "input": "file"
+          },
+          {
+            "id": "quarto.render-project",
+            "title": "Render project",
+            "input": "file"
+          },
+          {
+            "id": "quarto.preview",
+            "title": "Live preview document",
+            "input": "file"
+          },
+          {
+            "id": "quarto.preview-project",
+            "title": "Live preview project",
+            "input": "file"
+          },
+          {
+            "id": "quarto.check",
+            "title": "Check installation",
+            "input": "file"
+          }
+        ]
+      }
+    }
+  ]
+}

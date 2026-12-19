@@ -464,6 +464,7 @@ fn assert_table_scroll_survives_layout_changes(keyed: bool) {
             String::new()
         },
         title: "Data".into(),
+        row_actions: vec![],
         columns: vec!["Column".into()],
         rows: vec![vec!["Value".into()]; 512],
     };
@@ -513,10 +514,10 @@ fn assert_table_scroll_survives_layout_changes(keyed: bool) {
                         }
                         if keyed && frame >= 3 {
                             ui.push_id("moved-to-another-section", |ui| {
-                                render_table(ui, ("test", index), &table)
+                                render_table(ui, ("test", index), &table, true, &mut None)
                             });
                         } else {
-                            render_table(ui, ("test", index), &table);
+                            render_table(ui, ("test", index), &table, true, &mut None);
                         }
                     });
                 },
@@ -545,6 +546,7 @@ fn maximum_size_tables_only_lay_out_visible_rows() {
     let table = protocol::Table {
         key: String::new(),
         title: "Large report".into(),
+        row_actions: vec![],
         columns: vec!["Column".into(); 16],
         rows: vec![vec!["Value".into(); 16]; 4096],
     };
@@ -559,7 +561,7 @@ fn maximum_size_tables_only_lay_out_visible_rows() {
         },
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                rendered = render_table(ui, ("test.panel", 0), &table);
+                rendered = render_table(ui, ("test.panel", 0), &table, true, &mut None);
             });
         },
     );

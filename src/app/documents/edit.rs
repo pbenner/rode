@@ -2,6 +2,84 @@
 use super::Document;
 use eframe::egui;
 
+impl Document {
+    /// Record one source replacement in the same history used by the text editor.
+    pub(in crate::app) fn replace_range_undo(
+        &mut self,
+        ctx: &egui::Context,
+        range: std::ops::Range<usize>,
+        text: &str,
+    ) {
+        if self.text[range.clone()] == *text {
+            return;
+        }
+        let id = egui::Id::new(("document", self.id));
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let cursor = state.cursor.char_range().unwrap_or_else(|| {
+            egui::text::CCursorRange::one(egui::text::CCursor::new(
+                self.last_cursor.min(self.text.chars().count()),
+            ))
+        });
+        let mut undo = state.undoer();
+        undo.add_undo(&(cursor, self.text.clone()));
+        let point = self.text[..range.start].chars().count();
+        self.edit_source(|source| source.replace_range(range, text));
+        let cursor = egui::text::CCursorRange::one(egui::text::CCursor::new(point));
+        let after = (cursor, self.text.clone());
+        undo.feed_state(ctx.input(|input| input.time), &after);
+        undo.add_undo(&after);
+        state.set_undoer(undo);
+        state.cursor.set_char_range(Some(cursor));
+        state.store(ctx, id);
+        self.selection = Some((point, point));
+        self.last_cursor = point;
+        self.cursor = (
+            self.text
+                .chars()
+                .take(point)
+                .filter(|ch| *ch == '\n')
+                .count()
+                + 1,
+            1,
+        );
+    }
+
+    /// Apply native text history while a source-backed table owns keyboard focus.
+    pub(in crate::app) fn source_undo(&mut self, ctx: &egui::Context, redo: bool) {
+        let id = egui::Id::new(("document", self.id));
+        let Some(mut state) = egui::TextEdit::load_state(ctx, id) else {
+            return;
+        };
+        let cursor = state.cursor.char_range().unwrap_or_default();
+        let mut current = (cursor, self.text.clone());
+        let mut undo = state.undoer();
+        undo.feed_state(ctx.input(|input| input.time), &current);
+        loop {
+            let next = if redo {
+                undo.redo(&current)
+            } else {
+                undo.undo(&current)
+            };
+            let Some(next) = next.cloned() else {
+                break;
+            };
+            current = next;
+            if current.1 != self.text {
+                break;
+            }
+        }
+        if current.1 != self.text {
+            let len = self.text.len();
+            self.edit_source(|source| source.replace_range(0..len, &current.1));
+            state.cursor.set_char_range(Some(current.0));
+            self.last_cursor = current.0.primary.index;
+            self.selection = Some((current.0.primary.index, current.0.secondary.index));
+        }
+        state.set_undoer(undo);
+        state.store(ctx, id);
+    }
+}
+
 /// A scoped native/programmatic edit. Mutations publish one source version,
 /// dirty state and line count when the scope ends, including during unwinding.
 /// No mutable `String` escapes this owner, and unchanged frames do no copying.

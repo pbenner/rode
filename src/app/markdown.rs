@@ -643,6 +643,21 @@ impl EditorApp {
     }
     /// Switch source/preview mode using the unsaved buffer and preserve native source editor state.
     pub(super) fn toggle_markdown(&mut self, ctx: &egui::Context) {
+        if self.documents.active().is_some_and(|d| {
+            d.display_path()
+                .is_some_and(crate::spreadsheet::delimited::is_path)
+        }) {
+            self.toggle_csv(ctx);
+            return;
+        }
+        if self
+            .documents
+            .active()
+            .is_some_and(|d| d.path.as_deref().is_some_and(crate::html::is_path))
+        {
+            self.toggle_html(ctx);
+            return;
+        }
         if self.feature(crate::extensions::Feature::Marp)
             && self.documents.active().is_some_and(|doc| {
                 crate::marp::is_deck(doc.path.as_deref(), &doc.text)

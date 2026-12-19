@@ -35,6 +35,7 @@ mod chrome;
 mod commands;
 mod connections;
 mod crash_recovery;
+mod csv_view;
 mod debugging;
 mod dialogs;
 mod diff_view;
@@ -50,6 +51,7 @@ mod file_browser;
 mod frame;
 mod git_gutter;
 mod host_tools;
+mod html_view;
 mod icons;
 mod image_view;
 mod input;
@@ -172,6 +174,7 @@ enum Dialog {
     AgentAttachLocal,
     AgentAttachHost,
     Save(u64),
+    CsvCell(u64),
     NotebookImage(Box<notebook_view::export::ImageExport>),
     Commands,
     Sessions,
@@ -850,6 +853,7 @@ impl eframe::App for EditorApp {
         self.shared_folders_tick(ctx);
         self.poll_notebooks(ctx);
         self.marp_tick();
+        self.html_tick();
         self.monitor_tick(ctx);
         self.workbench_tick(ctx);
 

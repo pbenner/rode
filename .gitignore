@@ -1,4 +1,6 @@
 /target/
+# Local checkouts of separately maintained extensions.
+/extensions/
 *.swp
 .DS_Store
 __pycache__/

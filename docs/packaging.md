@@ -72,7 +72,8 @@ remain discoverable; removing package production does not uninstall them.
 The package installs:
 
 - `/usr/bin/rode` and the static `/usr/bin/rode-sessiond`. The editor discovers the sibling helper for SSH deployment; local terminals default to the matching embedded service.
-- `/usr/bin/rode-stocks`, the independent included Stocks extension, discovered beside the editor.
+- `/usr/bin/rode-stocks`, the included Stocks provider.
+- `/usr/bin/rode-quarto`, the included Quarto notebook/publishing provider (enable it in Extensions).
 - A desktop launcher and the scalable `[r]` application icon.
 - The project license, [artwork licensing notes](licensing.md), upstream dependency/Rust/embedded-definition notices, README, and package changelog under `/usr/share/doc/rode/`. The notices include the complete Hack, Noto Emoji, Ubuntu and emoji-icon-font license texts supplied by egui; these are separate from the Rust code license. Missing crate license files use versioned upstream snapshots with verified hashes; missing license coverage stops packaging.
 
@@ -93,7 +94,7 @@ scripts/build-deb.sh --skip-build
 python3 scripts/test-deb.py target/debian/rode_0.1.0-1_amd64.deb
 ```
 
-`--binary PATH`, `--stocks PATH` and `--helper PATH`, used with `--skip-build`, select other existing release outputs for that package. The helper must be static, and all ELF architectures must match the native Debian architecture. The builder also checks the helper's API, protocols and capabilities against the editor, rejecting stale or incompatible builds before assembly. This is a native packager, not a cross-build system.
+`--binary PATH`, `--stocks PATH`, `--quarto PATH` and `--helper PATH`, used with `--skip-build`, select other existing release outputs for that package. The helper must be static, and all ELF architectures must match the native Debian architecture. The builder also checks the helper's API, protocols and capabilities against the editor, rejecting stale or incompatible builds before assembly. This is a native packager, not a cross-build system.
 
 Without `--helper`, the expected artifact is `<Cargo target directory>/<architecture>-unknown-linux-musl/release/rode-sessiond-standalone`, produced by `cargo xtask build-helper`. A missing artifact is an error; the packager does not substitute an older `rode-sessiond` build left in that directory.
 

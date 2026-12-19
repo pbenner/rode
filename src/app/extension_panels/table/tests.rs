@@ -8,6 +8,8 @@ struct Fixture {
     frame: u64,
     width: f32,
     index: usize,
+    ready: bool,
+    chosen: Option<String>,
 }
 
 impl Fixture {
@@ -21,6 +23,7 @@ impl Fixture {
             table: protocol::Table {
                 key: "budgets".into(),
                 title: "Budget overview".into(),
+                row_actions: vec![],
                 columns: vec!["Project".into(), "Total".into()],
                 rows: (0..512)
                     .map(|_| {
@@ -34,11 +37,14 @@ impl Fixture {
             frame: 0,
             width: 1000.,
             index: 0,
+            ready: true,
+            chosen: None,
         }
     }
 
     fn render(&mut self, events: Vec<egui::Event>) -> serde_json::Value {
         self.frame += 1;
+        self.chosen = None;
         let _ = self.ctx.run(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -52,7 +58,13 @@ impl Fixture {
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.push_id(self.frame, |ui| {
-                        let count = render_table(ui, ("test", self.index), &self.table);
+                        let count = render_table(
+                            ui,
+                            ("test", self.index),
+                            &self.table,
+                            self.ready,
+                            &mut self.chosen,
+                        );
                         assert!(count > 0 && count < 40, "Laid out {count} rows");
                     });
                 });
@@ -121,6 +133,49 @@ impl Fixture {
 }
 
 #[test]
+fn record_rows_activate_by_mouse_and_keyboard_and_respect_readiness() {
+    let mut f = Fixture::new();
+    f.table.row_actions = (0..f.table.rows.len())
+        .map(|i| Action::new(&format!("record:{i}"), &format!("Open record {i}"), true))
+        .collect();
+    let rect = f.control_rect("extension-table-row:test:budgets:record:0");
+    let point = egui::pos2(rect.right() - 20., rect.center().y);
+    let hovered = f.render(vec![egui::Event::PointerMoved(point)]);
+    assert!(
+        hovered["buttons"].as_array().unwrap().iter().any(|button| {
+            button["name"] == "extension-table-row:test:budgets:record:0"
+                && button["hovered"] == true
+        }),
+        "The table frame or cell label obscured the row interaction"
+    );
+    f.pointer(point, true);
+    f.pointer(point, false);
+    assert_eq!(f.chosen.as_deref(), Some("record:0"));
+    f.key(Key::Enter);
+    assert_eq!(f.chosen.as_deref(), Some("record:0"));
+    f.ready = false;
+    f.pointer(point, true);
+    f.pointer(point, false);
+    assert!(f.chosen.is_none());
+    f.ready = true;
+    f.table.row_actions[0].enabled = false;
+    f.pointer(point, true);
+    f.pointer(point, false);
+    assert!(f.chosen.is_none());
+    f.table.row_actions[0].enabled = true;
+    // Record identity, rather than a table index or row offset, owns activation.
+    f.table.row_actions.swap(0, 1);
+    f.table.rows.swap(0, 1);
+    f.index = 4;
+    let point = f
+        .control_rect("extension-table-row:test:budgets:record:1")
+        .center();
+    f.pointer(point, true);
+    f.pointer(point, false);
+    assert_eq!(f.chosen.as_deref(), Some("record:1"));
+}
+
+#[test]
 fn nested_tables_keep_their_height_after_content_near_the_bottom_of_the_page() {
     let f = Fixture::new();
     let mut allocated = 0.;
@@ -139,7 +194,7 @@ fn nested_tables_keep_their_height_after_content_near_the_bottom_of_the_page() {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.add_space(500.);
                         let top = ui.next_widget_position().y;
-                        render_table(ui, ("test", 0), &f.table);
+                        render_table(ui, ("test", 0), &f.table, true, &mut None);
                         allocated = ui.next_widget_position().y - top;
                     });
                 });

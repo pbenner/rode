@@ -130,14 +130,8 @@ impl EditorApp {
             state.settings = settings;
             state.updated_settings = None;
             let mut program = manifest.panel().unwrap().tool.program.clone();
-            if included
-                && !program.contains('/')
-                && let Ok(exe) = std::env::current_exe()
-            {
-                let sibling = exe.parent().unwrap().join(&program);
-                if sibling.is_file() {
-                    program = sibling.to_string_lossy().into();
-                }
+            if included {
+                program = crate::extensions::included_program(&program);
             }
             let mut argv = vec![program];
             argv.extend(manifest.panel().unwrap().tool.args.clone());

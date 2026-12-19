@@ -162,6 +162,10 @@ impl EditorApp {
             && !(self.dialog == Dialog::TerminalExit && self.exit_pending())
             && !self.vaults.locking()
         {
+            if let Dialog::CsvCell(id) = self.dialog {
+                self.cancel_csv_cell(id, ctx);
+                return;
+            }
             if self.dialog == Dialog::SshAuthentication {
                 self.cancel_ssh_authentication(ctx);
                 return;
@@ -190,6 +194,7 @@ impl EditorApp {
     fn dialog_content(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         match self.dialog {
             Dialog::None => {}
+            Dialog::CsvCell(id) => self.csv_cell_dialog(id, ui, ctx),
             Dialog::Folder => self.folder_dialog(ui, ctx),
             Dialog::SharedFolder => self.shared_folder_picker(ui, ctx),
             Dialog::Tunnels | Dialog::NewTunnel => self.tunnels_dialog(ui, ctx),

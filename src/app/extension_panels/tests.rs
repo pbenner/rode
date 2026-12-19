@@ -175,6 +175,7 @@ fn panel_schema_rejects_ambiguous_controls_and_invalid_tables() {
     view.tables.push(protocol::Table {
         key: String::new(),
         title: "Bad".into(),
+        row_actions: vec![],
         columns: vec!["One".into()],
         rows: vec![vec!["one".into(), "two".into()]],
     });
@@ -511,6 +512,50 @@ fn failed_send_preserves_sequence_snapshots_and_pending_configuration() {
     assert!(state.settings_dirty);
     assert_eq!(state.sent["old"], "snapshot");
     assert!(state.busy.is_none());
+}
+
+#[test]
+fn table_row_actions_share_confirmation_and_reject_removed_records() {
+    let code = "import json,sys\nfor line in sys.stdin:\n r=json.loads(line)\n print(json.dumps({'api':r['api'],'id':r['id'],'view':{'title':r['action'],'tables':[{'key':'records','title':'Records','columns':['Record'],'rows':[['123']],'row_actions':[{'id':'record:123','label':'Open record 123','enabled':True,'confirm':'Open?'}]}]}}),flush=True)\n";
+    let (mut app, ctx) = fixture(code);
+    app.extensions
+        .registry
+        .entries
+        .last_mut()
+        .unwrap()
+        .manifest
+        .as_mut()
+        .unwrap()
+        .panel_version = 3;
+    app.set_extension("test.panel", true);
+    app.open_extension_panel("test.panel", &ctx);
+    ready(&mut app, &ctx);
+    let state = app
+        .extension_panels
+        .instances
+        .get_mut("test.panel")
+        .unwrap();
+    let sequence = state.sequence;
+    state.activate("record:123").unwrap();
+    assert!(state.confirm.is_some());
+    state.view.tables[0].row_actions[0].enabled = false;
+    assert!(state.confirm_action().is_err());
+    assert_eq!(state.sequence, sequence);
+    let mut action = state.view.tables[0].row_actions.pop().unwrap();
+    assert!(state.activate("record:123").is_err());
+    action.enabled = true;
+    state.view.tables[0].row_actions.push(action);
+    state.activate("record:123").unwrap();
+    state.confirm_action().unwrap();
+    assert!(
+        state.activate("record:123").is_err(),
+        "Rows must remain disabled while working"
+    );
+    ready(&mut app, &ctx);
+    assert_eq!(
+        app.extension_panels.instances["test.panel"].view.title,
+        "record:123"
+    );
 }
 
 #[test]

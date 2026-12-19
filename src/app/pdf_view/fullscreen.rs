@@ -39,11 +39,11 @@ impl EditorApp {
             let Some(document) = app
                 .documents
                 .active()
-                .filter(|doc| doc.pdf().is_some() || doc.spreadsheet().is_some())
+                .filter(|doc|doc.fullscreen_reader())
                 .map(|doc| doc.id)
             else {
                 app.notify(
-                    "Open a PDF, PowerPoint, Word or spreadsheet file to use fullscreen reading.",
+                    "Open a PDF, HTML, PowerPoint, Word or spreadsheet file to use fullscreen reading.",
                     false,
                 );
                 return;
@@ -133,9 +133,18 @@ impl EditorApp {
             && self
                 .documents
                 .active()
-                .is_some_and(|doc| doc.pdf().is_some() || doc.spreadsheet().is_some())
+                .is_some_and(|doc| doc.fullscreen_reader())
         {
-            self.consume_command(Command::PdfFullscreen, ctx);
+            let command = if self
+                .documents
+                .active()
+                .is_some_and(|d| d.html().is_some_and(|v| v.showing))
+            {
+                Command::HtmlFullscreen
+            } else {
+                Command::PdfFullscreen
+            };
+            self.consume_command(command, ctx);
         }
     }
 
@@ -151,7 +160,7 @@ impl EditorApp {
                     .pdf_fullscreen
                     .as_ref()
                     .is_some_and(|state| state.document == doc.id)
-                    && (doc.pdf().is_some() || doc.spreadsheet().is_some())
+                    && doc.fullscreen_reader()
                     && doc.feature().is_some_and(|feature| self.feature(feature))
             });
         if !valid {
@@ -179,7 +188,10 @@ impl EditorApp {
                     ),
                 );
                 let mut content = self.pane_ui(ui, navigation::Pane::Editor);
-                if !self.spreadsheet_ui(&mut content, ctx) {
+                if !self.spreadsheet_ui(&mut content, ctx)
+                    && !self.html_ui(&mut content, ctx)
+                    && !self.csv_ui(&mut content, ctx)
+                {
                     self.pdf_ui(&mut content, ctx);
                 }
                 if let Some(doc) = self.documents.active() {

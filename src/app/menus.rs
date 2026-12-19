@@ -237,9 +237,16 @@ impl EditorApp {
             self.execute_command(Command::Explorer, ctx);
         }
         self.menu_commands(ui, ctx, &[Command::Sidebar, Command::Terminal]);
-        if self.command_visible(Command::Markdown) || self.command_visible(Command::MarpSlides) {
+        if self.command_visible(Command::Html)
+            || self.command_visible(Command::Markdown)
+            || self.command_visible(Command::MarpSlides)
+        {
             submenu(ui, Icon::Files, "Previews", |ui| {
-                self.menu_commands(ui, ctx, &[Command::Markdown, Command::MarpSlides])
+                self.menu_commands(
+                    ui,
+                    ctx,
+                    &[Command::Html, Command::Markdown, Command::MarpSlides],
+                )
             });
         }
         if check(ui, "Show hidden files", "", self.show_hidden) {

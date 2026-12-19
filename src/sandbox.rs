@@ -32,8 +32,19 @@ impl PlanExt for Plan {
         request: &crate::project::Request,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<crate::extensions::Reply> {
+        // Local coordinators may use a retained copy of the editor. Resolve
+        // included providers before that copy changes the executable directory.
+        let mut request = std::borrow::Cow::Borrowed(request);
+        if let crate::project::Request::Extension { invocation, .. } = request.as_ref() {
+            let program = crate::extensions::project_program(invocation);
+            if program != invocation.program
+                && let crate::project::Request::Extension { invocation, .. } = request.to_mut()
+            {
+                invocation.program = program;
+            }
+        }
         let (command, _helper) = self.coordinator_command("--extension-helper")?;
-        crate::extensions::execute(command, request, cancel)
+        crate::extensions::execute(command, &request, cancel)
     }
     /// Run a blocking file request under this plan; active-sandbox failures never retry outside
     /// it.

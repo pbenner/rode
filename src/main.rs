@@ -13,6 +13,18 @@ fn main() -> eframe::Result {
         std::process::exit(1);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 3 && args[0] == "--csv-helper" {
+        let result = serde_json::from_str(&args[2])
+            .map_err(anyhow::Error::from)
+            .and_then(|options| {
+                rode::spreadsheet::coordinator_csv(std::path::Path::new(&args[1]), options)
+            });
+        if let Err(error) = result {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.len() == 2 && args[0] == "--spreadsheet-helper" {
         if let Err(error) = rode::spreadsheet::coordinator(std::path::Path::new(&args[1])) {
             eprintln!("{error:#}");
@@ -170,6 +182,10 @@ fn main() -> eframe::Result {
         print!(
             "Oxanium — The Oxanium Project Authors\nUpstream: https://github.com/googlefonts/oxanium\n\n{}\n",
             include_str!("../assets/fonts/Oxanium-OFL.txt")
+        );
+        print!(
+            "KaTeX 0.19.1 — Khan Academy and other contributors (HTML math engine, extensions and fonts)\nUpstream: https://github.com/KaTeX/KaTeX/releases/tag/v0.19.1\n\n{}\n",
+            include_str!("../assets/katex/LICENSE")
         );
         for license in two_face::acknowledgement::listing().for_themes() {
             println!("{}\n{}\n", license.rel_path.display(), license.text);

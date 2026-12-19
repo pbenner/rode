@@ -23,7 +23,55 @@ objects, merged-cell layout and print pagination are not reproduced; this is a
 data grid rather than an exact Excel page-layout preview. Dates are shown in ISO
 format. Older formats may have less formatting information.
 
+The grid follows the active RODE theme and window transparency. Workbook cell
+fills and text colors are retained where readable; low-contrast text is adjusted
+for the cell background.
+
 **Spreadsheet previews** can be disabled independently in **View → Extensions**.
 Workbook decoding runs in a separate process with the document readers' memory
 limit and a timeout. Oversized or invalid workbooks report an error rather than
 being silently truncated.
+
+## CSV and TSV
+
+Open a `.csv` or `.tsv` file to view it in the same grid, with selection, copying,
+search, column resizing, zoom and fullscreen. CSV separators are detected
+automatically; choose **Comma**, **Semicolon**, **Tab** or **Pipe** when needed.
+TSV files start with **Tab** selected. **Header row** emphasizes the first record;
+it stays in the table as row 1.
+
+Double-click a cell, press **F2**, or choose **Edit cell…** to change its value.
+The cell editor supports multiple lines; **Apply** or **Ctrl+Enter** updates the
+table, and **Escape** cancels. **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo changes.
+Use the normal **Save** command to write them to the file.
+
+Use **Edit** to change the source text and **Preview** to return to the table.
+Both views share unsaved changes and undo history. **Refresh** rebuilds the table
+from that buffer. Cell edits preserve surrounding fields, whitespace and line
+endings, quoting the changed value when needed. The detected separator becomes
+explicit after the first cell edit so it remains stable. Quoted separators,
+escaped quotes and multiline fields are supported; leading zeros and formula-like
+values remain literal text.
+
+CSV/TSV previews use the same bounded desktop decoder as workbooks. A failed or
+oversized preview leaves the original text available through **Edit**, without
+truncating or rewriting the file. Local and SSH projects use the same viewer.
+
+## R text tables
+
+Open a UTF-8 `.table` file to use the same themed grid and cell editor. It starts with
+**Whitespace** separation and **R syntax** enabled: repeated spaces and tabs
+separate fields, single and double quotes protect strings, and unquoted `#`
+starts a comment. Quoted multiline values and R's literal-backslash handling are
+supported. R does not need to be installed.
+
+With **Header row** enabled, a header with one fewer field than the data is
+aligned above the data columns; the first column holds R's row names. Its blank
+heading is synthetic and cannot be edited. Actual headings and row names can.
+
+Choose another separator for files exported with `sep`, or turn off **R syntax**
+to read `#` and single quotes literally. Values such as `NA` and leading-zero
+identifiers stay literal. Cell edits preserve surrounding spacing, comments,
+quoting style where possible and line endings, and share the source editor's
+Save and undo. An edit that cannot be represented faithfully in the selected
+format reports an error and leaves the source unchanged.

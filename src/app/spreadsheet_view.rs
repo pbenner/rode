@@ -1,7 +1,8 @@
-//! Virtual, read-only workbook grid. Sheet navigation and selection stay with
-//! the tab; file I/O and decoder lifetimes remain with the existing workers.
+//! Virtual workbook and CSV grid. Navigation and selection stay with the tab;
+//! the document owner handles cell edits, file I/O and decoder lifetimes.
 use super::*;
 use crate::spreadsheet::{self, Loaded, Sheet};
+use anyhow::Context as _;
 mod grid;
 #[cfg(test)]
 use grid::copy_selection;
@@ -82,12 +83,57 @@ pub(super) struct View {
     pub loading: bool,
 }
 #[derive(Default)]
-struct Actions {
-    reload: bool,
-    fullscreen: bool,
+pub(super) struct Actions {
+    pub reload: bool,
+    pub fullscreen: bool,
+    pub edit: Option<Position>,
+    pub undo: Option<bool>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Display {
+    Workbook { reload_enabled: bool },
+    Table,
 }
 
 impl View {
+    pub fn cell_value(&self, cell: Position) -> Option<String> {
+        let sheet = &self.loaded.book.sheets[self.active];
+        (cell.0 < sheet.rows
+            && cell.1 < sheet.columns
+            && self
+                .loaded
+                .book
+                .delimited
+                .as_ref()
+                .is_none_or(|source| source.editable(cell.0, cell.1)))
+        .then(|| {
+            sheet
+                .cell(cell.0, cell.1)
+                .map(|cell| cell.text.clone())
+                .unwrap_or_default()
+        })
+    }
+    pub fn cell_replacement(
+        &self,
+        source: &str,
+        cell: Position,
+        value: &str,
+    ) -> anyhow::Result<spreadsheet::delimited::Replacement> {
+        self.loaded
+            .book
+            .delimited
+            .as_ref()
+            .context("This workbook has no editable text-table source")?
+            .replace(source, cell.0, cell.1, value)
+    }
+    pub fn delimiter(&self) -> Option<spreadsheet::delimited::Delimiter> {
+        self.loaded
+            .book
+            .delimited
+            .as_ref()
+            .map(|source| source.delimiter())
+    }
     pub fn new(loaded: Loaded) -> Self {
         Self {
             loaded,
@@ -188,29 +234,68 @@ impl View {
         }
         self.search_key = Some(key);
     }
-    fn show(
+    pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
         id: u64,
         palette: theme::Palette,
         focus: bool,
         fullscreen: bool,
-        reload_enabled: bool,
+        display: Display,
     ) -> Actions {
         let mut actions = Actions::default();
         let book = self.loaded.book.clone();
         let sheet = &book.sheets[self.active];
+        let selected_cell = self
+            .sheets
+            .get(&sheet.name)
+            .and_then(|state| state.selected.map(|(_, cell)| cell))
+            .filter(|cell| {
+                book.delimited
+                    .as_ref()
+                    .is_none_or(|source| source.editable(cell.0, cell.1))
+            });
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Spreadsheet").strong());
-            let kind = ui.label(palette.tag("Read-only"));
+            ui.label(
+                RichText::new(if matches!(display, Display::Table) {
+                    "Table"
+                } else {
+                    "Spreadsheet"
+                })
+                .strong(),
+            );
+            let kind = ui
+                .label(palette.tag(if matches!(display, Display::Table) {
+                    "Editable"
+                } else {
+                    "Read-only"
+                }))
+                .on_hover_text(if matches!(display, Display::Table) {
+                    "Double-click a cell, or select it and press F2, to edit its value."
+                } else {
+                    "Workbook previews do not modify the source file."
+                });
             ui_probe::button(ui, "spreadsheet-preview", &kind);
             ui.label(palette.tag(format!("{} rows · {} columns", sheet.rows, sheet.columns)));
-            let reload = ui.add_enabled(
-                reload_enabled && !self.loading,
-                crate::keyboard::Button::new("Reload"),
-            );
-            ui_probe::button(ui, "spreadsheet-reload", &reload);
-            actions.reload = reload.clicked();
+            if matches!(display, Display::Table) {
+                let edit = ui.add_enabled(
+                    selected_cell.is_some(),
+                    crate::keyboard::Button::new("Edit cell…"),
+                );
+                ui_probe::button(ui, "csv-edit-cell", &edit);
+                if edit.clicked() {
+                    crate::keyboard::consume_activation(&edit);
+                    actions.edit = selected_cell;
+                }
+            }
+            if let Display::Workbook { reload_enabled } = display {
+                let reload = ui.add_enabled(
+                    reload_enabled && !self.loading,
+                    crate::keyboard::Button::new("Reload"),
+                );
+                ui_probe::button(ui, "spreadsheet-reload", &reload);
+                actions.reload = reload.clicked();
+            }
             if self.loading {
                 ui.spinner();
             }
@@ -312,7 +397,15 @@ impl View {
             })
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("fx").monospace().color(palette.muted));
+            ui.label(
+                RichText::new(if matches!(display, Display::Table) {
+                    "Value"
+                } else {
+                    "fx"
+                })
+                .monospace()
+                .color(palette.muted),
+            );
             let width = (ui.available_width() - 140.).max(40.);
             let field = ui.add(
                 crate::text_edit::TextEdit::singleline(&mut value.as_str()).desired_width(width),
@@ -331,7 +424,13 @@ impl View {
         if !state.feedback.is_empty() {
             ui.colored_label(palette.error, &state.feedback);
         }
-        let grid_height = (ui.available_height() - 44.).max(30.);
+        let grid_height = (ui.available_height()
+            - if matches!(display, Display::Table) {
+                8.
+            } else {
+                44.
+            })
+        .max(30.);
         if let Some(error) = &sheet.error {
             ui.colored_label(palette.error, error);
         } else if sheet.rows == 0 {
@@ -348,7 +447,13 @@ impl View {
                     jump: self.jump.take(),
                     focus,
                     palette,
+                    source: if matches!(display, Display::Table) {
+                        book.delimited.as_ref()
+                    } else {
+                        None
+                    },
                 },
+                &mut actions,
             );
         }
         if !ui
@@ -358,26 +463,28 @@ impl View {
         {
             self.address = spreadsheet::address(cell.0, cell.1);
         }
-        ui.separator();
-        egui::ScrollArea::horizontal()
-            .id_salt((id, "sheet-tabs"))
-            .max_height(32.)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (index, sheet) in book.sheets.iter().enumerate() {
-                        let button = ui.add(
-                            crate::keyboard::Button::new(&sheet.name)
-                                .selected(self.active == index),
-                        );
-                        ui_probe::value(ui, "spreadsheet-sheet", &button, &sheet.name);
-                        if button.clicked() {
-                            self.active = index;
-                            self.search_key = None;
-                            self.address = "A1".into();
+        if matches!(display, Display::Workbook { .. }) {
+            ui.separator();
+            egui::ScrollArea::horizontal()
+                .id_salt((id, "sheet-tabs"))
+                .max_height(32.)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (index, sheet) in book.sheets.iter().enumerate() {
+                            let button = ui.add(
+                                crate::keyboard::Button::new(&sheet.name)
+                                    .selected(self.active == index),
+                            );
+                            ui_probe::value(ui, "spreadsheet-sheet", &button, &sheet.name);
+                            if button.clicked() {
+                                self.active = index;
+                                self.search_key = None;
+                                self.address = "A1".into();
+                            }
                         }
-                    }
+                    });
                 });
-            });
+        }
         actions
     }
 }
@@ -438,7 +545,7 @@ impl EditorApp {
             self.themes.active().palette,
             focus,
             fullscreen,
-            reload_enabled,
+            Display::Workbook { reload_enabled },
         );
         if actions.reload {
             self.reload_spreadsheet(id, ctx);
@@ -528,25 +635,32 @@ mod tests {
     fn virtual_grid_fits_small_windows_and_only_registers_visible_cells() {
         let ctx = egui::Context::default();
         let mut view = View::new(loaded());
-        for width in [1380., 640., 360.] {
-            let _ = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(width, 700.),
-                    )),
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        view.show(ui, 1, theme::Palette::default(), false, false, true);
-                        assert!(
-                            ui.min_rect().right() <= width + 1.,
-                            "Spreadsheet controls overflow {width}px"
-                        );
-                    });
-                },
-            );
+        for display in [
+            Display::Workbook {
+                reload_enabled: true,
+            },
+            Display::Table,
+        ] {
+            for width in [1380., 640., 360.] {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 700.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            view.show(ui, 1, theme::Palette::default(), false, false, display);
+                            assert!(
+                                ui.min_rect().right() <= width + 1.,
+                                "Spreadsheet controls overflow {width}px"
+                            );
+                        });
+                    },
+                );
+            }
         }
         view.active = 4;
         view.jump = Some((9999, 2));
@@ -560,7 +674,16 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    view.show(ui, 1, theme::Palette::default(), false, false, true);
+                    view.show(
+                        ui,
+                        1,
+                        theme::Palette::default(),
+                        false,
+                        false,
+                        Display::Workbook {
+                            reload_enabled: true,
+                        },
+                    );
                 });
             },
         );

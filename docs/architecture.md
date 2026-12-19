@@ -22,7 +22,8 @@ the owning modules' Rust documentation.
 | `rode-session` | Native host gateway and persistent terminal, agent and runtime service |
 | `rode-bwrap` | Pinned bubblewrap/libcap build and native sandbox fallback |
 | `rode-extension-api` | GUI-independent manifest, tool and panel contracts |
-| `rode-stocks` | Independently replaceable market-data extension |
+| `rode-stocks` | Included market-data provider executable |
+| `rode-quarto` | Included Quarto source-notebook and publishing provider executable |
 
 The native helper links no desktop UI libraries. General host operations need no
 Python; interpreter inspection and the Jupyter bridge remain language-specific
@@ -55,6 +56,7 @@ Start with the owner of the behavior being changed:
 | Host runtime registration, attachment/replay and execution | `crates/rode-session/src/runtimes/` |
 | Project tools and Git | `src/app/workbench/`, `src/app/git_gutter/` |
 | Documents and notebook views | `src/app/pdf_view.rs`, `src/app/notebook_view.rs`, `src/notebook.rs` |
+| HTML browser previews | `src/html/`, `src/app/html_view.rs` |
 | Notebook kernel coordination | `src/app/notebook_view/session.rs`, `src/app/notebook_view/shutdowns.rs` |
 | File manager and shared folders | `src/app/transfers/`, `src/transfers/`, `src/shared_folders.rs` |
 | Allocations and compute targets | `src/app/slurm_view.rs`, `crates/rode-host-core/src/slurm/` |

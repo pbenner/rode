@@ -385,5 +385,20 @@
         "source": "https://www.mozilla.org/media/MPL/2.0/index.txt"
       }
     ]
+  },
+  {
+    "packages": [
+      "ssfmt@0.1.2"
+    ],
+    "crate_revisions": {
+      "ssfmt@0.1.2": "ff433f245b429142f62f9ab1d719b1832485bac5"
+    },
+    "files": [
+      {
+        "file": "ssfmt-LICENSE-APACHE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "source": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+      }
+    ]
   }
 ]
