@@ -127,13 +127,15 @@ fn cell_menu(
     response: &egui::Response,
     sheet: &Sheet,
     state: &mut SheetView,
-    editable: bool,
+    source: Option<&spreadsheet::delimited::Source>,
     actions: &mut super::Actions,
 ) {
     crate::keyboard::context_menu(response, |ui| {
-        if editable {
+        if let Some(source) = source {
             let edit = ui.add_enabled(
-                state.selected.is_some(),
+                state
+                    .selected
+                    .is_some_and(|(_, cell)| source.editable(cell.0, cell.1)),
                 crate::keyboard::Button::new("Edit cell…"),
             );
             ui_probe::button(ui, "csv-edit-cell-menu", &edit);
@@ -155,20 +157,20 @@ fn cell_menu(
     });
 }
 
-pub(super) struct Grid {
+pub(super) struct Grid<'a> {
     pub id: u64,
     pub zoom: f32,
     pub height: f32,
     pub jump: Option<Position>,
     pub focus: bool,
     pub palette: theme::Palette,
-    pub editable: bool,
+    pub source: Option<&'a spreadsheet::delimited::Source>,
 }
 pub(super) fn grid(
     ui: &mut egui::Ui,
     sheet: &Sheet,
     state: &mut SheetView,
-    config: Grid,
+    config: Grid<'_>,
     actions: &mut super::Actions,
 ) {
     let Grid {
@@ -178,8 +180,9 @@ pub(super) fn grid(
         jump,
         focus,
         palette,
-        editable,
+        source,
     } = config;
+    let can_edit = |cell: Position| source.is_some_and(|source| source.editable(cell.0, cell.1));
     state.widths.resize(sheet.columns as usize, 140.);
     let row_height = (ui.text_style_height(&egui::TextStyle::Body) * zoom + 10.).max(22.);
     let gutter = 54.;
@@ -313,7 +316,7 @@ pub(super) fn grid(
                     }
                     response.request_focus();
                 }
-                if editable && hit.double_clicked() {
+                if can_edit((row, col as u32)) && hit.double_clicked() {
                     actions.edit = Some((row, col as u32));
                 }
                 if hit.hovered()
@@ -333,7 +336,7 @@ pub(super) fn grid(
                         state.selected = Some((cell, cell));
                     }
                 }
-                cell_menu(&hit, sheet, state, editable, actions);
+                cell_menu(&hit, sheet, state, source, actions);
                 if let Some(cell) = cell {
                     hit.on_hover_ui(|ui| {
                         ui.label(address);
@@ -403,13 +406,16 @@ pub(super) fn grid(
             0.,
             palette.inset_fill(palette.panel),
         );
-        cell_menu(&response, sheet, state, editable, actions);
-        if editable && ui.is_enabled() && response.has_focus() {
+        cell_menu(&response, sheet, state, source, actions);
+        if source.is_some() && ui.is_enabled() && response.has_focus() {
             if ui.input_mut(|input| {
                 input.consume_key(egui::Modifiers::NONE, Key::F2)
                     || input.consume_key(egui::Modifiers::NONE, Key::Enter)
             }) {
-                actions.edit = state.selected.map(|(_, cell)| cell);
+                actions.edit = state
+                    .selected
+                    .map(|(_, cell)| cell)
+                    .filter(|cell| can_edit(*cell));
             }
             if let Some(redo) = ui.input_mut(|input| {
                 if input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z) {
@@ -491,7 +497,7 @@ mod tests {
                                     jump: None,
                                     focus: false,
                                     palette,
-                                    editable: true,
+                                    source: loaded.book.delimited.as_ref(),
                                 },
                                 &mut super::super::Actions::default(),
                             );

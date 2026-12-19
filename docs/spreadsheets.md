@@ -56,3 +56,22 @@ values remain literal text.
 CSV/TSV previews use the same bounded desktop decoder as workbooks. A failed or
 oversized preview leaves the original text available through **Edit**, without
 truncating or rewriting the file. Local and SSH projects use the same viewer.
+
+## R text tables
+
+Open a UTF-8 `.table` file to use the same themed grid and cell editor. It starts with
+**Whitespace** separation and **R syntax** enabled: repeated spaces and tabs
+separate fields, single and double quotes protect strings, and unquoted `#`
+starts a comment. Quoted multiline values and R's literal-backslash handling are
+supported. R does not need to be installed.
+
+With **Header row** enabled, a header with one fewer field than the data is
+aligned above the data columns; the first column holds R's row names. Its blank
+heading is synthetic and cannot be edited. Actual headings and row names can.
+
+Choose another separator for files exported with `sep`, or turn off **R syntax**
+to read `#` and single quotes literally. Values such as `NA` and leading-zero
+identifiers stay literal. Cell edits preserve surrounding spacing, comments,
+quoting style where possible and line endings, and share the source editor's
+Save and undo. An edit that cannot be represented faithfully in the selected
+format reports an error and leaves the source unchanged.

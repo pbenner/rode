@@ -93,13 +93,21 @@ pub(super) struct Actions {
 #[derive(Clone, Copy)]
 pub(super) enum Display {
     Workbook { reload_enabled: bool },
-    Csv,
+    Table,
 }
 
 impl View {
     pub fn cell_value(&self, cell: Position) -> Option<String> {
         let sheet = &self.loaded.book.sheets[self.active];
-        (cell.0 < sheet.rows && cell.1 < sheet.columns).then(|| {
+        (cell.0 < sheet.rows
+            && cell.1 < sheet.columns
+            && self
+                .loaded
+                .book
+                .delimited
+                .as_ref()
+                .is_none_or(|source| source.editable(cell.0, cell.1)))
+        .then(|| {
             sheet
                 .cell(cell.0, cell.1)
                 .map(|cell| cell.text.clone())
@@ -116,7 +124,7 @@ impl View {
             .book
             .delimited
             .as_ref()
-            .context("This workbook has no editable CSV source")?
+            .context("This workbook has no editable text-table source")?
             .replace(source, cell.0, cell.1, value)
     }
     pub fn delimiter(&self) -> Option<spreadsheet::delimited::Delimiter> {
@@ -241,30 +249,35 @@ impl View {
         let selected_cell = self
             .sheets
             .get(&sheet.name)
-            .and_then(|state| state.selected.map(|(_, cell)| cell));
+            .and_then(|state| state.selected.map(|(_, cell)| cell))
+            .filter(|cell| {
+                book.delimited
+                    .as_ref()
+                    .is_none_or(|source| source.editable(cell.0, cell.1))
+            });
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(if matches!(display, Display::Csv) {
-                    "CSV"
+                RichText::new(if matches!(display, Display::Table) {
+                    "Table"
                 } else {
                     "Spreadsheet"
                 })
                 .strong(),
             );
             let kind = ui
-                .label(palette.tag(if matches!(display, Display::Csv) {
+                .label(palette.tag(if matches!(display, Display::Table) {
                     "Editable"
                 } else {
                     "Read-only"
                 }))
-                .on_hover_text(if matches!(display, Display::Csv) {
+                .on_hover_text(if matches!(display, Display::Table) {
                     "Double-click a cell, or select it and press F2, to edit its value."
                 } else {
                     "Workbook previews do not modify the source file."
                 });
             ui_probe::button(ui, "spreadsheet-preview", &kind);
             ui.label(palette.tag(format!("{} rows · {} columns", sheet.rows, sheet.columns)));
-            if matches!(display, Display::Csv) {
+            if matches!(display, Display::Table) {
                 let edit = ui.add_enabled(
                     selected_cell.is_some(),
                     crate::keyboard::Button::new("Edit cell…"),
@@ -385,7 +398,7 @@ impl View {
             .unwrap_or_default();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(if matches!(display, Display::Csv) {
+                RichText::new(if matches!(display, Display::Table) {
                     "Value"
                 } else {
                     "fx"
@@ -412,7 +425,7 @@ impl View {
             ui.colored_label(palette.error, &state.feedback);
         }
         let grid_height = (ui.available_height()
-            - if matches!(display, Display::Csv) {
+            - if matches!(display, Display::Table) {
                 8.
             } else {
                 44.
@@ -434,7 +447,11 @@ impl View {
                     jump: self.jump.take(),
                     focus,
                     palette,
-                    editable: matches!(display, Display::Csv),
+                    source: if matches!(display, Display::Table) {
+                        book.delimited.as_ref()
+                    } else {
+                        None
+                    },
                 },
                 &mut actions,
             );
@@ -622,7 +639,7 @@ mod tests {
             Display::Workbook {
                 reload_enabled: true,
             },
-            Display::Csv,
+            Display::Table,
         ] {
             for width in [1380., 640., 360.] {
                 let _ = ctx.run(

@@ -1,4 +1,4 @@
-//! A CSV table is a disposable interpretation of a source buffer. Decoder jobs
+//! A text table is a disposable interpretation of a source buffer. Decoder jobs
 //! belong to this view, so replacement or cancellation cannot publish stale data.
 use super::*;
 use crate::spreadsheet::{
@@ -35,17 +35,9 @@ pub(super) struct View {
 }
 impl View {
     fn new(path: &str) -> Self {
-        let delimiter = if path.to_ascii_lowercase().ends_with(".tsv") {
-            Delimiter::Tab
-        } else {
-            Delimiter::Auto
-        };
         Self {
             showing: true,
-            options: Options {
-                delimiter,
-                ..Options::default()
-            },
+            options: Options::for_path(path),
             key: None,
             job: None,
             grid: None,
@@ -101,7 +93,7 @@ impl View {
             .and_then(|job| match job.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Disconnected) => Some(Err(anyhow::anyhow!(
-                    "CSV decoder stopped before returning a table"
+                    "Table decoder stopped before returning a table"
                 ))),
                 Err(mpsc::TryRecvError::Empty) => None,
             })
@@ -202,6 +194,11 @@ impl EditorApp {
                 ui_probe::button(ui, "csv-delimiter", &menu.response);
                 let header = keyboard::checkbox(ui, &mut view.options.header, "Header row");
                 ui_probe::button(ui, "csv-header", &header);
+                if Options::for_path(&path).r_table || view.options.r_table || view.options.delimiter == Delimiter::Whitespace {
+                    let syntax = keyboard::checkbox(ui, &mut view.options.r_table, "R syntax")
+                        .on_hover_text("Read R quotes, backslash escapes and # comments; align an omitted row-name heading.");
+                    ui_probe::button(ui, "table-r-syntax", &syntax);
+                }
                 let refresh = keyboard::button(ui, "Refresh").on_hover_text(
                     "Rebuild the table from the current text, including unsaved edits.",
                 );
@@ -247,7 +244,7 @@ impl EditorApp {
         if view.job.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Loading CSV table…");
+                ui.label("Loading table…");
             });
             ui_probe::button(ui, "csv-loading", &ui.response());
         } else if let Some(error) = &view.error {
@@ -262,7 +259,7 @@ impl EditorApp {
                 self.themes.active().palette,
                 focus,
                 fullscreen,
-                spreadsheet_view::Display::Csv,
+                spreadsheet_view::Display::Table,
             );
             if actions.fullscreen {
                 self.toggle_pdf_fullscreen_in(ctx.viewport_id(), ctx);
@@ -355,7 +352,8 @@ impl EditorApp {
             );
         }
         if !edit.error.is_empty() {
-            ui.colored_label(self.themes.active().palette.error, &edit.error);
+            let error = ui.colored_label(self.themes.active().palette.error, &edit.error);
+            ui_probe::button(ui, "csv-cell-error", &error);
         }
         let mut apply = false;
         let mut cancel = false;

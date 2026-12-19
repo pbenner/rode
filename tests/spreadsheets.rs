@@ -10,6 +10,7 @@ fn csv_uses_the_bounded_decoder_without_interpreting_values_as_formulas() {
     let options = Options {
         delimiter: Delimiter::Tab,
         header: false,
+        ..Options::default()
     };
     let source = "code\tvalue\n00123\t=SUM(A1:A2)\n";
     let loaded = spreadsheet::load_csv(source, options, &budget, &AtomicBool::new(false)).unwrap();

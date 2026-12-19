@@ -38,7 +38,7 @@ pub fn load(
     load_snapshot(snapshot, None, budget, cancel)
 }
 
-/// Decode the current CSV source through the same bounded desktop worker.
+/// Decode current delimited text through the same bounded desktop worker.
 pub fn load_csv(
     source: &str,
     options: delimited::Options,
@@ -47,9 +47,9 @@ pub fn load_csv(
 ) -> Result<Loaded> {
     ensure!(
         source.len() <= MAX_TEXT,
-        "CSV source exceeds the 64 MiB preview allowance"
+        "Table source exceeds the 64 MiB preview allowance"
     );
-    ensure!(!cancel.load(Ordering::Acquire), "CSV preview cancelled");
+    ensure!(!cancel.load(Ordering::Acquire), "Table preview cancelled");
     load_snapshot(
         Snapshot::new(source.as_bytes())?,
         Some(options),

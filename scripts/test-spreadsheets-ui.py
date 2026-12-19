@@ -118,6 +118,65 @@ def csv_preview(ui, path, source):
     ui.control(value("spreadsheet-value:B2", "tab value"))
 
 
+def r_table_preview(ui, path, source):
+    ui.open_file(path.name)
+    ui.control("csv-ready")
+    ui.control(value("spreadsheet-value:B1", "amount"))
+    ui.control(value("spreadsheet-value:A2", "row one"))
+    ui.control(value("spreadsheet-value:B2", "00123"))
+    ui.control(value("spreadsheet-value:C2", 'keep # and "quotes"'))
+    ui.click("spreadsheet-cell:A1")
+    ui.layout(
+        lambda state: any(
+            button["name"] == "csv-edit-cell" and not button["enabled"]
+            for button in state["buttons"]
+        ),
+        "The omitted R row-name heading should not be editable",
+    )
+    key("F2")
+    ui.absent("csv-cell-value")
+    ui.click("spreadsheet-cell:B1")
+    key("F2")
+    ui.edit("csv-cell-value", "quantity")
+    ui.click("csv-cell-apply")
+    ui.control(value("spreadsheet-value:B1", "quantity"))
+    ui.click("spreadsheet-cell:C2")
+    key("F2")
+    ui.edit("csv-cell-value", "two words\\")
+    ui.click("csv-cell-apply")
+    ui.control("csv-cell-error")
+    assert path.read_text() == source, "A rejected R cell edit changed the file"
+    changed_value = 'new # "quoted"\nnext'
+    ui.edit("csv-cell-value", changed_value)
+    ui.click("csv-cell-apply")
+    ui.control(value("spreadsheet-value:C2", changed_value))
+    assert path.read_text() == source, "R table edits saved before Save"
+    ui.control("spreadsheet-grid", focused=True)
+    key("z", ("Control_L",))
+    ui.control(value("spreadsheet-value:C2", 'keep # and "quotes"'))
+    ui.control("spreadsheet-grid", focused=True)
+    key("z", ("Control_L", "Shift_L"))
+    ui.control(value("spreadsheet-value:C2", changed_value))
+    expected = source.replace('"amount"', '"quantity"').replace(
+        r'"keep # and \"quotes\""', '"new # \\"quoted\\"\nnext"'
+    )
+    ui.click("csv-edit")
+    ui.source(expected)
+    ui.click("csv-show")
+    ui.control(value("spreadsheet-value:C2", changed_value))
+    ui.command("Save file")
+    ui.wait(lambda: path.read_text() == expected, "R table Save changed spacing or comments")
+    ui.click("table-r-syntax")
+    ui.control(value("spreadsheet-value:A1", "#"))
+    ui.click("table-r-syntax")
+    ui.control(value("spreadsheet-value:B1", "quantity"))
+    ui.open_file("comma.table")
+    ui.control("csv-ready")
+    ui.click("csv-delimiter")
+    ui.click("csv-delimiter:Comma")
+    ui.control(value("spreadsheet-value:B2", "00123"))
+
+
 def run():
     remote = os.environ.get("RODE_SPREADSHEETS_UI_CASE", "local") == "ssh"
     label = "ssh" if remote else "local"
@@ -135,6 +194,14 @@ def run():
         )
         csv_path.write_text(csv_source)
         (project / "values.tsv").write_text("name\tvalue\nfirst\ttab value\n")
+        table_path = project / "data.table"
+        table_source = (
+            '# R table\n"amount" "note"\n'
+            '"row one"\t00123  "keep # and \\"quotes\\""  # first\n'
+            '"row two"  NA  "two\nlines"\n'
+        )
+        table_path.write_text(table_source)
+        (project / "comma.table").write_text('"name","value"\n"first",00123\n')
         environment = fixture_environment(base)
         with native_session(
             project_args(project, remote=remote, sandbox=True), environment, project, label
@@ -255,8 +322,9 @@ def run():
             )
             assert path.read_bytes() == b"corrupt workbook"
             csv_preview(ui, csv_path, csv_source)
+            r_table_preview(ui, table_path, table_source)
         print(
-            f"{label}: workbook and CSV/TSV grids, cell edits, shared undo, copy/find, resizing, fullscreen, reload and saving passed."
+            f"{label}: workbook and CSV/TSV/R tables, cell edits, shared undo, copy/find, resizing, fullscreen, reload and saving passed."
         )
 
 

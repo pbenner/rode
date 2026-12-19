@@ -1,5 +1,6 @@
 //! Delimited text keeps every value as written; formulas are never evaluated.
 use super::*;
+mod r_table;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 /// Supported field separators, including quote-aware automatic detection.
@@ -15,15 +16,18 @@ pub enum Delimiter {
     Tab,
     /// Vertical-bar-separated fields.
     Pipe,
+    /// One or more spaces or horizontal tabs, with quoted fields kept intact.
+    Whitespace,
 }
 impl Delimiter {
-    /// Choices shown by the CSV toolbar.
-    pub const ALL: [Self; 5] = [
+    /// Choices shown by the text-table toolbar.
+    pub const ALL: [Self; 6] = [
         Self::Auto,
         Self::Comma,
         Self::Semicolon,
         Self::Tab,
         Self::Pipe,
+        Self::Whitespace,
     ];
     /// Human-readable separator name.
     pub fn label(self) -> &'static str {
@@ -33,6 +37,7 @@ impl Delimiter {
             Self::Semicolon => "Semicolon",
             Self::Tab => "Tab",
             Self::Pipe => "Pipe",
+            Self::Whitespace => "Whitespace",
         }
     }
     fn byte(self) -> u8 {
@@ -41,6 +46,7 @@ impl Delimiter {
             Self::Semicolon => b';',
             Self::Tab => b'\t',
             Self::Pipe => b'|',
+            Self::Whitespace => b' ',
         }
     }
 }
@@ -52,12 +58,39 @@ pub struct Options {
     pub delimiter: Delimiter,
     /// Emphasize the first record without removing it from the table.
     pub header: bool,
+    /// R-style quotes, comments and implicit row-name header alignment.
+    #[serde(default)]
+    pub r_table: bool,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             delimiter: Delimiter::Auto,
             header: true,
+            r_table: false,
+        }
+    }
+}
+
+impl Options {
+    /// Initial text-table interpretation; manual controls may override it.
+    pub fn for_path(path: &str) -> Self {
+        match Path::new(path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("table") => Self {
+                delimiter: Delimiter::Whitespace,
+                r_table: true,
+                ..Self::default()
+            },
+            Some("tsv") => Self {
+                delimiter: Delimiter::Tab,
+                ..Self::default()
+            },
+            _ => Self::default(),
         }
     }
 }
@@ -67,7 +100,11 @@ pub fn is_path(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|s| s.to_str())
-        .is_some_and(|s| s.eq_ignore_ascii_case("csv") || s.eq_ignore_ascii_case("tsv"))
+        .is_some_and(|s| {
+            ["csv", "tsv", "table"]
+                .iter()
+                .any(|ext| s.eq_ignore_ascii_case(ext))
+        })
 }
 
 fn reader(bytes: &[u8], delimiter: Delimiter) -> csv::Reader<&[u8]> {
@@ -76,6 +113,35 @@ fn reader(bytes: &[u8], delimiter: Delimiter) -> csv::Reader<&[u8]> {
         .has_headers(false)
         .flexible(true)
         .from_reader(bytes)
+}
+
+fn delimiter_score(widths: &[usize]) -> (usize, usize, usize) {
+    let mut counts = BTreeMap::<usize, usize>::new();
+    for width in widths {
+        if *width > 1 {
+            *counts.entry(*width).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|&(width, count)| (count, width))
+        .map_or((0, 0, 0), |(width, count)| {
+            (count * 1000 / widths.len().max(1), count, width)
+        })
+}
+
+fn text_cell(column: u32, text: String, header: bool) -> Cell {
+    Cell {
+        column,
+        numeric: text.parse::<f64>().is_ok(),
+        text,
+        formula: String::new(),
+        bold: header,
+        italic: false,
+        foreground: None,
+        background: None,
+        number_format: None,
+    }
 }
 
 fn detect(bytes: &[u8]) -> Delimiter {
@@ -93,21 +159,10 @@ fn detect(bytes: &[u8]) -> Delimiter {
             .filter_map(Result::ok)
             .map(|row| row.len())
             .collect();
-        let mut counts = BTreeMap::<usize, usize>::new();
-        for width in &widths {
-            if *width > 1 {
-                *counts.entry(*width).or_default() += 1;
-            }
-        }
-        if let Some((width, count)) = counts
-            .into_iter()
-            .max_by_key(|&(width, count)| (count, width))
-        {
-            let score = (count * 1000 / widths.len().max(1), count, width);
-            if score > best {
-                best = score;
-                selected = delimiter;
-            }
+        let score = delimiter_score(&widths);
+        if score > best {
+            best = score;
+            selected = delimiter;
         }
     }
     selected
@@ -118,13 +173,17 @@ fn detect(bytes: &[u8]) -> Delimiter {
 pub struct Source {
     delimiter: u8,
     records: Vec<(u32, u32)>,
+    #[serde(default)]
+    r_table: bool,
+    #[serde(default)]
+    row_names: bool,
 }
 
 /// One field replacement, ready for the source editor's versioned undo path.
 pub struct Replacement {
     /// Original UTF-8 byte range, excluding the field separator and line ending.
     pub range: std::ops::Range<usize>,
-    /// Correctly quoted CSV field, including separators for missing ragged cells.
+    /// Correctly quoted field, including separators for missing ragged cells.
     pub text: String,
 }
 impl Source {
@@ -134,13 +193,26 @@ impl Source {
             b';' => Delimiter::Semicolon,
             b'\t' => Delimiter::Tab,
             b'|' => Delimiter::Pipe,
+            b' ' => Delimiter::Whitespace,
             _ => Delimiter::Comma,
         }
+    }
+    /// The blank heading above implicit R row names has no source field.
+    pub fn editable(&self, row: u32, column: u32) -> bool {
+        (row as usize) < self.records.len()
+            && column < 16_384
+            && !(self.row_names && row == 0 && column == 0)
     }
     /// Locate one field with the same parser as the reader; leave other bytes intact.
     /// The caller must validate that this index still belongs to the source version.
     pub fn replace(&self, source: &str, row: u32, column: u32, value: &str) -> Result<Replacement> {
-        ensure!(column < 16_384, "CSV column is outside the supported grid");
+        ensure!(
+            self.editable(row, column),
+            "This cell has no editable table source"
+        );
+        if self.r_table || self.delimiter == b' ' {
+            return r_table::replace(self, source, row, column, value);
+        }
         let &(start, end) = self
             .records
             .get(row as usize)
@@ -231,8 +303,14 @@ impl Source {
 pub(super) fn parse(bytes: &[u8], options: Options) -> Result<Workbook> {
     ensure!(
         bytes.len() <= MAX_TEXT,
-        "CSV source exceeds the 64 MiB preview allowance; edit the source to reduce it"
+        "Table source exceeds the 64 MiB preview allowance; edit the source to reduce it"
     );
+    if options.r_table || options.delimiter == Delimiter::Whitespace {
+        return r_table::parse(
+            std::str::from_utf8(bytes).context("Cannot decode table as UTF-8")?,
+            options,
+        );
+    }
     let delimiter = if options.delimiter == Delimiter::Auto {
         detect(bytes)
     } else {
@@ -272,16 +350,12 @@ pub(super) fn parse(bytes: &[u8], options: Options) -> Result<Workbook> {
             .iter()
             .enumerate()
             .filter(|(_, field)| !field.is_empty())
-            .map(|(column, field)| Cell {
-                column: column as u32,
-                text: field.to_owned(),
-                formula: String::new(),
-                numeric: field.parse::<f64>().is_ok(),
-                bold: options.header && index == 0,
-                italic: false,
-                foreground: None,
-                background: None,
-                number_format: None,
+            .map(|(column, field)| {
+                text_cell(
+                    column as u32,
+                    field.to_owned(),
+                    options.header && index == 0,
+                )
             })
             .collect::<Vec<_>>();
         if !cells.is_empty() {
@@ -295,6 +369,8 @@ pub(super) fn parse(bytes: &[u8], options: Options) -> Result<Workbook> {
         delimited: Some(Source {
             delimiter: delimiter.byte(),
             records,
+            r_table: false,
+            row_names: false,
         }),
         sheets: vec![Sheet {
             name: "Data".into(),
@@ -396,6 +472,7 @@ mod tests {
             Options {
                 delimiter: Delimiter::Comma,
                 header: false,
+                ..Options::default()
             },
         )
         .unwrap();

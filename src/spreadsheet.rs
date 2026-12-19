@@ -37,7 +37,7 @@ pub struct Loaded {
 pub struct Workbook {
     /// Named worksheets, including empty sheets and per-sheet errors.
     pub sheets: Vec<Sheet>,
-    /// CSV source coordinates for targeted edits; absent for binary workbooks.
+    /// Text-table source coordinates for targeted edits; absent for binary workbooks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delimited: Option<delimited::Source>,
 }
