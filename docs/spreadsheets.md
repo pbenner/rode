@@ -23,6 +23,10 @@ objects, merged-cell layout and print pagination are not reproduced; this is a
 data grid rather than an exact Excel page-layout preview. Dates are shown in ISO
 format. Older formats may have less formatting information.
 
+The grid follows the active RODE theme and window transparency. Workbook cell
+fills and text colors are retained where readable; low-contrast text is adjusted
+for the cell background.
+
 **Spreadsheet previews** can be disabled independently in **View → Extensions**.
 Workbook decoding runs in a separate process with the document readers' memory
 limit and a timeout. Oversized or invalid workbooks report an error rather than

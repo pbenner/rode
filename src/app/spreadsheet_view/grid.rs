@@ -1,6 +1,71 @@
 //! Virtual two-dimensional grid and range-copy presentation.
 use super::*;
 
+fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
+    let luminance = |color: egui::Color32| {
+        let linear = egui::Rgba::from(color.to_opaque());
+        0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Retain workbook colors when readable on the resolved cell surface. Default
+/// black fonts and unstyled cells follow the active theme instead of disappearing.
+fn text_color(
+    cell: &spreadsheet::Cell,
+    background: egui::Color32,
+    palette: theme::Palette,
+) -> egui::Color32 {
+    let preferred = cell
+        .foreground
+        .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
+        .unwrap_or(palette.text);
+    if contrast(preferred, background) >= 4.5 {
+        return preferred;
+    }
+    [palette.text, egui::Color32::BLACK, egui::Color32::WHITE]
+        .into_iter()
+        .find(|color| contrast(*color, background) >= 4.5)
+        .unwrap_or(palette.text)
+}
+
+fn paint_header(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    label: String,
+    zoom: f32,
+    selected: bool,
+    palette: theme::Palette,
+) {
+    painter.rect_filled(
+        rect,
+        0.,
+        palette.inset_fill(if selected {
+            palette.active
+        } else {
+            palette.raised
+        }),
+    );
+    painter.rect_stroke(
+        rect,
+        0.,
+        (0.5_f32, palette.border),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12. * zoom),
+        if selected {
+            palette.text
+        } else {
+            palette.muted
+        },
+    );
+}
+
 #[derive(Default)]
 pub(super) struct SheetView {
     pub widths: Vec<f32>,
@@ -146,7 +211,7 @@ pub(super) fn grid(
         }
         let canvas = rect.intersect(ui.clip_rect());
         let painter = ui.painter().with_clip_rect(canvas);
-        painter.rect_filled(canvas, 0., egui::Color32::WHITE);
+        painter.rect_filled(canvas, 0., palette.inset_fill(palette.background));
         let body =
             egui::Rect::from_min_max(canvas.min + egui::vec2(gutter, row_height), canvas.max);
         let painter = painter.with_clip_rect(body);
@@ -169,36 +234,34 @@ pub(super) fn grid(
                     continue;
                 }
                 let cell = sheet.cell(row, col as u32);
-                let fill = cell
+                let background = cell
                     .and_then(|cell| cell.background)
-                    .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
-                    .unwrap_or(egui::Color32::WHITE);
-                painter.rect_filled(cell_rect, 0., fill);
-                if state.selected.is_some_and(|(a, b)| {
+                    .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
+                let mut fill = background.unwrap_or(palette.background);
+                let selected = state.selected.is_some_and(|(a, b)| {
                     row >= a.0.min(b.0)
                         && row <= a.0.max(b.0)
                         && col as u32 >= a.1.min(b.1)
                         && col as u32 <= a.1.max(b.1)
-                }) {
-                    painter.rect_filled(cell_rect, 0., palette.accent.gamma_multiply(0.18));
-                    painter.rect_stroke(
-                        cell_rect,
-                        0.,
-                        (1_f32, palette.accent),
-                        egui::StrokeKind::Inside,
-                    );
+                });
+                if selected {
+                    fill = fill.lerp_to_gamma(palette.selection, 0.65);
+                }
+                if background.is_some() || selected {
+                    painter.rect_filled(cell_rect, 0., fill);
                 }
                 painter.rect_stroke(
                     cell_rect,
                     0.,
-                    (0.5_f32, egui::Color32::from_gray(215)),
+                    if selected {
+                        (1_f32, palette.accent)
+                    } else {
+                        (0.5_f32, palette.border)
+                    },
                     egui::StrokeKind::Inside,
                 );
                 if let Some(cell) = cell {
-                    let color = cell
-                        .foreground
-                        .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
-                        .unwrap_or(egui::Color32::BLACK);
+                    let color = text_color(cell, fill, palette);
                     let mut text = RichText::new(cell.text.chars().take(4096).collect::<String>())
                         .size(ui.text_style_height(&egui::TextStyle::Body) * zoom)
                         .color(color);
@@ -297,17 +360,13 @@ pub(super) fn grid(
                 egui::pos2(rect.left() + positions[col], canvas.top()),
                 egui::pos2(rect.left() + positions[col + 1], canvas.top() + row_height),
             );
-            painter.rect_filled(header, 0., egui::Color32::from_gray(240));
+            let selected = state
+                .selected
+                .is_some_and(|(a, b)| col as u32 >= a.1.min(b.1) && col as u32 <= a.1.max(b.1));
             let name = spreadsheet::address(0, col as u32)
                 .trim_end_matches('1')
                 .to_owned();
-            painter.text(
-                header.center(),
-                egui::Align2::CENTER_CENTER,
-                name,
-                FontId::proportional(12. * zoom),
-                egui::Color32::from_gray(70),
-            );
+            paint_header(&painter, header, name, zoom, selected, palette);
             let resize = ui
                 .interact(
                     egui::Rect::from_center_size(header.right_center(), egui::vec2(8., row_height)),
@@ -327,19 +386,22 @@ pub(super) fn grid(
                 egui::pos2(canvas.left(), rect.top() + (row + 1) as f32 * row_height),
                 egui::vec2(gutter, row_height),
             );
-            painter.rect_filled(header, 0., egui::Color32::from_gray(240));
-            painter.text(
-                header.center(),
-                egui::Align2::CENTER_CENTER,
+            let selected = state
+                .selected
+                .is_some_and(|(a, b)| row >= a.0.min(b.0) && row <= a.0.max(b.0));
+            paint_header(
+                &painter,
+                header,
                 (row + 1).to_string(),
-                FontId::proportional(12. * zoom),
-                egui::Color32::from_gray(70),
+                zoom,
+                selected,
+                palette,
             );
         }
         painter.rect_filled(
             egui::Rect::from_min_size(canvas.min, egui::vec2(gutter, row_height)),
             0.,
-            egui::Color32::from_gray(230),
+            palette.inset_fill(palette.panel),
         );
         cell_menu(&response, sheet, state, editable, actions);
         if editable && ui.is_enabled() && response.has_focus() {
@@ -374,4 +436,118 @@ pub(super) fn grid(
         }
     });
     state.scroll = output.state.offset;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_changes_update_grid_surfaces_and_keep_workbook_text_readable() {
+        let loaded = spreadsheet::load_csv(
+            "name,value,fill,contrast\nsample,styled,automatic,low\n",
+            spreadsheet::delimited::Options::default(),
+            &Arc::new(crate::images::Budget::default()),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let mut sheet = loaded.book.sheets[0].clone();
+        // A workbook's default black font must stay readable on a dark theme,
+        // while deliberate red-on-white formatting keeps its original colors.
+        sheet.data[1].cells[0].foreground = Some([0, 0, 0]);
+        sheet.data[1].cells[1].foreground = Some([160, 0, 0]);
+        sheet.data[1].cells[1].background = Some([255, 255, 255]);
+        sheet.data[1].cells[2].background = Some([255, 255, 255]);
+        sheet.data[1].cells[3].foreground = Some([255, 255, 255]);
+        sheet.data[1].cells[3].background = Some([255, 255, 255]);
+        let ctx = egui::Context::default();
+        let mut state = SheetView::default();
+        for theme in theme::Theme::builtins() {
+            let palette = theme::Palette {
+                background_opacity: 0.7,
+                ..theme.palette
+            };
+            theme::install(&ctx, palette);
+            for selected in [None, Some(((0, 0), (0, 0)))] {
+                state.selected = selected;
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(640., 400.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            grid(
+                                ui,
+                                &sheet,
+                                &mut state,
+                                Grid {
+                                    id: 1,
+                                    zoom: 1.,
+                                    height: 300.,
+                                    jump: None,
+                                    focus: false,
+                                    palette,
+                                    editable: true,
+                                },
+                                &mut super::super::Actions::default(),
+                            );
+                        });
+                    },
+                );
+                for fill in [
+                    palette.inset_fill(palette.background),
+                    palette.inset_fill(palette.raised),
+                    palette.inset_fill(palette.panel),
+                    egui::Color32::WHITE,
+                ] {
+                    assert!(
+                        output.shapes.iter().any(|shape| matches!(
+                            &shape.shape, egui::Shape::Rect(rect) if rect.fill == fill
+                        )),
+                        "{}: missing theme or workbook surface {fill:?}",
+                        theme.id
+                    );
+                }
+                for (value, background) in [
+                    (
+                        "name",
+                        if selected.is_some() {
+                            palette.background.lerp_to_gamma(palette.selection, 0.65)
+                        } else {
+                            palette.background
+                        },
+                    ),
+                    ("sample", palette.background),
+                    ("styled", egui::Color32::WHITE),
+                    ("automatic", egui::Color32::WHITE),
+                    ("low", egui::Color32::WHITE),
+                ] {
+                    let text = output
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) if text.galley.text() == value => Some(text),
+                            _ => None,
+                        })
+                        .unwrap();
+                    let color = text
+                        .override_text_color
+                        .unwrap_or(text.galley.job.sections[0].format.color);
+                    assert!(
+                        contrast(color, background) >= 4.5,
+                        "{}: unreadable {value}",
+                        theme.id
+                    );
+                    if value == "styled" {
+                        assert_eq!(color, egui::Color32::from_rgb(160, 0, 0));
+                    }
+                }
+            }
+        }
+        assert_eq!(sheet.cell(1, 0).unwrap().foreground, Some([0, 0, 0]));
+    }
 }
