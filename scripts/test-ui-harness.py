@@ -211,6 +211,53 @@ class PixelImageTests(unittest.TestCase):
             )
         capture.assert_called_once_with("theme.png", "image-preview", timeout=0.8)
 
+    def test_capture_timeouts_report_the_unmet_condition_and_keep_the_original_cause(self):
+        process = Mock()
+        process.poll.return_value = None
+        ui = NativeUI(0x123, process, "native.log", "native.json")
+        for stage, command in [("capture", "import"), ("decode", "convert")]:
+            error = subprocess.TimeoutExpired([command, "home.png"], 0.011)
+            with (
+                self.subTest(stage=stage),
+                patch("ui_harness.time.monotonic", return_value=0),
+                patch.object(ui, "layout", return_value=dict(size=[1, 1], pixels_per_point=1)),
+                patch(
+                    "ui_harness.screenshot", side_effect=error if stage == "capture" else None
+                ) as capture,
+                patch.object(PixelImage, "read", side_effect=error) as decode,
+                self.assertRaises(AssertionError) as failed,
+            ):
+                ui.wait_pixels(
+                    "home.png", None, lambda image: False, "Home did not reload", timeout=0.1
+                )
+            self.assertIs(failed.exception.__cause__, error)
+            message = str(failed.exception)
+            for detail in [
+                "Home did not reload",
+                "Screenshot:",
+                "home.png",
+                command,
+                "native.log",
+                "native.json",
+            ]:
+                self.assertIn(detail, message)
+            capture.assert_called_once()
+            self.assertLessEqual(capture.call_args.kwargs["timeout"], 0.1)
+            self.assertEqual(decode.call_count, int(stage == "decode"))
+
+    def test_invalid_capture_commands_are_not_retried_or_relabelled_as_timeouts(self):
+        process = Mock()
+        process.poll.return_value = None
+        ui = NativeUI(0x123, process, "log", "state")
+        error = subprocess.CalledProcessError(1, ["convert", "broken.png"])
+        with (
+            patch.object(ui, "pixels", side_effect=error) as capture,
+            self.assertRaises(subprocess.CalledProcessError) as failed,
+        ):
+            ui.wait_pixels("broken.png", None, lambda image: True, "No page")
+        self.assertIs(failed.exception, error)
+        capture.assert_called_once()
+
     def test_palette_expectations_follow_asset_inheritance_and_reject_missing_roles(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
