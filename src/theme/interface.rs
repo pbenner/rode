@@ -13,9 +13,32 @@ pub enum IconStyle {
     SumiE,
 }
 
+/// Embedded heading face, independent of body, source and terminal typography.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadingFont {
+    /// The standard Inter interface face.
+    #[default]
+    Interface,
+    /// The squared Oxanium display face with the standard Unicode fallbacks.
+    Display,
+}
+
+impl HeadingFont {
+    /// Resolve a registered family without reloading fonts on theme changes.
+    pub fn family(self) -> eframe::egui::FontFamily {
+        match self {
+            Self::Interface => eframe::egui::FontFamily::Proportional,
+            Self::Display => eframe::egui::FontFamily::Name("Display".into()),
+        }
+    }
+}
+
 /// Shared interface dimensions in logical points; editor and terminal fonts stay independent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InterfaceStyle {
+    /// Face for headings; body and code retain their own fonts.
+    pub heading_font: HeadingFont,
     /// Corner radius of buttons, inputs and selected tabs.
     pub control_radius: u8,
     /// Corner radius of tool cards.
@@ -53,6 +76,7 @@ pub struct InterfaceStyle {
 impl Default for InterfaceStyle {
     fn default() -> Self {
         Self {
+            heading_font: HeadingFont::Interface,
             control_radius: 6,
             surface_radius: 10,
             popup_radius: 12,
@@ -76,6 +100,7 @@ impl Default for InterfaceStyle {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Overrides {
+    heading_font: Option<HeadingFont>,
     control_radius: Option<u8>,
     surface_radius: Option<u8>,
     popup_radius: Option<u8>,
@@ -98,6 +123,7 @@ impl InterfaceStyle {
     /// Reject a focus outline narrower than the resulting border.
     pub(super) fn merge(self, patch: Overrides) -> Result<Self> {
         let value = Self {
+            heading_font: patch.heading_font.unwrap_or(self.heading_font),
             control_radius: patch.control_radius.unwrap_or(self.control_radius),
             surface_radius: patch.surface_radius.unwrap_or(self.surface_radius),
             popup_radius: patch.popup_radius.unwrap_or(self.popup_radius),

@@ -19,14 +19,17 @@ pub enum Chrome {
     Holographic,
     /// Open instrument frames with illuminated corner brackets and edge hatching.
     Bracketed,
-    /// Flat surfaces with static gradient tab and activity accents.
+    /// Stepped neon frames, static edge lighting and angular active tabs.
     Neon,
 }
 
 impl Chrome {
     /// Whether native surfaces need space and styling for decorative frames.
     pub fn is_decorated(self) -> bool {
-        matches!(self, Self::Chamfered | Self::Holographic | Self::Bracketed)
+        matches!(
+            self,
+            Self::Chamfered | Self::Holographic | Self::Bracketed | Self::Neon
+        )
     }
 }
 
@@ -37,8 +40,10 @@ impl Palette {
             return self.heading;
         }
         match self.chrome {
-            Chrome::Plain | Chrome::Neon => self.text,
-            Chrome::Chamfered | Chrome::Holographic | Chrome::Bracketed => self.heading,
+            Chrome::Plain => self.text,
+            Chrome::Chamfered | Chrome::Holographic | Chrome::Bracketed | Chrome::Neon => {
+                self.heading
+            }
         }
     }
 
@@ -66,6 +71,9 @@ impl Palette {
         }
         if self.chrome == Chrome::Bracketed {
             return brackets::surface(self, rect, fill);
+        }
+        if self.chrome == Chrome::Neon {
+            return neon::surface(self, rect, fill);
         }
         let cut = 10_f32.min(rect.width() / 6.).min(rect.height() / 4.);
         let points = outline(rect, cut);
@@ -262,7 +270,12 @@ mod tests {
 
     #[test]
     fn decorated_frames_remain_bounded_on_small_and_wide_surfaces() {
-        for chrome in [Chrome::Chamfered, Chrome::Holographic, Chrome::Bracketed] {
+        for chrome in [
+            Chrome::Chamfered,
+            Chrome::Holographic,
+            Chrome::Bracketed,
+            Chrome::Neon,
+        ] {
             let palette = Palette {
                 chrome,
                 ..Default::default()

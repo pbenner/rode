@@ -117,6 +117,47 @@ fn dispatch<'a>(packet: &Packet<'a>) -> Option<String> {
                         pixels = ui.pixels(filename, "source-editor")
                         frames.add(pixels.rgb)
                     assert len(frames) == 7, "Unchanged source retained stale syntax colors"
+                    # Exercise the decorated interface with a dirty source buffer.
+                    # Geometry probes precede presentation; wait for its actual
+                    # cyan tab rail and pink frame before inspecting a screenshot.
+                    ui.click("appearance-menu")
+                    ui.scroll_to_control(
+                        "interface-theme:synthwave84-neon", over="interface-theme:afterglow"
+                    )
+                    ui.click("interface-theme:synthwave84-neon")
+                    ui.absent("interface-theme:synthwave84-neon")
+                    wait_for(
+                        lambda: saved("color_theme", "synthwave84-neon"),
+                        "Neon Dreams interface was not saved",
+                    )
+                    background(ui, "neon-dreams.png", theme_color("synthwave84-neon", "background"))
+                    cyan = theme_color("synthwave84-neon", "accent")
+                    pink = theme_color("synthwave84-neon", "frame_accent")
+                    ui.wait_pixels(
+                        "neon-dreams.png",
+                        None,
+                        lambda image: image.colors()[cyan] > 20 and image.colors()[pink] > 20,
+                        "Neon frame and selected tab were not painted",
+                    )
+                    ui.click("menu-view")
+                    ui.control("submenu:Interface scale: 100%")
+                    ui.wait_pixels(
+                        "neon-menu.png",
+                        "submenu:Interface scale: 100%",
+                        lambda image: image.colors()[theme_color("synthwave84-neon", "text")] > 10,
+                        "Neon menu was not painted",
+                    )
+                    key("Escape")
+                    assert source.read_text() == original, "Interface switch saved a dirty buffer"
+                    ui.click("appearance-menu")
+                    ui.scroll_to_control(
+                        "interface-theme:synthwave84", over="interface-theme:afterglow"
+                    )
+                    ui.click("interface-theme:synthwave84")
+                    background(
+                        ui, "synthwave-original.png", theme_color("synthwave84", "background")
+                    )
+                    command("Theme: Carbon")
                     command("Syntax theme: Nord")
                     command("Save file")
                     wait_for(

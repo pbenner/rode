@@ -50,7 +50,7 @@ pub fn install(ctx: &egui::Context, palette: Palette) {
         (TextStyle::Button, FontId::proportional(metrics.button_size)),
         (
             TextStyle::Heading,
-            FontId::proportional(metrics.heading_size),
+            FontId::new(metrics.heading_size, metrics.heading_font.family()),
         ),
         (TextStyle::Small, FontId::proportional(metrics.small_size)),
         (TextStyle::Monospace, FontId::monospace(14.)),
@@ -81,7 +81,11 @@ pub fn install(ctx: &egui::Context, palette: Palette) {
         palette.cursor.unwrap_or(palette.accent),
     );
     visuals.hyperlink_color = palette.accent;
-    visuals.warn_fg_color = palette.accent;
+    visuals.warn_fg_color = if palette.chrome == super::Chrome::Neon {
+        palette.heading
+    } else {
+        palette.accent
+    };
     visuals.error_fg_color = palette.error;
     visuals.disabled_alpha = metrics.disabled_alpha;
     visuals.window_highlight_topmost = false;
@@ -98,7 +102,11 @@ pub fn install(ctx: &egui::Context, palette: Palette) {
         offset: [0, 8],
         blur: 24,
         spread: 0,
-        color: egui::Color32::from_black_alpha(if palette.dark_mode { 72 } else { 28 }),
+        color: if palette.chrome == super::Chrome::Neon {
+            palette.frame_accent.gamma_multiply(0.18)
+        } else {
+            egui::Color32::from_black_alpha(if palette.dark_mode { 72 } else { 28 })
+        },
     };
     visuals.window_shadow = shadow;
     visuals.popup_shadow = shadow;

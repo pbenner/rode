@@ -92,6 +92,72 @@ fn artwork_and_icons_inherit_independently_and_can_be_disabled() {
 }
 
 #[test]
+fn neon_heading_face_inherits_and_switching_restores_body_and_code_fonts() {
+    use rode::theme::HeadingFont;
+    let neon = Theme::builtin("synthwave84-neon").unwrap();
+    let inherited = Theme::from_json(
+        "custom:neon",
+        r#"{"name":"Inherited","base":"synthwave84-neon"}"#,
+    )
+    .unwrap();
+    assert_eq!(inherited.palette, neon.palette);
+    let plain = Theme::from_json(
+        "custom:plain",
+        r#"{"name":"Plain face","base":"synthwave84-neon","ui":{"heading_font":"interface"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        plain.palette.ui.unwrap().heading_font,
+        HeadingFont::Interface
+    );
+    assert!(
+        Theme::from_json(
+            "custom:bad",
+            r#"{"name":"Invalid","ui":{"heading_font":"external.ttf"}}"#
+        )
+        .is_err()
+    );
+    let ctx = egui::Context::default();
+    let ordinary = Theme::builtin("synthwave84").unwrap();
+    rode::theme::install(&ctx, ordinary.palette);
+    let baseline = ctx.style().text_styles.clone();
+    for scale in [1., 2.] {
+        ctx.set_pixels_per_point(scale);
+        rode::theme::install(&ctx, neon.palette);
+        let style = ctx.style();
+        assert_eq!(
+            style.text_styles[&egui::TextStyle::Heading].family,
+            HeadingFont::Display.family()
+        );
+        for role in [
+            egui::TextStyle::Body,
+            egui::TextStyle::Button,
+            egui::TextStyle::Monospace,
+        ] {
+            assert_eq!(style.text_styles[&role], baseline[&role]);
+        }
+        let _ = ctx.run(Default::default(), |ctx| {
+            ctx.fonts_mut(|fonts| {
+                let id = style.text_styles[&egui::TextStyle::Heading].clone();
+                for c in "Project settings · 日本語 →".chars() {
+                    // Non-Latin text must keep the same fallback coverage as
+                    // the standard interface, even when Oxanium lacks a glyph.
+                    assert_eq!(
+                        fonts.has_glyph(&id, c),
+                        fonts.has_glyph(&egui::FontId::proportional(id.size), c)
+                    );
+                }
+                let galley =
+                    fonts.layout_no_wrap("Project settings".into(), id, neon.palette.heading);
+                assert!(galley.size().x > 0. && galley.size().y > 0.);
+            });
+        });
+        rode::theme::install(&ctx, ordinary.palette);
+        assert_eq!(ctx.style().text_styles, baseline);
+    }
+}
+
+#[test]
 fn switching_recolors_cached_source_and_restores_original() {
     let directory = tempfile::tempdir().unwrap();
     let (mut themes, warnings) = Themes::load(directory.path(), "phosphor");

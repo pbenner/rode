@@ -42,7 +42,7 @@ pub(crate) use components::{PANEL_MARGIN, button_focus, control_height_for_style
 pub use components::{card_frame, compact_control_height, control_height, dialog_frame, frame};
 use definition::{MAX_CUSTOM_THEMES, MAX_THEME_BYTES};
 pub use install::install;
-pub use interface::{IconStyle, InterfaceStyle};
+pub use interface::{HeadingFont, IconStyle, InterfaceStyle};
 pub use palette::{Palette, parse_color};
 pub use surfaces::Chrome;
 
