@@ -461,6 +461,7 @@ mod tests {
     fn opened(ctx: &egui::Context) -> EditorApp {
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = EditorApp::new(&cc, Startup::default());
+        app.documents.begin_open("image.png".into());
         app.workers
             .workspace(ctx)
             .send(WorkspaceEvent::Done {

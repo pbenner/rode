@@ -130,6 +130,13 @@ impl View {
                 self.enqueue("Input.dispatchMouseEvent",json!({"type":"mouseWheel","x":(pos.x-rect.left())/self.zoom,"y":(pos.y-rect.top())/self.zoom,"deltaX":-delta.x/self.zoom,"deltaY":-delta.y/self.zoom,"modifiers":modifiers_bits(modifiers)}));
             }
         }
+        let hover = ctx
+            .input(|input| input.pointer.hover_pos())
+            .filter(|_| response.hovered())
+            .map(|pos| egui::Pos2::ZERO + (pos - rect.min) / self.zoom);
+        if let Some(renderer) = &self.renderer {
+            renderer.hover(hover);
+        }
     }
 
     fn mouse(&mut self, kind: &str, button: &str, clicks: u8, modifiers: egui::Modifiers) {

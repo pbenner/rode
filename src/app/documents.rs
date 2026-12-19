@@ -7,8 +7,10 @@ use super::*;
 mod crash;
 mod edit;
 mod lifecycle;
+mod opening;
 mod view;
 pub(super) use edit::Edit;
+pub(super) use opening::{OpenMode, Opening};
 pub(super) use view::NotebookParse;
 use view::Representation;
 
@@ -73,6 +75,8 @@ pub struct Document {
     notebook_parse_sequence: u64,
     /// Cached dirty state, including structured notebook or binary edits.
     modified: bool,
+    /// Browsing tabs are replaceable until edited or explicitly kept open.
+    preview_tab: bool,
     /// Source identity for worker results; acknowledging a save does not advance it.
     edit_version: u64,
     /// Last native source cursor position in characters; `usize::MAX` forces initial recomputation.
@@ -187,6 +191,7 @@ impl Document {
         if self.saving {
             return None;
         }
+        self.keep_open();
         let snapshot = SaveSnapshot {
             contents: self.text.clone(),
             expected: self.expected_revision(path, save_as),
@@ -204,6 +209,7 @@ impl Document {
         if self.saving {
             return None;
         }
+        self.keep_open();
         let snapshot = SaveSnapshot {
             contents: self.hex()?.save_snapshot(),
             expected: self.expected_revision(path, save_as),
@@ -257,6 +263,7 @@ impl Document {
     /// Complete one accepted source mutation, including programmatic edits and undo.
     /// Save acknowledgements retain this version so later edits cannot be overwritten.
     fn source_changed(&mut self) {
+        self.keep_open();
         self.cancel_notebook_parse();
         self.edit_version = self.edit_version.wrapping_add(1);
         self.modified = self.path.is_none() || self.text != self.saved_text;
@@ -264,6 +271,7 @@ impl Document {
     }
     /// Binary edits publish their own dirty state but share source reply invalidation.
     fn binary_changed(&mut self, dirty: bool) {
+        self.keep_open();
         self.edit_version = self.edit_version.wrapping_add(1);
         self.modified = dirty;
     }
@@ -274,6 +282,7 @@ impl Document {
     }
     /// A successful rename changes host identity and invalidates source-derived previews.
     pub(super) fn renamed(&mut self, path: String) {
+        self.keep_open();
         self.source_path_changed(&path);
         self.content.path = Some(path);
         self.edit_version = self.edit_version.wrapping_add(1);
@@ -333,6 +342,12 @@ impl Document {
     /// Return the cached edit state maintained by ordinary source/structured editing paths.
     pub fn dirty(&self) -> bool {
         self.modified
+    }
+    pub(super) fn preview_tab(&self) -> bool {
+        self.preview_tab
+    }
+    pub(super) fn keep_open(&mut self) {
+        self.preview_tab = false;
     }
     /// Acknowledge the submitted text snapshot, updating path/revision while preserving newer
     /// unsaved edits.
@@ -415,6 +430,7 @@ impl Document {
             notebook_parse: None,
             notebook_parse_sequence: 0,
             modified: true,
+            preview_tab: false,
             edit_version: 0,
             last_cursor: usize::MAX,
             cursor: (1, 1),
@@ -549,7 +565,7 @@ pub(super) struct Documents {
     owners: HashMap<u64, egui::ViewportId>,
     selected: HashMap<egui::ViewportId, u64>,
     next_id: u64,
-    opening: HashMap<String, egui::ViewportId>,
+    opening: HashMap<String, Opening>,
 }
 
 impl Default for Documents {
@@ -573,6 +589,7 @@ impl Documents {
         encrypted: bool,
     ) {
         for doc in &mut self.items {
+            doc.keep_open();
             doc.encrypted_source |= encrypted;
             if let Some(path) = doc.content.path.take() {
                 doc.recovery = Some(Recovery {
@@ -778,6 +795,9 @@ impl Documents {
     }
     /// Transfer the sole editor presentation without cloning the buffer or its save owner.
     pub(super) fn move_to(&mut self, id: u64, viewport: egui::ViewportId) -> bool {
+        if let Some(doc) = self.by_id_mut(id) {
+            doc.keep_open();
+        }
         let Some(owner) = self.owners.get_mut(&id) else {
             return false;
         };
@@ -791,9 +811,20 @@ impl Documents {
             .selected_index_for(viewport)
             .map(|index| self.items[index].id);
         self.selected.remove(&viewport);
-        for owner in self.owners.values_mut().chain(self.opening.values_mut()) {
+        for doc in &mut self.items {
+            if self.owners.get(&doc.id) == Some(&viewport) {
+                doc.keep_open();
+            }
+        }
+        for owner in self.owners.values_mut() {
             if *owner == viewport {
                 *owner = egui::ViewportId::ROOT;
+            }
+        }
+        for opening in self.opening.values_mut() {
+            if opening.viewport == viewport {
+                opening.viewport = egui::ViewportId::ROOT;
+                opening.mode = OpenMode::Keep;
             }
         }
         if let Some(id) = selected.filter(|id| self.owners.contains_key(id)) {
@@ -832,7 +863,7 @@ impl Documents {
         images: &Arc<markdown::Images>,
         shutdowns: &notebook_view::Shutdowns,
     ) -> u64 {
-        self.open_in(self.viewport, response, images, shutdowns)
+        self.open_in(self.viewport, response, OpenMode::Keep, images, shutdowns)
     }
 
     /// Install a host read into the named viewport, or select an existing canonical-path buffer
@@ -841,6 +872,7 @@ impl Documents {
         &mut self,
         viewport: egui::ViewportId,
         response: Response,
+        mode: OpenMode,
         images: &Arc<markdown::Images>,
         shutdowns: &notebook_view::Shutdowns,
     ) -> u64 {
@@ -849,12 +881,19 @@ impl Documents {
             .iter()
             .position(|doc| doc.path.as_deref() == Some(&response.path))
         {
+            if mode == OpenMode::Keep {
+                self.items[index].keep_open();
+            }
             self.select_index(index);
             return self.items[index].id;
         }
+        if mode == OpenMode::Preview {
+            self.replace_preview(viewport);
+        }
         let id = self.allocate_id();
-        self.items
-            .push(Document::loaded(id, response, images, shutdowns));
+        let mut doc = Document::loaded(id, response, images, shutdowns);
+        doc.preview_tab = mode == OpenMode::Preview;
+        self.items.push(doc);
         self.owners.insert(id, viewport);
         self.selected.insert(viewport, id);
         id
@@ -949,42 +988,6 @@ impl Documents {
         for doc in &mut self.items {
             doc.invalidate_context(false);
         }
-    }
-
-    /// Reserve a test read for the current presentation context; duplicate paths are rejected.
-    #[cfg(test)]
-    pub(super) fn begin_open(&mut self, path: String) -> bool {
-        self.begin_open_in(path, self.viewport)
-    }
-    /// Capture a new read’s destination viewport. Return false while that path already has a
-    /// pending read.
-    pub(super) fn begin_open_in(&mut self, path: String, viewport: egui::ViewportId) -> bool {
-        if self.opening.contains_key(&path) {
-            return false;
-        }
-        self.opening.insert(path, viewport);
-        true
-    }
-    /// Remove a pending-read marker and return its current destination, which may have been
-    /// redirected by window return.
-    pub(super) fn finish_open(&mut self, path: &str) -> Option<egui::ViewportId> {
-        self.opening.remove(path)
-    }
-    /// Inspect a pending read’s destination without consuming the marker.
-    pub(super) fn open_destination(&self, path: &str) -> Option<egui::ViewportId> {
-        self.opening.get(path).copied()
-    }
-    /// Whether a path has a reserved read awaiting completion or admission.
-    pub(super) fn is_opening(&self, path: &str) -> bool {
-        self.opening.contains_key(path)
-    }
-    /// Whether any reserved read is awaiting completion; Explorer mutations must wait for it.
-    pub(super) fn has_pending_opens(&self) -> bool {
-        !self.opening.is_empty()
-    }
-    /// Forget all pending reads when their workspace context is invalidated.
-    pub(super) fn cancel_opens(&mut self) {
-        self.opening.clear();
     }
 }
 

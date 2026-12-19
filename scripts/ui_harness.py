@@ -287,15 +287,16 @@ def move_pointer(x, y):
     x11.XFlush(display)
 
 
-def click(x, y, *, button=1):
-    """Send one native click/wheel gesture, acknowledging delivery in its window."""
+def click(x, y, *, button=1, count=1):
+    """Send native clicks/wheel gestures as one batch and acknowledge delivery."""
     move_pointer(x, y)
     # A click can focus a different application window. Resolve its actual
     # destination below the pointer rather than borrowing keyboard focus.
     target = pointer_input_target()
-    with delivered_input("wheels" if button in (4, 5, 6, 7) else "buttons", target=target):
-        xtest.XTestFakeButtonEvent(display, button, 1, 0)
-        xtest.XTestFakeButtonEvent(display, button, 0, 0)
+    with delivered_input("wheels" if button in (4, 5, 6, 7) else "buttons", count, target=target):
+        for _ in range(count):
+            xtest.XTestFakeButtonEvent(display, button, 1, 0)
+            xtest.XTestFakeButtonEvent(display, button, 0, 0)
         x11.XFlush(display)
 
 

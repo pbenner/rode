@@ -724,6 +724,10 @@ impl EditorApp {
                         entry.path.clone()
                     });
                     if response.clicked() {
+                        let keep = crate::keyboard::double_clicked(
+                            &response,
+                            self.explorer_state.selection.path.as_deref() == Some(&entry.path),
+                        );
                         self.explorer_state.selection.path = Some(entry.path.clone());
                         ctx.memory_mut(|m| m.request_focus(explorer_id));
                         if entry.dir {
@@ -737,7 +741,11 @@ impl EditorApp {
                             }
                             self.explorer_state.tree_dirty = true;
                         } else {
-                            self.open_file(entry.path, ctx);
+                            if keep {
+                                self.open_file(entry.path, ctx);
+                            } else {
+                                self.preview_file(entry.path, ctx);
+                            }
                         }
                     }
                 }

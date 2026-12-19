@@ -114,6 +114,9 @@ impl View {
         ui_probe::button(ui, "html-preview", &response);
         if let Some(renderer) = &self.renderer {
             let mut state = renderer.state();
+            if response.hovered() && ui.is_enabled() {
+                ctx.set_cursor_icon(state.cursor);
+            }
             if let Some(decoded) = state.frame.take() {
                 if let Some((texture, lease)) = &mut self.texture {
                     texture.set(decoded.pixels, egui::TextureOptions::LINEAR);
@@ -172,6 +175,9 @@ impl View {
             self.input(&ctx, &response, rect);
         } else {
             self.release_pointer();
+            if let Some(renderer) = &self.renderer {
+                renderer.hover(None);
+            }
         }
         response.context_menu(|ui| {
             let copy = keyboard::button(ui, "Copy selected text");

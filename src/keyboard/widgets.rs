@@ -1,6 +1,35 @@
 //! Named native controls and button-only focus groups. Widget behavior stays with egui.
 use super::*;
 
+/// A repeated click belongs to the selected item, not egui's global click count.
+/// Two releases inside this target also establish it when a busy window batches
+/// both clicks before the first can update selection. An ongoing drag stays inert.
+pub(crate) fn double_clicked(response: &Response, same_target: bool) -> bool {
+    if !(response.double_clicked() || response.triple_clicked())
+        || response.ctx.input(|input| input.pointer.primary_down())
+    {
+        return false;
+    }
+    same_target
+        || response.ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .filter(|event| match event {
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        ..
+                    } => response.interact_rect.contains(*pos),
+                    _ => false,
+                })
+                .take(2)
+                .count()
+                == 2
+        })
+}
+
 /// Text actions require native focus and leave IME confirmation to TextEdit,
 /// including frames carrying both a commit and Enter. Composition is per field.
 pub(crate) fn text_shortcuts_allowed(

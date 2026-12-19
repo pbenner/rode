@@ -218,6 +218,9 @@ impl View {
     pub(in crate::app) fn close_pending(&self) -> bool {
         self.session.close_pending()
     }
+    pub(in crate::app) fn has_runtime(&self) -> bool {
+        self.session.kernel().is_some() || self.session.lifetime_pending()
+    }
     pub(in crate::app) fn reconnect_pending(&self) -> bool {
         self.session.reconnect_pending()
     }

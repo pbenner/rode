@@ -121,7 +121,9 @@ fn moving_tabs_keeps_independent_selection_and_returns_pending_reads_to_root() {
     assert_eq!(documents.len(), 3);
     assert_eq!(documents.selected_id(), Some(second));
     assert_eq!(
-        documents.finish_open("pending.rs"),
+        documents
+            .finish_open("pending.rs")
+            .map(|opening| opening.viewport),
         Some(egui::ViewportId::ROOT)
     );
     documents.close(second).unwrap();

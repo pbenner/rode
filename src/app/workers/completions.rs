@@ -13,6 +13,10 @@ impl EditorApp {
         ctx: &egui::Context,
     ) {
         match &job {
+            Job::Open(path) if !self.documents.open_current(path) => {
+                self.documents.finish_open(path);
+                return;
+            }
             Job::List(_, epoch) if *epoch != self.explorer_state.epoch => return,
             Job::Prepare { token, .. } | Job::StandaloneFile { token, .. }
                 if !self.workspace.finish_preparation(*token) =>
@@ -191,14 +195,9 @@ impl EditorApp {
                     self.explorer_state.loaded(path, response);
                 }
                 Job::Open(path) => {
-                    let viewport = self
-                        .documents
-                        .open_destination(&path)
-                        .unwrap_or(egui::ViewportId::ROOT);
                     self.submit_editor_operation(
                         editor_operations::Operation::Opened {
                             path,
-                            viewport,
                             response: Box::new(response),
                         },
                         ctx,

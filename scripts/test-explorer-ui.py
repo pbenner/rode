@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native explorer menus, project guards and host-backed file operations; no inference."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -11,6 +12,7 @@ from ui_harness import (
     ARTIFACTS,
     BINARY,
     NativeUI,
+    click,
     close_window,
     fixture_directory,
     fixture_environment,
@@ -27,6 +29,8 @@ with fixture_directory(prefix="rode-explorer-ui-") as base:
     root.mkdir()
     (root / "another-project").mkdir()
     (root / "another-project/README.md").write_text("another project\n")
+    for name in ("browse-a.txt", "browse-b.txt", "browse-c.txt"):
+        (root / name).write_text(name)
     state = base / "ui-state.json"
     environment = fixture_environment(
         base,
@@ -96,6 +100,42 @@ with fixture_directory(prefix="rode-explorer-ui-") as base:
                 ui.absent("explorer-apply")
 
             ui.navigate("f")
+
+            def tab(kind, name):
+                return kind + ":" + hashlib.sha256(str(root / name).encode()).hexdigest()
+
+            def browse(name):
+                button("explorer-row:" + str(root / name))
+                ui.document(root / name)
+
+            browse("browse-a.txt")
+            point(tab("editor-preview-tab", "browse-a.txt"))
+            browse("browse-b.txt")
+            ui.source("browse-b.txt")
+            ui.absent(tab("editor-tab", "browse-a.txt"))
+            ui.edit("source-editor", "browse-b.txt edited")
+            ui.source("browse-b.txt edited")
+            ui.absent(tab("editor-preview-tab", "browse-b.txt"))
+            browse("browse-c.txt")
+            point(tab("editor-tab", "browse-b.txt"))
+            button(tab("editor-tab", "browse-c.txt"), mouse_button=3)
+            button("editor-tab-keep")
+            ui.absent(tab("editor-preview-tab", "browse-c.txt"))
+            browse("browse-a.txt")
+            point(tab("editor-tab", "browse-b.txt"))
+            point(tab("editor-tab", "browse-c.txt"))
+            # Both clicks can arrive before an inactive tab is selected.
+            button(tab("editor-tab", "browse-c.txt"))
+            ui.document(root / "browse-c.txt")
+            xy = point(tab("editor-tab", "browse-a.txt"), hovered=True)
+            click(*xy, count=2)
+            ui.absent(tab("editor-preview-tab", "browse-a.txt"))
+            for name in ("browse-a.txt", "browse-c.txt", "browse-b.txt"):
+                button(tab("editor-tab", name))
+                key("w", ("Control_L",))
+                if name == "browse-b.txt":
+                    button("guard-discard")
+                ui.absent(tab("editor-tab", name))
             menu()
             screenshot(window, "root-menu.png")
             key("Escape")

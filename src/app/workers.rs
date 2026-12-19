@@ -422,6 +422,15 @@ impl EditorApp {
         self.open_file_in(path, self.command_editor(ctx), ctx);
     }
 
+    pub(super) fn preview_file(&mut self, path: String, ctx: &egui::Context) {
+        self.open_file_with_mode(
+            path,
+            self.command_editor(ctx),
+            documents::OpenMode::Preview,
+            ctx,
+        );
+    }
+
     /// Focus an already-open document in its owner, or dispatch one read for the requested
     /// viewport.
     /// The completion enters the editor coordinator after native input; it never clones a live
@@ -432,16 +441,30 @@ impl EditorApp {
         viewport: egui::ViewportId,
         ctx: &egui::Context,
     ) {
+        self.open_file_with_mode(path, viewport, documents::OpenMode::Keep, ctx);
+    }
+
+    fn open_file_with_mode(
+        &mut self,
+        path: String,
+        viewport: egui::ViewportId,
+        mode: documents::OpenMode,
+        ctx: &egui::Context,
+    ) {
+        self.documents.supersede_previews(viewport);
         if let Some(index) = self
             .documents
             .iter()
             .position(|d| d.path.as_deref() == Some(&path))
         {
+            if mode == documents::OpenMode::Keep {
+                self.documents[index].keep_open();
+            }
             self.focus_document(self.documents[index].id, ctx);
             return;
         }
         self.editor_intent_in(viewport);
-        if self.documents.begin_open_in(path.clone(), viewport) {
+        if self.documents.begin_open_in(path.clone(), viewport, mode) {
             // Chrome may already have been painted in this input frame. Publish
             // loading feedback before waiting for any host or decoder reply.
             ctx.request_repaint_of(egui::ViewportId::ROOT);

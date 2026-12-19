@@ -12,12 +12,25 @@ ROOT = Path(__file__).resolve().parent.parent
 os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/html-ui")
 from test_capabilities import html_browser, skip
 from ui_fixture import native_session, project_args
-from ui_harness import click, fixture_directory, fixture_environment, key, mouse_button, text
+from ui_harness import (
+    click,
+    fixture_directory,
+    fixture_environment,
+    key,
+    mouse_button,
+    text,
+    window_geometry,
+)
 
 HTML = r"""<!doctype html><meta charset="utf-8"><title>RODE HTML fixture</title>
 <link rel="stylesheet" href="assets/style.css">
 <button id="action">Change color</button><input id="entry" aria-label="Entry">
 <textarea aria-label="Multiline entry" style="position:absolute;left:240px;top:75px;width:200px;height:60px"></textarea>
+<span style="position:fixed;left:650px;top:20px;user-select:text">Selectable text</span>
+<a href="details.html" style="position:fixed;left:650px;top:60px;cursor:pointer">Link cursor</a>
+<span style="position:fixed;left:650px;top:100px;cursor:ew-resize">Resize cursor</span>
+<span style="position:fixed;left:650px;top:140px;user-select:none">Not selectable</span>
+<span style="position:fixed;left:650px;top:180px;cursor:url(assets/cursor.svg),text">Cursor image fallback</span>
 <div style="position:fixed;left:300px;top:20px;font:20px monospace;line-height:30px">Select this text.</div>
 <div style="position:fixed;left:300px;top:165px">Formula \(\frac{1}{2}+\sqrt{x}\) end.
 <div>\[\int_0^1 x^2\,dx=\frac{1}{3}\]</div>
@@ -55,9 +68,34 @@ def background(pixels, green=False):
     )
 
 
+def page_point(ui, x, y):
+    state = ui.layout()
+    rect = next(b["rect"] for b in state["buttons"] if b["name"] == "html-preview")
+    origin = window_geometry(ui.window)[:2]
+    return tuple(
+        round(offset + point * state["pixels_per_point"])
+        for offset, point in zip(origin, (rect[0] + x, rect[1] + y))
+    )
+
+
+def cursor_feedback(ui):
+    for x, y, cursor in [
+        (660, 25, "Text"),
+        (660, 65, "PointingHand"),
+        (660, 105, "ResizeHorizontal"),
+        (660, 145, "Default"),
+        (660, 185, "Text"),
+        (60, 90, "Text"),
+        (60, 35, "Default"),
+    ]:
+        ui.move_pointer(*page_point(ui, x, y))
+        ui.layout(
+            lambda state: state.get("cursor") == cursor, "HTML cursor did not become " + cursor
+        )
+
+
 def click_page(ui, x, y, button=1):
-    rect = next(b["rect"] for b in ui.layout()["buttons"] if b["name"] == "html-preview")
-    x, y = round(rect[0] + x), round(rect[1] + y)
+    x, y = page_point(ui, x, y)
     ui.move_pointer(x, y)
     mouse_button(x, y, button, True)
     mouse_button(x, y, button, False)
@@ -67,7 +105,7 @@ def click_page(ui, x, y, button=1):
         ui.control("html-copy")
 
 
-def scroll_page(ui):
+def scroll_page(ui, green=False):
     point = ui.control("html-preview", hovered=True)
     click(*point, button=5)
     ui.wait_pixels(
@@ -85,7 +123,10 @@ def scroll_page(ui):
     )
     click(*point, button=4)
     ui.wait_pixels(
-        "wheel-up.png", "html-preview", background, "The HTML page did not scroll back to the top"
+        "wheel-up.png",
+        "html-preview",
+        lambda pixels: background(pixels, green),
+        "The HTML page did not scroll back to the top",
     )
     click(*point, button=7)
     ui.wait_pixels(
@@ -105,7 +146,7 @@ def scroll_page(ui):
     ui.wait_pixels(
         "wheel-left.png",
         "html-preview",
-        background,
+        lambda pixels: background(pixels, green),
         "The HTML page did not scroll back to the left",
     )
     ui.layout(lambda state: not state.get("scrolling", False), "HTML wheel input did not settle")
@@ -202,12 +243,16 @@ def run():
             f'<link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="http://127.0.0.1:{port}/remote.css">',
         )
         path.write_text(html)
+        (project / "notes.txt").write_text("Another document\n")
         outside = base / "secret.txt"
         outside.write_text("This must stay outside the HTML preview")
         (project / "escape.txt").symlink_to(outside)
         (project / ".secret.txt").write_text("Hidden asset must not be served")
         (project / "hidden-alias.txt").symlink_to(project / ".secret.txt")
         (project / "assets/style.css").write_text(CSS)
+        (project / "assets/cursor.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M0 0L16 8L0 16Z"/></svg>'
+        )
         (project / "assets/app.js").write_text(JS)
         (project / "assets/data.json").write_text('{"message":"Local data loaded"}')
         (project / "details.html").write_text(
@@ -240,6 +285,7 @@ def run():
             ui.control("html-ready")
             ui.control("html-resource-error")
             ui.wait_pixels("initial.png", "html-preview", background, "Linked CSS was not rendered")
+            cursor_feedback(ui)
             scroll_page(ui)
             drag_text(ui)
             copy_math(ui)
@@ -256,6 +302,14 @@ def run():
             find_and_copy(ui, "Action 1")
             click_page(ui, 60, 90)
             text("Interactive entry")
+            for _ in range(3):
+                ui.open_file("notes.txt")
+                ui.source("Another document\n")
+                ui.click("editor-tab:" + hashlib.sha256(str(path).encode()).hexdigest())
+                ui.control("html-ready")
+                scroll_page(ui, green=True)
+                find_and_copy(ui, "Action 1")
+            click_page(ui, 60, 90)
             key("a", ("Control_L",))
             key("c", ("Control_L",))
             ui.wait(
@@ -339,6 +393,7 @@ def run():
             )
             ui.click("html-reload")
             ui.control("html-ready")
+            cursor_feedback(ui)
             drag_text(ui)
             copy_math(ui)
             assert not requests, "External resources were fetched without opting in"

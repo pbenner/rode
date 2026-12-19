@@ -168,6 +168,9 @@ impl EditorApp {
 
     /// Reuse the existing host when another pane opens or navigates an existing document.
     pub(super) fn focus_document(&mut self, id: u64, ctx: &egui::Context) {
+        if let Some(viewport) = self.documents.owner(id) {
+            self.documents.supersede_previews(viewport);
+        }
         self.submit_editor_operation(
             editor_operations::Operation::Select {
                 document: id,

@@ -709,15 +709,16 @@ fn late_file_reads_keep_global_areas_visible_and_existing_edits_intact() {
                 !app.navigation.used,
                 "Exercise mouse navigation before keyboard pane mode"
             );
+            let path = if existing_alias {
+                "/project/alias.txt"
+            } else {
+                canonical
+            };
+            app.documents
+                .begin_open_in(path.into(), destination, documents::OpenMode::Keep);
             app.submit_editor_operation(
                 editor_operations::Operation::Opened {
-                    path: if existing_alias {
-                        "/project/alias.txt"
-                    } else {
-                        canonical
-                    }
-                    .into(),
-                    viewport: destination,
+                    path: path.into(),
                     response: Box::new(Response {
                         path: canonical.into(),
                         text: "late disk reply".into(),

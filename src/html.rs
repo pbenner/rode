@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod browser;
+mod cursor;
 mod math;
 mod site;
 pub(crate) use site::Site;
@@ -35,6 +36,9 @@ pub(crate) struct State {
     pub frame: Option<crate::images::Decoded>,
     pub error: Option<String>,
     pub loaded: bool,
+    pub cursor: egui::CursorIcon,
+    /// Latest hover position is an observation, independent of queued input.
+    pub hover: Option<egui::Pos2>,
     pub location: String,
     pub selection: Option<String>,
     pub external: Option<String>,
@@ -98,6 +102,9 @@ impl Renderer {
     }
     pub fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn hover(&self, point: Option<egui::Pos2>) {
+        self.state().hover = point;
     }
     pub fn send(&self, method: &str, params: Value) -> bool {
         self.input.try_send((method.into(), params)).is_ok()

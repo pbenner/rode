@@ -399,6 +399,7 @@ impl EditorApp {
         let mut move_tab = None;
         let mut selected = None;
         let mut transfer = None;
+        let mut keep = None;
         let destinations = self.editor_tab_destinations();
         let tab_order: Vec<_> = self
             .documents
@@ -455,6 +456,9 @@ impl EditorApp {
                                     );
                                     if let Some(path) = &doc.path {
                                         ui_probe::value(ui, "editor-tab", &response, path);
+                                        if doc.preview_tab() {
+                                            ui_probe::value(ui, "editor-preview-tab", &response, path);
+                                        }
                                     }
                                     let hovered = rect.contains(
                                         ui.input(|i| i.pointer.hover_pos().unwrap_or_default()),
@@ -504,6 +508,9 @@ impl EditorApp {
                                     );
                                     job.wrap.max_rows = 1;
                                     job.wrap.break_anywhere = true;
+                                    for section in &mut job.sections {
+                                        section.format.italics = doc.preview_tab();
+                                    }
                                     let galley = ui.fonts_mut(|f| f.layout_job(job));
                                     painter.galley(
                                         egui::pos2(
@@ -566,6 +573,9 @@ impl EditorApp {
                                     {
                                         selected = Some(index);
                                     }
+                                    if keyboard::double_clicked(&response, is_active) {
+                                        keep = Some(doc.id);
+                                    }
                                     if response.clicked_by(egui::PointerButton::Middle)
                                         || close_response.clicked_by(egui::PointerButton::Middle)
                                         || close_response.clicked()
@@ -573,7 +583,7 @@ impl EditorApp {
                                         close = Some(doc.id);
                                     }
                                     let response = response.on_hover_text(format!(
-                                        "{}{}\nDrag to reorder · middle click to close",
+                                        "{}{}\nDouble-click to keep open · drag to reorder · middle click to close",
                                         doc.display_path().unwrap_or("Unsaved file"),
                                         if doc.dirty() { "\nUnsaved changes" } else { "" }
                                     ));
@@ -601,6 +611,15 @@ impl EditorApp {
                                         }
                                     }
                                     crate::keyboard::context_menu(&response, |ui| {
+                                        if doc.preview_tab() {
+                                            let pin = crate::keyboard::button(ui, "Keep open");
+                                            ui_probe::button(ui, "editor-tab-keep", &pin);
+                                            if pin.clicked() {
+                                                keep = Some(doc.id);
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                        }
                                         let position =
                                             tab_order.iter().position(|id| *id == doc.id).unwrap();
                                         for (step, label) in
@@ -740,6 +759,11 @@ impl EditorApp {
                 .on_hover_text("All open editors · Ctrl+PageUp / Ctrl+PageDown");
             },
         );
+        if let Some(id) = keep
+            && let Some(doc) = self.documents.by_id_mut(id)
+        {
+            doc.keep_open();
+        }
         if let Some((id, viewport)) = transfer {
             self.move_editor_tab(id, viewport, ctx);
         }

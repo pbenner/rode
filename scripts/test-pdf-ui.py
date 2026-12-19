@@ -159,6 +159,11 @@ def run(remote=False):
                 )
                 start = text_point(ui, 1)
                 end = text_point(ui, 1, end=True)
+                ui.move_pointer(*start)
+                ui.layout(
+                    lambda state: state.get("cursor") == "Text",
+                    "Selectable PDF text had no text cursor",
+                )
                 mouse_button(*start, 1, True)
                 ui.move_pointer(*end)
                 ui.value("pdf-selection", "RODE - Page One")

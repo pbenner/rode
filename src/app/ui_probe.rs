@@ -159,6 +159,7 @@ pub(crate) fn install_at(ctx: &egui::Context, path: PathBuf) {
                 "focused": ctx.input(|input| input.focused),
                 "size": [ctx.content_rect().width(), ctx.content_rect().height()],
                 "pointer": ctx.pointer_hover_pos().map(|pos| [pos.x, pos.y]),
+                "cursor": ctx.output(|output| format!("{:?}", output.cursor_icon)),
                 "input": input,
                 "scrolling": scrolling,
                 "buttons": buttons,

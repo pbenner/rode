@@ -23,6 +23,9 @@ struct Browser {
     state: Arc<Mutex<State>>,
     ctx: egui::Context,
     active: Arc<AtomicBool>,
+    pointer: Option<egui::Pos2>,
+    cursor_request: Option<(u64, egui::Pos2)>,
+    cursor_dirty: bool,
 }
 impl Browser {
     fn send(&mut self, method: &str, params: Value) -> Result<u64> {
@@ -61,6 +64,25 @@ impl Browser {
         }
     }
     fn event(&mut self, event: Value) -> Result<()> {
+        if let Some((id, point)) = self.cursor_request
+            && event["id"].as_u64() == Some(id)
+        {
+            self.cursor_request = None;
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.hover == Some(point) && self.active.load(Ordering::Acquire) {
+                let cursor = super::cursor::icon(
+                    event["result"]["result"]["value"]
+                        .as_str()
+                        .unwrap_or("default"),
+                );
+                if state.cursor != cursor {
+                    state.cursor = cursor;
+                    drop(state);
+                    self.ctx.request_repaint();
+                }
+            }
+            return Ok(());
+        }
         let params = &event["params"];
         match event["method"].as_str().unwrap_or_default() {
             "Fetch.requestPaused" => {
@@ -138,6 +160,7 @@ impl Browser {
                     json!({"sessionId":params["sessionId"]}),
                 )?;
                 if self.active.load(Ordering::Acquire) {
+                    self.cursor_dirty = true;
                     let bytes = base64::engine::general_purpose::STANDARD.decode(
                         params["data"]
                             .as_str()
@@ -168,6 +191,7 @@ impl Browser {
                     let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     state.location = params["frame"]["url"].as_str().unwrap_or_default().into();
                     state.loaded = false;
+                    state.cursor = egui::CursorIcon::Default;
                     state.external = None;
                     state.blocked = 0;
                     state.problems.clear();
@@ -210,6 +234,30 @@ impl Browser {
     }
     fn start_frames(&mut self) -> Result<()> {
         self.send("Page.startScreencast",json!({"format":"jpeg","quality":90,"maxWidth":4096,"maxHeight":4096,"everyNthFrame":1}))?;
+        Ok(())
+    }
+    /// One in-flight hit test, independent of input delivery. A slow page must
+    /// not hold clicks, typing or scrolling behind a synchronous cursor query.
+    fn update_cursor(&mut self) -> Result<()> {
+        let pointer = self.state.lock().unwrap_or_else(|e| e.into_inner()).hover;
+        if self.pointer != pointer {
+            self.pointer = pointer;
+            self.cursor_dirty = true;
+        }
+        if self.cursor_dirty
+            && self.cursor_request.is_none()
+            && self.active.load(Ordering::Acquire)
+            && let Some(point) = self.pointer
+        {
+            let id = self.send(
+                "Runtime.evaluate",
+                json!({
+                    "expression":super::cursor::expression(point), "returnByValue":true,
+                }),
+            )?;
+            self.cursor_request = Some((id, point));
+            self.cursor_dirty = false;
+        }
         Ok(())
     }
 }
@@ -334,6 +382,9 @@ pub(super) fn run(
             state: state.clone(),
             ctx: ctx.clone(),
             active: active.clone(),
+            pointer: None,
+            cursor_request: None,
+            cursor_dirty: false,
         };
         let context = browser.call(
             "Target.createBrowserContext",
@@ -407,11 +458,20 @@ pub(super) fn run(
                 match method.as_str() {
                     "rode.visibility" => {
                         let visible = params["visible"] == true;
-                        browser.send(
+                        browser.call(
                             "Page.setWebLifecycleState",
                             json!({"state":if visible{"active"}else{"frozen"}}),
                         )?;
+                        // Freezing also hides Chromium's page. Unfreezing alone
+                        // leaves it hidden and wheel input waits indefinitely.
+                        // Restore visibility before restarting frames or input;
+                        // this affects only the embedded page, not native focus.
+                        browser.call(
+                            "Emulation.setFocusEmulationEnabled",
+                            json!({"enabled":visible}),
+                        )?;
                         if visible {
+                            browser.cursor_dirty = true;
                             browser.start_frames()?;
                         } else {
                             browser.send("Page.stopScreencast", json!({}))?;
@@ -453,9 +513,13 @@ pub(super) fn run(
                     }
                     _ => {
                         browser.send(&method, params)?;
+                        if method == "Input.dispatchMouseEvent" {
+                            browser.cursor_dirty = true;
+                        }
                     }
                 }
             }
+            browser.update_cursor()?;
             match browser.events.recv_timeout(Duration::from_millis(16)) {
                 Ok(Ok(value)) => browser.event(value)?,
                 Ok(Err(error)) => bail!("{error}"),

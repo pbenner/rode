@@ -45,8 +45,6 @@ pub(super) enum Operation {
     Opened {
         /// Submitted read key used to release or redirect its pending-open marker.
         path: String,
-        /// Original destination, used only if no redirected pending-open owner remains.
-        viewport: egui::ViewportId,
         response: Box<Response>,
     },
     /// Source parsing changes presentation only after earlier native input is committed.
@@ -218,12 +216,11 @@ impl EditorApp {
                     }
                 }
             }
-            Operation::Opened {
-                path,
-                viewport,
-                response,
-            } => {
-                let viewport = self.documents.finish_open(&path).unwrap_or(viewport);
+            Operation::Opened { path, response } => {
+                let Some(opening) = self.documents.finish_open(&path) else {
+                    return;
+                };
+                let viewport = opening.viewport;
                 let viewport = if self.editors.contains(viewport) {
                     viewport
                 } else {
@@ -232,6 +229,7 @@ impl EditorApp {
                 let id = self.documents.open_in(
                     viewport,
                     *response,
+                    opening.mode,
                     &self.markdown_images,
                     &self.notebook_shutdowns,
                 );
@@ -302,6 +300,71 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_replacement_waits_for_edits_and_rejects_superseded_queued_replies() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        let root = egui::ViewportId::ROOT;
+        let first = app.documents.open_in(
+            root,
+            Response {
+                path: "first.txt".into(),
+                text: "original".into(),
+                ..Default::default()
+            },
+            documents::OpenMode::Preview,
+            &app.markdown_images,
+            &app.notebook_shutdowns,
+        );
+        let queue = |app: &mut EditorApp, path: &str| {
+            assert!(
+                app.documents
+                    .begin_open_in(path.into(), root, documents::OpenMode::Preview)
+            );
+            app.submit_editor_operation(
+                Operation::Opened {
+                    path: path.into(),
+                    response: Box::new(Response {
+                        path: path.into(),
+                        ..Default::default()
+                    }),
+                },
+                &ctx,
+            );
+        };
+        app.begin_editor_frame();
+        queue(&mut app, "second.txt");
+        app.documents
+            .by_id_mut(first)
+            .unwrap()
+            .set_source("same-frame edit".into());
+        app.finish_editor_frame(&ctx);
+        assert_eq!(app.documents.by_id(first).unwrap().text, "same-frame edit");
+        assert_eq!(app.documents.len(), 2);
+        app.begin_editor_frame();
+        queue(&mut app, "stale.txt");
+        queue(&mut app, "latest.txt");
+        app.finish_editor_frame(&ctx);
+        assert_eq!(app.documents.len(), 2);
+        assert_eq!(
+            app.documents.active().unwrap().path.as_deref(),
+            Some("latest.txt")
+        );
+        assert!(
+            app.documents
+                .iter()
+                .all(|doc| doc.path.as_deref() != Some("stale.txt"))
+        );
+        assert!(app.documents.by_id(first).unwrap().dirty());
+        app.begin_editor_frame();
+        queue(&mut app, "superseded-by-tab-click.txt");
+        app.focus_document(first, &ctx);
+        app.finish_editor_frame(&ctx);
+        assert_eq!(app.documents.len(), 2);
+        assert_eq!(app.documents.selected_id(), Some(first));
+    }
 
     #[test]
     fn rejecting_a_parse_completion_releases_only_its_request() {

@@ -11,6 +11,11 @@ keyboard selection. Double-click a folder/file, or use arrows and Enter. Save As
 lets you choose a new destination. Browsing uses the displayed host and project
 access rules.
 
+Clicking a file in Explorer reuses an italic preview tab. Editing it keeps the tab
+open automatically. Double-click the file or its tab, or right-click the tab and
+choose **Keep open**, to retain it while browsing other files. Files opened with
+**Ctrl+P** stay open too.
+
 Tabs support drag reordering, middle-click close and previous/next cycling with
 **Ctrl+PageUp/PageDown** or **Ctrl+Shift+Tab / Ctrl+Tab**. Overflow controls reveal
 hidden tabs. **Ctrl+F** opens literal find/replace, with case-sensitive or

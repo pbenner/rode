@@ -211,10 +211,11 @@ impl EditorApp {
                 },
                 ctx,
             );
-        } else if self
-            .documents
-            .begin_open_in(path.clone(), self.command_editor(ctx))
-        {
+        } else if self.documents.begin_open_in(
+            path.clone(),
+            self.command_editor(ctx),
+            documents::OpenMode::Keep,
+        ) {
             self.dispatch(
                 Request::ReadHex { path: path.clone() },
                 Job::Open(path),

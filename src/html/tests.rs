@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn hover_feedback_stays_current_when_the_input_channel_is_full() {
+    let (input, pending) = mpsc::sync_channel(1);
+    let renderer = Renderer {
+        state: Arc::new(Mutex::new(State::default())),
+        input,
+        group: Arc::new(ProcessGroup::default()),
+        active: Arc::new(AtomicBool::new(true)),
+    };
+    assert!(renderer.send("Input.insertText", json!({"text":"keep this"})));
+    for x in 0..4000 {
+        renderer.hover(Some(egui::pos2(x as f32, 10.)));
+    }
+    assert_eq!(renderer.state().hover, Some(egui::pos2(3999., 10.)));
+    assert_eq!(
+        pending.try_recv().unwrap(),
+        ("Input.insertText".into(), json!({"text":"keep this"}))
+    );
+    assert!(matches!(pending.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    renderer.hover(None);
+    assert!(renderer.state().hover.is_none());
+}
+
+#[test]
 fn html_paths_and_resource_types() {
     for path in ["report.html", "REPORT.HTM", "/project/index.xhtml"] {
         assert!(is_path(path));
