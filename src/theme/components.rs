@@ -4,10 +4,24 @@ use super::Palette;
 use eframe::egui::{self, Color32, FontId, Stroke};
 
 impl Palette {
+    /// Section title using the independently configurable heading face.
+    pub fn title(self, text: impl Into<String>) -> egui::RichText {
+        egui::RichText::new(text)
+            .family(self.ui.unwrap_or_default().heading_font.family())
+            .strong()
+            .color(self.heading_color())
+    }
+
     /// Create a compact secondary label using the theme's interface typography.
     pub fn tag(self, text: impl Into<String>) -> egui::RichText {
         let text = egui::RichText::new(text).color(self.muted);
-        text.font(FontId::proportional(self.ui.unwrap_or_default().small_size))
+        let metrics = self.ui.unwrap_or_default();
+        let font = if metrics.heading_font == super::HeadingFont::Display {
+            FontId::monospace(metrics.small_size)
+        } else {
+            FontId::proportional(metrics.small_size)
+        };
+        text.font(font)
     }
 
     /// Draw the shared accent-filled primary action button.

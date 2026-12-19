@@ -56,7 +56,7 @@ rode --theme custom:violet
 
 `name` is required and must have 1–64 printable characters. `base` is any built-in ID in the [theme guide](../docs/themes.md) (`phosphor` by default). All other sections are optional; omitted values inherit the base, including its appearance, syntax colors and frame treatment. Bases refer to the built-in palettes, not other custom files. The optional `appearance` field selects `"dark"` or `"light"` widget defaults. It inherits the base, so variants of `atelier-light` retain light styling. Explicit appearance stays selected when the operating system changes its color scheme.
 
-The optional `chrome` field selects `"plain"` (standard frames), `"chamfered"` (cut corners, accent rails, subtle card gradients and static edge glow), `"holographic"` (double cut-corner outlines, illuminated corners and segmented rails), or `"bracketed"` (open corner brackets, vertical rails and hatched edge accents). It inherits the base: `"base": "afterglow"` includes the decorated frames; add `"chrome": "plain"` to keep only its colors. Frame decorations use native geometry with no animation, image assets or additional runtime dependencies. Terminal canvases retain solid backgrounds.
+The optional `chrome` field selects `"plain"` (standard frames), `"chamfered"` (cut corners, accent rails, subtle card gradients and static edge glow), `"holographic"` (double cut-corner outlines, illuminated corners and segmented rails), `"bracketed"` (open corner brackets, vertical rails and hatched edge accents), or `"neon"` (stepped pink frames, cyan active rails and static edge lighting). It inherits the base: `"base": "afterglow"` includes the decorated frames; add `"chrome": "plain"` to keep only its colors. Frame decorations use native geometry with no animation, image assets or additional runtime dependencies. Terminal canvases retain solid backgrounds.
 
 The separate optional `artwork` field selects `"none"`, `"sumi_e"` or `"samurai"`. Sumi-e variants inherit `"sumi_e"`; Samurai inherits `"samurai"`; other built-ins default to `"none"`. Sumi-e includes pine/crane, bamboo/bird and plum-blossom illustrations. Samurai includes a warrior landscape, silver-gray kabuto helmet and castle. Original embedded illustrations are tinted from the current palette and painted only in unused source-editor, Explorer and welcome space. Source placement has a fixed size and anchor for each viewport; visible rows after scrolling and scaling can suppress it but cannot shrink or move it. Explorer artwork stays below the file tree, and welcome artwork avoids the actual text/button bounds. A fixed budget of at most two illustrations per area also prevents artwork collisions. Dense or narrow areas suppress decoration, while text selections leave it visible. Each decoded texture is cached per native UI context and shared by its editor windows. Custom definitions cannot load image paths, URLs or scripts. Add `"artwork": "none"` to any illustrated variant to keep its colors without artwork.
 
@@ -96,13 +96,14 @@ Dimensions use logical points and follow **Interface scale**. These settings do 
 | `popup_padding` | Padding inside windows/dialogs | Integer 8–28 |
 | `body_size` | Interface body text | 12–18 |
 | `button_size` | Button and tab text | 12–18 |
+| `heading_font` | Embedded heading face; body/source fonts stay independent | `interface` or `display` (Oxanium) |
 | `heading_size` | Headings; tool-page titles use two points less | 18–28 |
 | `small_size` | Secondary labels | 10–14 |
 | `border_width` | Ordinary control and surface borders | 0.5–2 |
 | `focus_width` | Focus/pressed outline | 1–3, at least `border_width` |
 | `disabled_alpha` | Disabled-control opacity | 0.35–0.75 |
 
-Unknown fields and invalid or nonfinite values are rejected with the theme's loading warning. Controls use separate normal, hover, focus/pressed and open states; menus and dialogs use a soft neutral shadow. Frame decoration remains static and independent of component styling.
+Unknown fields and invalid or nonfinite values are rejected with the theme's loading warning. Controls use separate normal, hover, focus/pressed and open states; menus and dialogs use a soft shadow (pink with neon chrome). Frame decoration remains static and independent of component styling.
 
 ## Palette keys
 
@@ -168,7 +169,7 @@ All presets use the same component builders and egui installer. `appearance`, `c
 
 For native checks, run `scripts/test-ui.py` with the UI harness dependencies described in [development](../docs/development.md). Run the 1×/2× DPI suite with `xvfb-run -a -s "-screen 0 3200x2200x24" python3 scripts/test-scale-ui.py`; its fixed menu targets assume the doubled window fits on the virtual display.
 
-## Full syntax bases and flat neon chrome
+## Full syntax bases and neon chrome
 
 `syntax_theme` selects a registered full-scope syntax base (for example
 `"syntax_theme": "synthwave84"`) for **Follow UI theme**. It is inherited by
@@ -179,9 +180,8 @@ their own colors and glow setting. Custom syntax definitions can use
 `"base": "synthwave84"` and optional `"glow": true`; `"base": "plain"` starts
 an empty scope map.
 
-`"chrome": "neon"` uses flat native surfaces with gradient active tabs and
-activity rails. It does not add the margins or corner frames of decorated
-chrome. Optional color roles are `activity_background` (otherwise `panel`),
+`"chrome": "neon"` uses the decorated frame treatment described below.
+Optional color roles are `activity_background` (otherwise `panel`),
 `status_background` (otherwise `raised`), `cursor` (otherwise `accent`), and
 `editor_gradient` (the bottom-quarter wash for neon chrome, otherwise flat).
 All colors keep the existing `#RRGGBB` format. Glow painting is clipped and bounded;
@@ -189,3 +189,15 @@ widget identity and editing geometry do not depend on these settings.
 
 SynthWave’s pinned sources, color normalization and MIT attribution are recorded
 in [the adaptation notes](syntax/README.md).
+
+### Neon instrument frames
+
+`chrome: "neon"` draws clipped corners, shallow stepped pink rails and static
+edge lighting on panels/cards. Selected tabs and activity indicators use `accent`;
+frames use `frame_accent`, and headings use `heading`. The editor has a darker
+inset backing over optional wallpaper and a subtle `editor_gradient` at the bottom.
+The renderer scales bounded geometry with the existing display scale and adds no
+input targets or repaint timers. The `synthwave84-neon` preset combines this with
+`ui.heading_font: "display"`, yellow headings and sharp syntax; use the independent
+Neon Dreams syntax preset when text halos are wanted. Custom presets inherit the
+heading face and can restore Inter with `ui.heading_font: "interface"`.

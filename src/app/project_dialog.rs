@@ -315,10 +315,9 @@ impl State {
             !busy && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
         let title = |ui: &mut egui::Ui| {
             ui.label(
-                RichText::new("Open project")
-                    .size(palette.ui.unwrap_or_default().heading_size)
-                    .strong()
-                    .color(palette.heading_color()),
+                palette
+                    .title("Open project")
+                    .size(palette.ui.unwrap_or_default().heading_size),
             );
         };
         let host_label = |ui: &mut egui::Ui| {

@@ -42,7 +42,7 @@ pub struct Palette {
     pub status_background: Option<Color32>,
     /// Optional editor caret color, independent of interactive emphasis.
     pub cursor: Option<Color32>,
-    /// Optional bottom-quarter editor wash used by flat neon chrome.
+    /// Optional bottom-quarter editor wash used by neon chrome.
     pub editor_gradient: Option<Color32>,
     /// Primary readable interface foreground.
     pub text: Color32,

@@ -1,4 +1,4 @@
-//! Embedded Inter interface and JetBrains Mono editor/terminal typography.
+//! Embedded Inter interface, Oxanium headings and JetBrains Mono code typography.
 //! Install once per UI context, retaining egui's Unicode/emoji fallbacks.
 //! Theme changes never reload the face or invalidate an unchanged font atlas.
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
@@ -38,6 +38,15 @@ pub(super) fn install(ctx: &egui::Context) {
             .or_default()
             .insert(0, name.into());
     }
+    fonts.font_data.insert(
+        "Oxanium".into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/Oxanium-Medium.ttf")).into(),
+    );
+    let mut display = fonts.families[&FontFamily::Proportional].clone();
+    display.insert(0, "Oxanium".into());
+    fonts
+        .families
+        .insert(FontFamily::Name("Display".into()), display);
     ctx.set_fonts(fonts);
 }
 
@@ -73,10 +82,18 @@ mod tests {
                 "JetBrainsMono-OFL.txt",
                 include_bytes!("../../assets/fonts/JetBrainsMono-OFL.txt").as_slice(),
             ),
+            (
+                "Oxanium-Medium.ttf",
+                include_bytes!("../../assets/fonts/Oxanium-Medium.ttf").as_slice(),
+            ),
+            (
+                "Oxanium-OFL.txt",
+                include_bytes!("../../assets/fonts/Oxanium-OFL.txt").as_slice(),
+            ),
         ] {
             assert_eq!(crate::files::digest(data), pinned[name]);
         }
-        assert_eq!(pinned.len(), 4);
+        assert_eq!(pinned.len(), 6);
         let ctx = egui::Context::default();
         let mut previous = None;
         for _ in 0..2 {

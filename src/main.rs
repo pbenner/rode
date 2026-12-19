@@ -180,6 +180,10 @@ fn main() -> eframe::Result {
             include_str!("../assets/fonts/JetBrainsMono-OFL.txt")
         );
         print!(
+            "Oxanium — The Oxanium Project Authors\nUpstream: https://github.com/googlefonts/oxanium\n\n{}\n",
+            include_str!("../assets/fonts/Oxanium-OFL.txt")
+        );
+        print!(
             "KaTeX 0.19.1 — Khan Academy and other contributors (HTML math engine, extensions and fonts)\nUpstream: https://github.com/KaTeX/KaTeX/releases/tag/v0.19.1\n\n{}\n",
             include_str!("../assets/katex/LICENSE")
         );

@@ -29,11 +29,13 @@ geometry remain unchanged.
 The interface/terminal colors in `../synthwave84.json` come from the same source.
 Unset upstream ANSI black/white slots use the matching surfaces/foreground.
 Bright ANSI red alone is lifted by one step per green/blue channel to meet the
-existing bright-terminal contrast floor. `../synthwave84-neon.json` and native
-`src/theme/glow.rs` / `src/theme/surfaces/neon.rs` adapt the color substitutions
-in `src/js/theme_template.js` and the static geometry in
-`src/css/editor_chrome.css`. Halos approximate CSS shadows using the existing
-font atlas; they do not install or execute the upstream extension.
+existing bright-terminal contrast floor. The independent Neon Dreams syntax
+and native `src/theme/glow.rs` adapt the color substitutions and text shadows in
+`src/js/theme_template.js`. Halos use the existing font atlas; they do not install
+or execute the upstream extension. The `../synthwave84-neon.json` interface now
+uses the user's dashboard references: dark panels, stepped pink frames, cyan
+active controls and yellow display headings. Its default code remains sharp;
+independent syntax selection controls the optional text glow.
 
 Copyright (c) 2019 Robb Owen. MIT license; unchanged full text:
 [`packaging/licenses/synthwave84-LICENSE-MIT`](../../packaging/licenses/synthwave84-LICENSE-MIT).

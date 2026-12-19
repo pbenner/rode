@@ -685,7 +685,17 @@ class NativeUI:
             image = self.pixels(filename, control, timeout=max(0.001, deadline - time.monotonic()))
             return image if check(image) else None
 
-        return self.wait(painted, f"{message}. Screenshot: {ARTIFACTS / filename}", timeout=timeout)
+        failure = f"{message}. Screenshot: {ARTIFACTS / filename}"
+        try:
+            return self.wait(painted, failure, timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            # Capture and decoding share the observation's remaining budget.
+            # Its final attempt can run out mid-command; preserve the unmet UI
+            # condition instead of reporting only a tiny subprocess timeout.
+            raise AssertionError(
+                f"{failure}. Capture timed out: {error}. "
+                f"Log: {self.log_path}; layout: {self.state_path}"
+            ) from error
 
     def hint(self, label):
         """Focus one uniquely named visible control using its observed hint code."""

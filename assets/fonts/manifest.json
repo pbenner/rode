@@ -19,6 +19,15 @@
         "JetBrainsMono-Regular.ttf": "a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f",
         "JetBrainsMono-OFL.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad"
       }
+    },
+    {
+      "name": "Oxanium",
+      "revision": "a8f39e0c71186190027a093e9001459410192d1e",
+      "source": "https://github.com/googlefonts/oxanium/tree/a8f39e0c71186190027a093e9001459410192d1e",
+      "files": {
+        "Oxanium-Medium.ttf": "d0676de4894cd22591b4bb538dae5b8e06c44e0fb943300a7cff3945fe643689",
+        "Oxanium-OFL.txt": "fe17c0f2581d71b4e1ea7e636e7f4877c29223e11bb1dd1a871e8c3f2a86336b"
+      }
     }
   ]
 }

@@ -203,10 +203,9 @@ impl EditorApp {
         self.prepare_environment_draft();
         let palette = self.themes.active().palette;
         ui.label(
-            RichText::new("Project settings")
-                .size(palette.ui.unwrap_or_default().heading_size - 2.)
-                .strong()
-                .color(palette.heading_color()),
+            palette
+                .title("Project settings")
+                .size(palette.ui.unwrap_or_default().heading_size - 2.),
         );
         let root = self.root();
         ui.add(egui::Label::new(RichText::new(&root).small().color(palette.muted)).wrap())

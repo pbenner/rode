@@ -20,7 +20,7 @@ Menus list built-in and custom themes alphabetically by name, ignoring case.
 | Sumi-e Light | `sumie-light` | Warm washi-paper surfaces, deep ink text, vermilion accents and an original pine-and-crane ink illustration |
 | Sumi-e Dark | `sumie-dark` | Neutral sumi-black surfaces, paper-white text, restrained gold accents and pale ink illustrations |
 | SynthWave ’84 | `synthwave84` | Upstream purple surfaces, pink variables, cyan functions, yellow keywords and orange strings |
-| SynthWave ’84 — Neon Dreams | `synthwave84-neon` | SynthWave’s optional bright token cores, native glyph halos, pink-to-cyan tab/activity accents and subtle editor gradient |
+| SynthWave ’84 — Neon Dreams | `synthwave84-neon` | Screenshot-inspired dark panels, stepped pink frames, cyan active tabs and yellow Oxanium headings |
 | Atelier Dark | `atelier-dark` | Neutral graphite surfaces, mint accents, crisp white text and distinct semantic syntax |
 | Atelier Light | `atelier-light` | Soft-white surfaces, deep sage-green accents, deep ink text and a complete light terminal palette |
 | Phosphor | `phosphor` | Original charcoal and soft green |
@@ -232,13 +232,23 @@ Custom variants can disable artwork and brush icons independently.
 
 ### SynthWave ’84
 
-SynthWave adapts Robb Owen's original purple/pink/cyan palette. **Neon Dreams**
-adds static native glyph halos and gradient accents. Faint source colours and
-the pink neon text are lifted to remain readable over selections and the editor
-gradient. It approximates the original VS Code effects rather than reproducing
-its renderer pixel for pixel.
-See [source/adaptation notes](../themes/syntax/README.md) and [licensing](licensing.md).
-Both palettes can also be selected independently for syntax.
+SynthWave ’84 retains Robb Owen's original purple/pink/cyan palette.
+**Neon Dreams** uses dark charcoal-blue canvases, smoky violet panels, stepped
+pink frames with static edge lighting, cyan active tabs and controls, and yellow
+Oxanium headings. Compact metadata uses the existing monospace face. Body text,
+source and terminals retain their normal fonts.
+
+Select **Theme: SynthWave ’84 — Neon Dreams** or `--theme synthwave84-neon`.
+The existing background image and pane-opacity controls let artwork show through
+headers and panels; the editor adds a darker backing for readable content.
+Menus retain distinct outlines. Decoration is static and needs no animation,
+image downloads or additional runtime.
+
+With **Follow UI theme**, Neon Dreams uses sharp SynthWave syntax without text
+halos. Select **Syntax theme: SynthWave ’84 — Neon Dreams** independently to enable
+the optional glowing code. Both syntax choices keep their detailed scope rules
+and readability adjustments. See [source/adaptation notes](../themes/syntax/README.md)
+and [licensing](licensing.md).
 
 ## Terminal colors
 

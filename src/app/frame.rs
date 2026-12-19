@@ -27,13 +27,7 @@ impl EditorApp {
         let button = if minimal {
             egui::Button::new(atom)
         } else {
-            egui::Button::new((
-                atom,
-                RichText::new("RODE")
-                    .strong()
-                    .size(15.)
-                    .color(palette.heading_color()),
-            ))
+            egui::Button::new((atom, palette.title("RODE").size(15.)))
         };
         let output = ui
             .add_enabled_ui(!self.foreign_modal(ctx), |ui| {

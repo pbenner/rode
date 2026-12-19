@@ -24,6 +24,7 @@ from ui_harness import (
 
 HTML = r"""<!doctype html><meta charset="utf-8"><title>RODE HTML fixture</title>
 <link rel="stylesheet" href="assets/style.css">
+<div aria-hidden="true" style="position:fixed;right:20px;top:20px;width:40px;height:40px;background:rgb(224,48,176)"></div>
 <button id="action">Change color</button><input id="entry" aria-label="Entry">
 <textarea aria-label="Multiline entry" style="position:absolute;left:240px;top:75px;width:200px;height:60px"></textarea>
 <span style="position:fixed;left:650px;top:20px;user-select:text">Selectable text</span>
@@ -92,6 +93,20 @@ def cursor_feedback(ui):
         ui.layout(
             lambda state: state.get("cursor") == cursor, "HTML cursor did not become " + cursor
         )
+
+
+def document_marker(pixels, details=False):
+    # Main and details pages can both be green after interactive/history
+    # navigation. Require their distinct rendered markers, not just a URL or
+    # shared background, before the next action. Tolerate JPEG edge rounding.
+    return (
+        sum(
+            count
+            for (r, g, b), count in pixels.colors().items()
+            if (r > 210 and 175 < g < 210 and b < 80 if details else r > 190 and g < 90 and b > 140)
+        )
+        > 500
+    )
 
 
 def click_page(ui, x, y, button=1):
@@ -258,6 +273,7 @@ def run():
         (project / "details.html").write_text(
             """<!doctype html><style>.katex {font-size:30px}</style>
 <body style="background:rgb(24,134,54)">Local details page
+<div aria-hidden="true" style="position:fixed;right:20px;top:20px;width:40px;height:40px;background:rgb(240,192,48)"></div>
 <span class="katex" id="owned-math">Already rendered math</span>
 <script>new MutationObserver(()=>{
     if(getComputedStyle(document.querySelector('#owned-math')).fontSize!=='30px')
@@ -340,17 +356,32 @@ def run():
             ui.wait_pixels(
                 "document-math.png",
                 "html-preview",
-                lambda p: background(p, True),
+                lambda p: document_marker(p, True) and background(p, True),
                 "The HTML fallback overrode the document's own math styles",
             )
             ui.click("html-back")
             ui.control("html-location:" + hashlib.sha256(b"/index.HTML").hexdigest())
+            ui.wait_pixels(
+                "back.png",
+                "html-preview",
+                document_marker,
+                "Back did not render the original document",
+            )
             ui.click("html-forward")
             ui.control("html-location:" + hashlib.sha256(b"/details.html").hexdigest())
+            ui.wait_pixels(
+                "forward.png",
+                "html-preview",
+                lambda p: document_marker(p, True) and background(p, True),
+                "Forward did not render the details document",
+            )
             ui.click("html-home")
             ui.control("html-location:" + hashlib.sha256(b"/index.HTML").hexdigest())
             ui.wait_pixels(
-                "home.png", "html-preview", background, "Home did not reload the original document"
+                "home.png",
+                "html-preview",
+                lambda p: document_marker(p) and background(p),
+                "Home did not reload the original document",
             )
             click_page(ui, 70, 280)
             ui.control("html-external")

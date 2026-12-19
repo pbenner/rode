@@ -63,10 +63,17 @@ Monospace text uses the unmodified JetBrains Mono Regular face from the official
 [2.304 release](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304),
 by the JetBrains Mono Project Authors. Its archive and extracted files are also
 SHA-256 pinned in `assets/fonts/manifest.json`; `assets/fonts/JetBrainsMono-OFL.txt`
-retains its complete SIL Open Font License 1.1 and copyright notice. Both font
+retains its complete SIL Open Font License 1.1 and copyright notice. These font
 notices are embedded in `rode --theme-licenses` and collected for Debian packages.
 The original egui monospace and fallback fonts below remain available with their
 own terms.
+
+Display headings optionally use the unmodified Oxanium Medium face by the
+Oxanium Project Authors, from [the pinned upstream revision](https://github.com/googlefonts/oxanium/tree/a8f39e0c71186190027a093e9001459410192d1e).
+Its font and complete SIL Open Font License 1.1 notice are pinned in
+`assets/fonts/manifest.json`. `rode --theme-licenses` embeds the notice for the
+Debian collector. The Neon Dreams frame geometry is drawn natively from the
+user's visual references; their logos and character artwork are not bundled.
 
 `vendor/vt100` contains the MIT-licensed `vt100` 0.16.2 parser with RODE's
 character-set support patch. Its original license is retained beside the source;
@@ -151,9 +158,9 @@ This page records a technical source and notice review. Formal clearance of disp
 
 The SynthWave ’84 interface, terminal and syntax data adapt
 [Robb Owen’s original MIT-licensed theme](https://github.com/robb0wen/synthwave-vscode),
-pinned at `ecfa2fe1279f7233663fa3f98a96e6756000567b`. Native Neon Dreams
-decoration follows the original palette and CSS treatment, with no upstream
-extension code executed. The unchanged copyright/permission notice is embedded
+pinned at `ecfa2fe1279f7233663fa3f98a96e6756000567b`. The independent Neon Dreams syntax
+adapts the original text glow; its interface uses the dashboard-inspired native
+frames described above. No upstream extension code is executed. The unchanged copyright/permission notice is embedded
 in `rode --theme-licenses` and included in packaged third-party notices. See
 [the source and adaptation record](../themes/syntax/README.md).
 

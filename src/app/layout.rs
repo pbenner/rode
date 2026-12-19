@@ -243,19 +243,17 @@ pub(super) fn header(
     if ui.available_width() >= 500. {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(title)
-                    .size(palette.ui.unwrap_or_default().heading_size - 2.)
-                    .strong()
-                    .color(palette.heading_color()),
+                palette
+                    .title(title)
+                    .size(palette.ui.unwrap_or_default().heading_size - 2.),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), actions);
         });
     } else {
         ui.label(
-            RichText::new(title)
-                .size(palette.ui.unwrap_or_default().heading_size - 2.)
-                .strong()
-                .color(palette.heading_color()),
+            palette
+                .title(title)
+                .size(palette.ui.unwrap_or_default().heading_size - 2.),
         );
         ui.horizontal(|ui| {
             ui.with_layout(
@@ -273,10 +271,9 @@ pub(super) fn header(
 /// Heading for pages without toolbar actions.
 pub(super) fn heading(ui: &mut egui::Ui, title: &str, description: &str, palette: Palette) {
     ui.label(
-        RichText::new(title)
-            .size(palette.ui.unwrap_or_default().heading_size - 2.)
-            .strong()
-            .color(palette.heading_color()),
+        palette
+            .title(title)
+            .size(palette.ui.unwrap_or_default().heading_size - 2.),
     );
     subtitle(ui, description, palette);
     ui.add_space(8.);
@@ -349,10 +346,9 @@ pub(super) fn section<R>(
 ) -> R {
     let result = card(ui, palette, |ui| {
         ui.label(
-            RichText::new(title)
-                .size(palette.ui.unwrap_or_default().body_size + 1.)
-                .strong()
-                .color(palette.heading_color()),
+            palette
+                .title(title)
+                .size(palette.ui.unwrap_or_default().body_size + 1.),
         );
         ui.add_space(4.);
         contents(ui)
@@ -367,7 +363,7 @@ pub(super) fn empty(ui: &mut egui::Ui, title: &str, description: &str, palette: 
     card(ui, palette, |ui| {
         ui.add_space(12.);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new(title).strong().color(palette.heading_color()));
+            ui.label(palette.title(title));
             subtitle(ui, description, palette);
         });
         ui.add_space(12.);
