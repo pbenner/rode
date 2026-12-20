@@ -41,6 +41,11 @@ pub(in crate::app) enum Job {
         token: u64,
         path: String,
     },
+    AgentVisualization {
+        token: u64,
+        path: String,
+        network: bool,
+    },
     List(String, u64),
     Explorer(explorer::Change),
     Open(String),

@@ -333,7 +333,7 @@ mod tests {
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     view.find(ctx, false);
-                    view.canvas(ui, 1, false);
+                    view.canvas(ui, 1, false, false);
                 });
             },
         );

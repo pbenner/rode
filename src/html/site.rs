@@ -21,6 +21,18 @@ impl Site {
         let root = project
             .map(PathBuf::from)
             .filter(|root| path.starts_with(root))
+            // Explicitly opening an HTML document in a hidden output directory
+            // admits its ordinary sibling assets, with that narrower boundary.
+            .filter(|root| {
+                path.parent()
+                    .unwrap()
+                    .strip_prefix(root)
+                    .is_ok_and(|relative| {
+                        !relative
+                            .components()
+                            .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+                    })
+            })
             .unwrap_or_else(|| path.parent().unwrap().to_path_buf());
         let mut token = [0; 24];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut token)?;

@@ -204,19 +204,25 @@ mod tests {
                         "![Cost $x$ and \\(y\\)](plot.png)",
                     ),
                 ] {
-                    let layout = layout_with_images(
+                    let layout = layout_with_previews(
                         ui,
                         source,
                         theme::Palette::default(),
                         Some(&mut images),
+                        None,
                     );
                     assert_eq!(layout.copy(0..usize::MAX), expected);
                     assert_eq!(layout.pictures.len(), 1);
                     assert!(layout.formulas.is_empty());
                 }
                 let source = "```markdown\n![Example](never-read.png)\n```";
-                let layout =
-                    layout_with_images(ui, source, theme::Palette::default(), Some(&mut images));
+                let layout = layout_with_previews(
+                    ui,
+                    source,
+                    theme::Palette::default(),
+                    Some(&mut images),
+                    None,
+                );
                 assert!(layout.pictures.is_empty());
                 assert_eq!(layout.copy(0..usize::MAX), "![Example](never-read.png)");
             });
@@ -241,20 +247,22 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         images.begin("/project");
-                        let layout = layout_with_images(
+                        let layout = layout_with_previews(
                             ui,
                             source,
                             theme::Palette::default(),
                             Some(&mut images),
+                            None,
                         );
                         assert_eq!(layout.copy(0..usize::MAX), expected);
                         assert_eq!(layout.pictures.len(), 2);
-                        let output = crate::app::agents::render_message_images(
+                        let output = crate::app::agents::render_message_previews(
                             ui,
                             source,
                             theme::Palette::default(),
                             true,
                             Some(&mut images),
+                            None,
                         );
                         for picture in &layout.pictures {
                             let rect = picture.rect(&output);

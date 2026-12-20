@@ -5,16 +5,18 @@ use eframe::egui::{self, FontId, Stroke, TextFormat, text::LayoutJob};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::{ops::Range, sync::Arc};
 
-mod formulas;
+mod content;
 mod pictures;
 mod tables;
+mod visualizations;
 
-/// One selectable buffer with native formula and image artwork at stable character positions.
+/// One selectable buffer with formula, image and browser artwork at stable positions.
 pub(super) struct MessageLayout {
     pub job: LayoutJob,
     formulas: Vec<PlacedFormula>,
     tables: Vec<tables::Table>,
     pictures: Vec<pictures::Picture>,
+    visualizations: Vec<visualizations::Placed>,
 }
 
 struct PlacedFormula {
@@ -46,6 +48,7 @@ impl MessageLayout {
         let mut out = String::new();
         let mut formulas = self.formulas.iter().peekable();
         let mut pictures = self.pictures.iter().peekable();
+        let mut visualizations = self.visualizations.iter().peekable();
         for (i, ch) in self.job.text.chars().enumerate().take(range.end) {
             if formulas
                 .peek()
@@ -62,6 +65,14 @@ impl MessageLayout {
                 let picture = pictures.next().unwrap();
                 if i >= range.start {
                     out.push_str(&picture.source);
+                }
+            } else if visualizations
+                .peek()
+                .is_some_and(|item| item.character == i)
+            {
+                let item = visualizations.next().unwrap();
+                if i >= range.start {
+                    out.push_str(&item.source);
                 }
             } else if i >= range.start {
                 out.push(ch);
@@ -108,10 +119,19 @@ impl MessageLayout {
         &self,
         ui: &mut egui::Ui,
         output: &egui::text_edit::TextEditOutput,
-        images: &mut super::images::State,
+        palette: theme::Palette,
+        images: Option<&mut super::images::State>,
+        visualizations: Option<&mut super::visualizations::State>,
     ) {
-        for picture in &self.pictures {
-            picture.interact(ui, output, images);
+        if let Some(images) = images {
+            for picture in &self.pictures {
+                picture.interact(ui, output, images);
+            }
+        }
+        if let Some(visualizations) = visualizations {
+            for item in &self.visualizations {
+                item.interact(ui, output, palette, visualizations);
+            }
         }
     }
 }
@@ -145,6 +165,7 @@ struct Layout {
     characters: usize,
     formulas: Vec<PlacedFormula>,
     pictures: Vec<pictures::Picture>,
+    visualizations: Vec<visualizations::Placed>,
 }
 
 impl Layout {
@@ -193,7 +214,7 @@ impl Layout {
         self.characters - 1
     }
 
-    fn formula(&mut self, ui: &egui::Ui, formula: &formulas::Formula) {
+    fn formula(&mut self, ui: &egui::Ui, formula: &content::Formula) {
         let width = ui
             .available_width()
             .min(ui.clip_rect().right() - ui.next_widget_position().x)
@@ -237,14 +258,15 @@ impl Layout {
 /// including nested emphasis, lists, tables, links and inline/fenced code.
 #[cfg(test)]
 pub(super) fn layout(ui: &egui::Ui, text: &str, palette: theme::Palette) -> MessageLayout {
-    layout_with_images(ui, text, palette, None)
+    layout_with_previews(ui, text, palette, None, None)
 }
 
-pub(super) fn layout_with_images(
+pub(super) fn layout_with_previews(
     ui: &egui::Ui,
     text: &str,
     palette: theme::Palette,
     mut images: Option<&mut super::images::State>,
+    mut visualizations: Option<&mut super::visualizations::State>,
 ) -> MessageLayout {
     let body = egui::TextStyle::Body.resolve(ui.style());
     let mut out = Layout {
@@ -265,10 +287,11 @@ pub(super) fn layout_with_images(
         characters: 0,
         formulas: vec![],
         pictures: vec![],
+        visualizations: vec![],
     };
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
-    let prepared = formulas::prepare(text, options);
+    let prepared = content::prepare(text, options);
     let mut events = Parser::new_ext(&prepared.text, options).into_offset_iter();
     while let Some((event, mut range)) = events.next() {
         match event {
@@ -442,6 +465,14 @@ pub(super) fn layout_with_images(
                 }
             }
             Event::Code(code) => {
+                if let Some(reference) = prepared.visualizations.get(&range.start) {
+                    if let Some(state) = visualizations.as_deref_mut() {
+                        out.visualization(ui, state, reference);
+                    } else {
+                        out.append(&reference.source);
+                    }
+                    continue;
+                }
                 if let Some(formula) = prepared
                     .offsets
                     .get(&range.start)
@@ -475,6 +506,7 @@ pub(super) fn layout_with_images(
         formulas: out.formulas,
         tables: out.tables,
         pictures: out.pictures,
+        visualizations: out.visualizations,
     }
 }
 

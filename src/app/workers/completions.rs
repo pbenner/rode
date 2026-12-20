@@ -43,7 +43,10 @@ impl EditorApp {
                 return;
             }
             Job::BrowseFiles { .. } => self.file_browser.loading = false,
-            Job::AgentAttachment { .. } | Job::AgentImage { .. } | Job::ExportImage(_) => {}
+            Job::AgentAttachment { .. }
+            | Job::AgentImage { .. }
+            | Job::AgentVisualization { .. }
+            | Job::ExportImage(_) => {}
             Job::Prepare { .. } | Job::StandaloneFile { .. } => {}
             Job::Browse { .. } => self.project_picker.loading = false,
             Job::List(path, _) => {
@@ -107,6 +110,10 @@ impl EditorApp {
                         error
                     };
                     self.abort_lifecycle(error, ctx);
+                } else if let Job::AgentVisualization { token, path, .. } = job {
+                    self.agents
+                        .visualizations
+                        .complete(token, &path, Err(error));
                 } else if let Job::AgentImage { token, path } = job {
                     self.agents.images.complete(token, &path, Err(error), ctx);
                 } else if let Job::AgentAttachment { token, .. } = job {
@@ -123,6 +130,28 @@ impl EditorApp {
                 }
             }
             Ok(response) => match job {
+                Job::AgentVisualization {
+                    token,
+                    path,
+                    network,
+                } => {
+                    if self.agents.visualizations.pending(token, &path) {
+                        let directory = PathBuf::from(&response.path)
+                            .parent()
+                            .map(|path| path.to_string_lossy().into_owned());
+                        let result = self
+                            .html_renderer(
+                                response.text,
+                                &response.path,
+                                directory.as_deref(),
+                                true,
+                                network,
+                                ctx,
+                            )
+                            .map_err(|error| format!("{error:#}"));
+                        self.agents.visualizations.complete(token, &path, result);
+                    }
+                }
                 Job::AgentImage { token, path } => {
                     self.agents.images.complete(
                         token,

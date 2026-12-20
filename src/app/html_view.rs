@@ -47,6 +47,51 @@ impl Default for View {
     }
 }
 impl View {
+    pub(in crate::app) fn embedded(renderer: html::Renderer) -> Self {
+        Self {
+            renderer: Some(renderer),
+            ..Default::default()
+        }
+    }
+    pub(in crate::app) fn visible(&self, visible: bool) {
+        if let Some(renderer) = &self.renderer {
+            renderer.visible(visible);
+            if !visible {
+                renderer.hover(None);
+            }
+        }
+    }
+    pub(in crate::app) fn ready(&self) -> bool {
+        self.renderer.as_ref().is_some_and(|renderer| {
+            let state = renderer.state();
+            state.loaded && state.error.is_none() && self.texture.is_some()
+        })
+    }
+    fn resource_problems(&self) -> Vec<String> {
+        let Some(renderer) = &self.renderer else {
+            return vec![];
+        };
+        let state = renderer.state();
+        let mut problems: Vec<_> = state.problems.iter().cloned().collect();
+        if state.blocked > 0 {
+            problems.insert(
+                0,
+                format!("{} resources blocked by preview policy", state.blocked),
+            );
+        }
+        problems
+    }
+    pub(in crate::app) fn resource_problems_ui(&self, ui: &mut egui::Ui) {
+        let problems = self.resource_problems();
+        if !problems.is_empty() {
+            ui.collapsing("Some resources could not be loaded", |ui| {
+                for problem in problems {
+                    ui.label(problem);
+                }
+            });
+            ui_probe::button(ui, "html-resource-error", &ui.response());
+        }
+    }
     pub fn invalidate(&mut self) {
         self.renderer = None;
         self.texture = None;
@@ -100,7 +145,13 @@ impl View {
         self.enqueue("Runtime.evaluate",json!({"expression":format!("document.activeElement?.blur();window.find({query},false,{backwards},true,false,false,false)"),"returnByValue":true}));
         self.focus_preview = true;
     }
-    fn canvas(&mut self, ui: &mut egui::Ui, id: u64, focus: bool) {
+    pub(in crate::app) fn canvas(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: u64,
+        focus: bool,
+        capture_scroll: bool,
+    ) {
         let ctx = ui.ctx().clone();
         let rect = ui.available_rect_before_wrap();
         if !rect.is_positive() {
@@ -192,6 +243,14 @@ impl View {
             }
         });
         self.flush(&ctx);
+        if capture_scroll && response.hovered() {
+            // The embedded browser consumed this wheel input. Leave the outer
+            // transcript stationary while interacting with a plot or document.
+            ctx.input_mut(|input| {
+                input.smooth_scroll_delta = egui::Vec2::ZERO;
+                input.raw_scroll_delta = egui::Vec2::ZERO;
+            });
+        }
     }
 }
 impl EditorApp {
@@ -222,6 +281,12 @@ impl EditorApp {
     /// Pause hidden pages without discarding interactive state. Policy changes,
     /// disconnects and vault locking instead drop their captured reader entirely.
     pub(super) fn html_tick(&mut self) {
+        if !self.feature(crate::extensions::Feature::Html) {
+            self.agents.visualizations.clear();
+        }
+        if !self.panel_visible(Panel::Agent) {
+            self.agents.visualizations.pause();
+        }
         let selected = self.documents.selected_ids();
         for doc in self.documents.iter_mut() {
             let id = doc.id;
@@ -390,33 +455,10 @@ impl EditorApp {
         let scripts = view.scripts;
         let network = view.network;
         if start {
-            let work = self.capture_work(execution::Scope::Project, ctx);
-            let root = self.workspace.as_ref().map(|w| w.root.as_str());
-            let doc = self.documents.active().unwrap();
-            match html::Site::new(doc.text.clone(), &path, root) {
-                Ok(site) => {
-                    let boundary = site.root.clone();
-                    let read: html::ReadAsset = Arc::new(move |path| {
-                        use anyhow::Context as _;
-                        use base64::Engine as _;
-                        let response = work
-                            .target
-                            .request(&Request::ReadBinary { path: path.into() })?;
-                        html::Site::validate_asset(
-                            &boundary,
-                            std::path::Path::new(&response.path),
-                        )?;
-                        Ok(base64::engine::general_purpose::STANDARD
-                            .decode(response.binary.context("HTML resource omitted its bytes")?)?)
-                    });
-                    let renderer = html::Renderer::start(
-                        site,
-                        read,
-                        scripts,
-                        network,
-                        self.image_budget.clone(),
-                        ctx.clone(),
-                    );
+            let root = self.workspace.as_ref().map(|w| w.root.clone());
+            let source = self.documents.active().unwrap().text.clone();
+            match self.html_renderer(source, &path, root.as_deref(), scripts, network, ctx) {
+                Ok(renderer) => {
                     self.documents
                         .active_mut()
                         .unwrap()
@@ -441,20 +483,6 @@ impl EditorApp {
             if let Ok(location) = url::Url::parse(&state.location) {
                 ui_probe::value(ui, "html-location", &ui.response(), location.path());
             }
-            if state.blocked > 0 {
-                ui.weak(format!(
-                    "{} resources blocked by preview policy",
-                    state.blocked
-                ));
-            }
-            if !state.problems.is_empty() {
-                ui.collapsing("Some HTML resources could not be loaded", |ui| {
-                    for problem in &state.problems {
-                        ui.label(problem);
-                    }
-                });
-                ui_probe::button(ui, "html-resource-error", &ui.response());
-            }
             if let Some(link) = &state.external {
                 let open = keyboard::button(ui, "Open link in browser");
                 ui_probe::button(ui, "html-external", &open);
@@ -463,10 +491,47 @@ impl EditorApp {
                 }
             }
         }
-        view.canvas(ui, id, focus);
+        view.resource_problems_ui(ui);
+        view.canvas(ui, id, focus, false);
         if maximize {
             self.toggle_pdf_fullscreen_in(ctx.viewport_id(), ctx);
         }
         true
+    }
+
+    /// Share the captured host reader, asset boundary and browser policy between
+    /// document tabs and conversation-owned visualizations.
+    pub(super) fn html_renderer(
+        &mut self,
+        source: String,
+        path: &str,
+        root: Option<&str>,
+        scripts: bool,
+        network: bool,
+        ctx: &egui::Context,
+    ) -> anyhow::Result<html::Renderer> {
+        let site = html::Site::new(source, path, root)?;
+        let boundary = site.root.clone();
+        let work = self.capture_work(execution::Scope::Project, ctx);
+        let read: html::ReadAsset = Arc::new(move |path| {
+            use anyhow::Context as _;
+            use base64::Engine as _;
+            // Retain the captured work owner, including its encrypted-mount lease.
+            let _lifetime = &work;
+            let response = work
+                .target
+                .request(&Request::ReadBinary { path: path.into() })?;
+            html::Site::validate_asset(&boundary, std::path::Path::new(&response.path))?;
+            Ok(base64::engine::general_purpose::STANDARD
+                .decode(response.binary.context("HTML resource omitted its bytes")?)?)
+        });
+        Ok(html::Renderer::start(
+            site,
+            read,
+            scripts,
+            network,
+            self.image_budget.clone(),
+            ctx.clone(),
+        ))
     }
 }

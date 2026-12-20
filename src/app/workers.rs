@@ -112,6 +112,11 @@ impl EditorApp {
                     || (self.workspace.is_none() && self.workspace.preparing())))
         {
             match &job {
+                Job::AgentVisualization { token, path, .. } => self.agents.visualizations.complete(
+                    *token,
+                    path,
+                    Err("Wait for the project environment to be ready.".into()),
+                ),
                 Job::AgentImage { token, path } => self.agents.images.complete(
                     *token,
                     path,

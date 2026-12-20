@@ -233,6 +233,10 @@ impl Browser {
         Ok(())
     }
     fn start_frames(&mut self) -> Result<()> {
+        // Navigation or an early viewport resize may leave the previous capture
+        // active without producing frames. Restart it instead of issuing a second
+        // start that Chromium rejects as already active.
+        self.send("Page.stopScreencast", json!({}))?;
         self.send("Page.startScreencast",json!({"format":"jpeg","quality":90,"maxWidth":4096,"maxHeight":4096,"everyNthFrame":1}))?;
         Ok(())
     }

@@ -32,7 +32,7 @@ pub(super) fn show(
     busy: bool,
     keep_completed: bool,
     palette: theme::Palette,
-    images: &mut images::State,
+    (images, visualizations): (&mut images::State, &mut visualizations::State),
 ) {
     let mut index = 0;
     while let Some(message) = messages.get(index) {
@@ -51,13 +51,13 @@ pub(super) fn show(
             .id_salt(("completed-activity", &message.id))
             .show(ui, |ui| {
                 for message in messages.range(first..index) {
-                    show_message(ui, message, palette, images);
+                    show_message(ui, message, palette, images, visualizations);
                 }
             });
             ui_probe::button(ui, "agent-completed-activity", &header.header_response);
             ui.add_space(5.);
         } else {
-            show_message(ui, message, palette, images);
+            show_message(ui, message, palette, images, visualizations);
             index += 1;
         }
     }
@@ -71,8 +71,10 @@ fn show_message(
     message: &Message,
     palette: theme::Palette,
     images: &mut images::State,
+    visualizations: &mut visualizations::State,
 ) {
     images.message(&message.id);
+    visualizations.message(&message.id);
     ui.push_id(&message.id, |ui| {
         if message.role == Role::Tool {
             crate::keyboard::CollapsingHeader::new(
@@ -127,12 +129,13 @@ fn show_message(
                             }
                         })
                         .inner;
-                    let output = render_message_images(
+                    let output = render_message_previews(
                         ui,
                         &message.text,
                         palette,
                         copy,
                         (message.role == Role::Assistant).then_some(images),
+                        (message.role == Role::Assistant).then_some(&mut *visualizations),
                     );
                     if message.role == Role::Assistant && message.text.len() <= 64 * 1024 {
                         ui_probe::value(ui, "agent-response", &output.response, &message.text);
@@ -140,6 +143,7 @@ fn show_message(
                 });
         }
     });
+    visualizations.finish_message();
     ui.add_space(5.);
 }
 
@@ -186,7 +190,10 @@ mod tests {
                             true,
                             keep,
                             theme::Theme::phosphor().palette,
-                            &mut images::State::default(),
+                            (
+                                &mut images::State::default(),
+                                &mut visualizations::State::default(),
+                            ),
                         );
                     });
                 },

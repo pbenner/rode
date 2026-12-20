@@ -19,7 +19,8 @@ pub(super) struct Facts<'a> {
 #[derive(Default)]
 pub(super) struct Actions {
     pub images: Vec<(u64, String)>,
-    pub open_image: Option<String>,
+    pub visualizations: Vec<(u64, String, bool)>,
+    pub open_file: Option<String>,
     pub model_servers: bool,
     pub undo: bool,
     pub save: bool,
@@ -82,6 +83,11 @@ impl Agents {
         } = facts;
         let mode = environment.plan.label();
         self.images.begin(&environment.plan.root);
+        self.visualizations.begin(
+            &environment.plan.root,
+            &self.chat.messages,
+            !offline && !modal,
+        );
         // The chat can be detached from the main project banner. Keep the
         // applied grants and fallback reason reachable in that window too.
         let mode_detail = mode_detail(environment);
@@ -90,9 +96,11 @@ impl Agents {
         // chat controls against the visible panel rather than that stale width.
         let rect = rect.intersect(ui.clip_rect());
         if !rect.is_positive() {
+            self.visualizations.pause();
             return None;
         }
         if self.authentication.open {
+            self.visualizations.pause();
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                 if modal {
                     ui.disable();
@@ -359,7 +367,7 @@ impl Agents {
                 });
             }
             let transcript_height = ui.available_height().max(1.);
-            egui::ScrollArea::vertical().id_salt("agent-transcript").stick_to_bottom(true).auto_shrink([false,false]).max_height(transcript_height).show(ui,|ui| {
+            let transcript = egui::ScrollArea::vertical().id_salt("agent-transcript").stick_to_bottom(true).auto_shrink([false,false]).max_height(transcript_height).show(ui,|ui| {
                 let setup = runtime_kind.filter(|_| runtime_available != Some(true) || agents.runtime.installing());
                 if let Some(kind) = setup {
                     let height = if agents.chat.messages.is_empty() { transcript_height } else { 0. };
@@ -376,8 +384,12 @@ impl Agents {
                     else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Sign-in options are in Settings if needed. Model, effort and permission choices come from Claude.").wrap()); }
                     else { ui.add(egui::Label::new("Install and authenticate your agent on this host before sending a message.").wrap()); }
                 }
-                transcript::show(ui, &agents.chat.messages, agents.chat.busy, agents.show_completed_tools, palette, &mut agents.images);
+                transcript::show(ui, &agents.chat.messages, agents.chat.busy, agents.show_completed_tools, palette, (&mut agents.images, &mut agents.visualizations));
             });
+            let mut gutter = transcript.inner_rect;
+            gutter.min.x = (gutter.max.x - 4.).max(gutter.min.x);
+            let scroll = ui.interact(gutter, ui.id().with("agent-transcript-scroll"), Sense::hover());
+            ui_probe::button(ui, "agent-transcript-scroll", &scroll);
         });
         if queue_rect.is_positive() {
             ui.scope_builder(egui::UiBuilder::new().max_rect(queue_rect), |ui| {
@@ -589,7 +601,12 @@ impl Agents {
             } else {
                 agents.images.requests()
             },
-            open_image: agents.images.open.take(),
+            visualizations: agents.visualizations.requests(),
+            open_file: agents
+                .images
+                .open
+                .take()
+                .or_else(|| agents.visualizations.open.take()),
             model_servers: manage_models,
             undo: undo_last,
             save,

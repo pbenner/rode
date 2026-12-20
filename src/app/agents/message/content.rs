@@ -1,4 +1,4 @@
-//! Protect TeX delimiters from Markdown escape processing, leaving code literal.
+//! Protect rich-output spans from Markdown processing, leaving code examples literal.
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::{
     collections::{HashMap, HashSet},
@@ -13,10 +13,10 @@ pub(super) struct Formula {
     pub display: bool,
 }
 
-/// Markdown rewritten with formula slots and their byte-offset identities.
+/// Markdown rewritten with artwork slots and their byte-offset identities.
 /// Recorded guards distinguish inserted separators from literal source text.
 pub(super) struct Prepared {
-    /// Rewritten Markdown containing synthetic code slots for recognized formulas.
+    /// Rewritten Markdown containing synthetic code slots for recognized artwork.
     pub text: String,
     /// Slot start byte offset in `text` mapped to its index in `formulas`.
     pub offsets: HashMap<usize, usize>,
@@ -24,17 +24,33 @@ pub(super) struct Prepared {
     pub guards: HashSet<usize>,
     /// Original expressions in slot order.
     pub formulas: Vec<Formula>,
+    /// Generated HTML references, keyed by their synthetic code-slot offset.
+    pub visualizations: HashMap<usize, Visualization>,
 }
 
-/// Replace recognized math with renderer slots while preserving code/link regions.
+pub(super) struct Visualization {
+    pub position: usize,
+    pub source: String,
+    pub path: String,
+}
+
+enum Kind {
+    Formula(bool),
+    Visualization(String),
+}
+
+const VISUALIZE: &str = "\u{e200}visualize\u{e202}";
+
+/// Replace recognized math and visualizations with slots, preserving code/link regions.
 /// Offsets and guards address UTF-8 bytes in the returned Markdown, not source character indices.
 pub(super) fn prepare(source: &str, options: Options) -> Prepared {
-    if !source.contains(['\\', '$']) {
+    if !source.contains(['\\', '$']) && !source.contains(VISUALIZE) {
         return Prepared {
             text: source.into(),
             offsets: HashMap::new(),
             guards: HashSet::new(),
             formulas: vec![],
+            visualizations: HashMap::new(),
         };
     }
     let mut protected = vec![];
@@ -46,11 +62,11 @@ pub(super) fn prepare(source: &str, options: Options) -> Prepared {
         match event {
             Event::InlineMath(math) => {
                 maths.insert(range.start, format!("${math}$"));
-                spans.push((range.clone(), false));
+                spans.push((range.clone(), Kind::Formula(false)));
             }
             Event::DisplayMath(math) => {
                 maths.insert(range.start, format!("$${math}$$"));
-                spans.push((range.clone(), true));
+                spans.push((range.clone(), Kind::Formula(true)));
             }
             Event::Start(Tag::BlockQuote(_)) => quotes.push(range),
             Event::Code(_)
@@ -92,21 +108,44 @@ pub(super) fn prepare(source: &str, options: Options) -> Prepared {
             Some(close @ (b')' | b']')) => {
                 let kind = usize::from(*close == b']');
                 if let Some(start) = openings[kind].take() {
-                    spans.push((start..i + 2, kind == 1));
+                    spans.push((start..i + 2, Kind::Formula(kind == 1)));
                 }
             }
             _ => {}
         }
         i += 2;
     }
+    // Parse the JSON before looking for the closing token: a quoted path may
+    // itself contain delimiter characters. Incomplete streamed tokens stay text.
+    #[derive(serde::Deserialize)]
+    struct Reference {
+        path: String,
+    }
+    for (start, _) in source.match_indices(VISUALIZE) {
+        let payload = start + VISUALIZE.len();
+        let mut json =
+            serde_json::Deserializer::from_str(&source[payload..]).into_iter::<Reference>();
+        if let Some(Ok(reference)) = json.next() {
+            let end = payload + json.byte_offset();
+            let tail = &source[end..];
+            let whitespace = tail.len() - tail.trim_start().len();
+            if tail[whitespace..].starts_with('\u{e201}') {
+                spans.push((
+                    start..end + whitespace + '\u{e201}'.len_utf8(),
+                    Kind::Visualization(reference.path),
+                ));
+            }
+        }
+    }
     spans.sort_by_key(|(range, _)| range.start);
     let mut text = String::with_capacity(source.len());
     let mut formulas = vec![];
+    let mut visualizations = HashMap::new();
     let mut offsets = HashMap::new();
     let mut guards = HashSet::new();
     let mut cursor = 0;
     let mut protected = protected.iter().peekable();
-    for (Range { start, end }, display) in spans {
+    for (Range { start, end }, kind) in spans {
         while protected.peek().is_some_and(|range| range.end <= start) {
             protected.next();
         }
@@ -120,19 +159,34 @@ pub(super) fn prepare(source: &str, options: Options) -> Prepared {
         text.push('\u{200b}');
         // Identify generated code slots by parser offsets, never by their content.
         // Literal agent text cannot spoof a slot, even if it contains the same marker.
-        offsets.insert(text.len(), formulas.len());
+        let offset = text.len();
         text.push_str("`\u{e000}`");
         guards.insert(text.len());
         text.push('\u{200b}');
-        formulas.push(Formula {
-            // Dollar math events already remove Markdown container prefixes.
-            // Apply the same treatment to bracket math before passing it to TeX.
-            source: maths.remove(&start).unwrap_or_else(|| {
-                let depth = quotes.iter().filter(|range| range.contains(&start)).count();
-                strip_quote_prefixes(&source[start..end], depth)
-            }),
-            display,
-        });
+        match kind {
+            Kind::Visualization(path) => {
+                visualizations.insert(
+                    offset,
+                    Visualization {
+                        position: start,
+                        source: source[start..end].into(),
+                        path,
+                    },
+                );
+            }
+            Kind::Formula(display) => {
+                offsets.insert(offset, formulas.len());
+                formulas.push(Formula {
+                    // Dollar math events already remove Markdown container prefixes.
+                    // Apply the same treatment to bracket math before passing it to TeX.
+                    source: maths.remove(&start).unwrap_or_else(|| {
+                        let depth = quotes.iter().filter(|range| range.contains(&start)).count();
+                        strip_quote_prefixes(&source[start..end], depth)
+                    }),
+                    display,
+                });
+            }
+        }
         cursor = end;
     }
     text.push_str(&source[cursor..]);
@@ -141,6 +195,7 @@ pub(super) fn prepare(source: &str, options: Options) -> Prepared {
         offsets,
         guards,
         formulas,
+        visualizations,
     }
 }
 
@@ -168,6 +223,38 @@ fn strip_quote_prefixes(source: &str, depth: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visualizations_preserve_json_paths_and_only_replace_complete_prose_markers() {
+        let marker = format!(
+            "{VISUALIZE}{}\u{e201}",
+            serde_json::json!({"path":".visualizations/springs λ #1%_x.html"})
+        );
+        let source = format!(
+            "Before $x$. {marker} After.\n\n`{marker}`\n\n```text\n{marker}\n```\n\n    {marker}\n"
+        );
+        let prepared = prepare(&source, Options::empty());
+        assert_eq!(prepared.visualizations.len(), 1);
+        assert_eq!(prepared.formulas.len(), 1);
+        let reference = prepared.visualizations.values().next().unwrap();
+        assert_eq!(reference.path, ".visualizations/springs λ #1%_x.html");
+        assert_eq!(reference.source, marker);
+        for end in marker.char_indices().map(|(i, _)| i) {
+            let incomplete = &marker[..end];
+            let prepared = prepare(incomplete, Options::empty());
+            assert!(prepared.visualizations.is_empty());
+            assert_eq!(prepared.text, incomplete);
+        }
+        for malformed in [
+            format!("{VISUALIZE}{{bad}}\u{e201}"),
+            format!("{VISUALIZE}{{\"path\":3}}\u{e201}"),
+            format!("{VISUALIZE}{{\"path\":\"a.html\"}}trailing\u{e201}"),
+        ] {
+            let prepared = prepare(&malformed, Options::empty());
+            assert!(prepared.visualizations.is_empty());
+            assert_eq!(prepared.text, malformed);
+        }
+    }
 
     #[test]
     fn recognises_both_delimiter_styles_without_consuming_code_or_links() {

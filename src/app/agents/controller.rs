@@ -102,6 +102,7 @@ impl Agents {
     /// Invalidate discovery/queue state and disconnect the current controller after project settings change.
     pub(super) fn stop_project(&mut self) {
         self.images.clear();
+        self.visualizations.clear();
         self.catalog = None;
         self.queue.clear();
         self.runtime.reset();

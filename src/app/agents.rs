@@ -35,6 +35,7 @@ mod runtime;
 mod splitter;
 mod transcript;
 mod view;
+mod visualizations;
 
 /// Window-owned chat presentation, host-keyed configuration and disposable backend views.
 /// Only bounded settings enter preferences; live transcripts and queued attachments
@@ -52,6 +53,7 @@ pub(super) struct Agents {
     queue: queue::Queue,
     pub(super) files: attachments::State,
     pub(super) images: images::State,
+    pub(super) visualizations: visualizations::State,
     clipboard: clipboard::State,
     arguments: String,
     argument_error: String,
@@ -110,6 +112,7 @@ impl Agents {
             queue: queue::Queue::default(),
             files: attachments::State::default(),
             images: images::State::default(),
+            visualizations: visualizations::State::default(),
             clipboard: Default::default(),
             arguments: "[]".into(),
             argument_error: String::new(),
@@ -240,6 +243,7 @@ impl Agents {
     /// while startup or lifetime work still requires acknowledgement.
     fn release_chat(&mut self) {
         self.images.clear();
+        self.visualizations.clear();
         self.flush_queue();
         self.composer.clear_history();
         self.prompt_reader = None;
@@ -410,6 +414,11 @@ impl EditorApp {
 
     /// Project immutable UI facts, render the agent owner, then apply cross-domain actions in order.
     pub(super) fn agent_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.agents.visualizations.enabled = self.feature(crate::extensions::Feature::Html);
+        self.agents.visualizations.network_allowed = self
+            .workspace
+            .as_ref()
+            .is_none_or(|w| !w.sandbox_options.enabled || w.sandbox_options.share_network);
         let model_servers = self.model_server_infos();
         let environment = self.agent_environment();
         let (root, host, _) = self.agent_location();
@@ -441,7 +450,18 @@ impl EditorApp {
                 ctx,
             );
         }
-        if let Some(path) = actions.open_image {
+        for (token, path, network) in actions.visualizations {
+            self.dispatch(
+                Request::Read { path: path.clone() },
+                Job::AgentVisualization {
+                    token,
+                    path,
+                    network,
+                },
+                ctx,
+            );
+        }
+        if let Some(path) = actions.open_file {
             self.open_file(path, ctx);
         }
         if actions.model_servers {
@@ -544,17 +564,24 @@ fn render_message(
     palette: theme::Palette,
     copy_response: bool,
 ) -> egui::text_edit::TextEditOutput {
-    render_message_images(ui, text, palette, copy_response, None)
+    render_message_previews(ui, text, palette, copy_response, None, None)
 }
 
-fn render_message_images(
+fn render_message_previews(
     ui: &mut egui::Ui,
     text: &str,
     palette: theme::Palette,
     copy_response: bool,
     mut images: Option<&mut images::State>,
+    mut visualizations: Option<&mut visualizations::State>,
 ) -> egui::text_edit::TextEditOutput {
-    let layout = message::layout_with_images(ui, text, palette, images.as_deref_mut());
+    let layout = message::layout_with_previews(
+        ui,
+        text,
+        palette,
+        images.as_deref_mut(),
+        visualizations.as_deref_mut(),
+    );
     // A parent can request more width than the visible transcript, especially
     // during resizing. Wrap to the visible edge rather than that larger layout.
     let visible_width = ui
@@ -565,7 +592,15 @@ fn render_message_images(
     let viewport =
         egui::Rect::from_min_size(ui.next_widget_position(), egui::vec2(visible_width, 0.));
     let render = |ui: &mut egui::Ui| {
-        render_message_layout(ui, &layout, palette, copy_response, viewport, id, images)
+        render_message_layout(
+            ui,
+            &layout,
+            palette,
+            copy_response,
+            viewport,
+            id,
+            (images, visualizations),
+        )
     };
     if layout.has_tables() {
         egui::ScrollArea::horizontal()
@@ -587,7 +622,10 @@ fn render_message_layout(
     copy_response: bool,
     viewport: egui::Rect,
     id: egui::Id,
-    images: Option<&mut images::State>,
+    previews: (
+        Option<&mut images::State>,
+        Option<&mut visualizations::State>,
+    ),
 ) -> egui::text_edit::TextEditOutput {
     let job = &layout.job;
     let visible_width = viewport.width();
@@ -665,9 +703,7 @@ fn render_message_layout(
             ui.close();
         }
     });
-    if let Some(images) = images {
-        layout.interact(ui, &output, images);
-    }
+    layout.interact(ui, &output, palette, previews.0, previews.1);
     output
 }
 

@@ -33,6 +33,11 @@ URLs refer to the project host, including SSH projects. Click an image to open
 the full viewer; right-click to reload it or copy its path. Sandbox restrictions
 still apply, and external image URLs are not downloaded automatically.
 
+Interactive HTML visualizations returned by agents appear directly in the chat.
+Use **Reload** to reread the file or **Open** for the full HTML viewer. External
+scripts and styles require **Web resources** and the project's network permission.
+The HTML file and linked assets are read on the project host, including over SSH.
+
 Code examples keep their literal contents. Copy a
 selection or use **Copy response**. Completed successful tools collapse into
 **Completed activity**; expand a group to inspect it. Enable **Agent settings →

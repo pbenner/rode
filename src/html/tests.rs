@@ -327,6 +327,32 @@ fn explicitly_opened_hidden_html_keeps_its_source_without_exposing_hidden_siblin
 }
 
 #[test]
+fn hidden_visualization_folders_admit_sibling_assets_without_exposing_other_hidden_paths() {
+    let site = Site::new(
+        String::new(),
+        "/project/.visualizations/plot.html",
+        Some("/project"),
+    )
+    .unwrap();
+    assert_eq!(site.root, Path::new("/project/.visualizations"));
+    let css = format!("{}/style.css", site.origin);
+    assert_eq!(
+        site.resolve(&css).unwrap(),
+        Path::new("/project/.visualizations/style.css")
+    );
+    assert!(
+        Site::validate_asset(&site.root, Path::new("/project/.visualizations/style.css")).is_ok()
+    );
+    for path in ["/.env", "/%2e%2e%2fprivate.txt", "/.secret/hidden.js"] {
+        assert!(
+            site.resolve(&format!("{}{path}", site.origin)).is_err(),
+            "{path}"
+        );
+    }
+    assert!(Site::validate_asset(&site.root, Path::new("/project/.env")).is_err());
+}
+
+#[test]
 fn canonical_asset_replies_reject_hidden_aliases_and_sibling_projects() {
     let root = Path::new("/project");
     assert!(Site::validate_asset(root, Path::new("/project/assets/style.css")).is_ok());
