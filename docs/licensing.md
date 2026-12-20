@@ -68,6 +68,18 @@ notices are embedded in `rode --theme-licenses` and collected for Debian package
 The original egui monospace and fallback fonts below remain available with their
 own terms.
 
+Native text uses unmodified DejaVu Sans and Sans Mono as additional Unicode
+fallbacks from the official [2.37 release](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37).
+The archive and fonts are pinned in `assets/fonts/manifest.json`.
+`assets/fonts/DejaVu-LICENSE.txt` retains the complete upstream terms and notices;
+`rode --theme-licenses` embeds them for the Debian notice collector.
+
+Extended mathematical Unicode uses the unmodified full TTF from the official
+[Noto Sans Math 3.000 release](https://github.com/notofonts/math/releases/tag/NotoSansMath-v3.000).
+The archive and font are pinned in `assets/fonts/manifest.json`;
+`NotoSansMath-OFL.txt` retains the complete SIL Open Font License 1.1 notice.
+It is included in `rode --theme-licenses` and Debian dependency notices.
+
 Display headings optionally use the unmodified Oxanium Medium face by the
 Oxanium Project Authors, from [the pinned upstream revision](https://github.com/googlefonts/oxanium/tree/a8f39e0c71186190027a093e9001459410192d1e).
 Its font and complete SIL Open Font License 1.1 notice are pinned in

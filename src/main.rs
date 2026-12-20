@@ -184,6 +184,14 @@ fn main() -> eframe::Result {
             include_str!("../assets/fonts/Oxanium-OFL.txt")
         );
         print!(
+            "DejaVu fonts 2.37 — Unicode fallback faces (Sans and Sans Mono)\nUpstream: https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37\n\n{}\n",
+            include_str!("../assets/fonts/DejaVu-LICENSE.txt")
+        );
+        print!(
+            "Noto Sans Math 3.000 — The Noto Project Authors\nUpstream: https://github.com/notofonts/math/releases/tag/NotoSansMath-v3.000\n\n{}\n",
+            include_str!("../assets/fonts/NotoSansMath-OFL.txt")
+        );
+        print!(
             "KaTeX 0.19.1 — Khan Academy and other contributors (HTML math engine, extensions and fonts)\nUpstream: https://github.com/KaTeX/KaTeX/releases/tag/v0.19.1\n\n{}\n",
             include_str!("../assets/katex/LICENSE")
         );
