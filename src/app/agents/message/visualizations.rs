@@ -17,14 +17,15 @@ impl Layout {
         reference: &content::Visualization,
     ) {
         let target = state.target(&reference.path);
-        if let Ok(path) = &target {
-            state.reserve(path, reference.position);
-        }
+        let height = match &target {
+            Ok(path) => state.reserve(path, reference.position),
+            Err(_) => super::super::visualizations::DEFAULT_HEIGHT,
+        };
         let width = ui
             .available_width()
             .min(ui.clip_rect().right() - ui.next_widget_position().x)
             .max(1.);
-        let size = egui::vec2(width, 340.);
+        let size = egui::vec2(width, height);
         let block = self.table.is_none();
         if block {
             self.separate(2);

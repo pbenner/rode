@@ -85,7 +85,7 @@ impl Handle<'_> {
                 };
                 size = clamp(drag_start.unwrap_or(size) + delta);
             }
-            reset = response.double_clicked()
+            reset = crate::keyboard::double_clicked(&response, response.has_focus())
                 || response.has_focus()
                     && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Home));
             if reset {

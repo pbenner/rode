@@ -18,6 +18,7 @@ from ui_harness import (
     fixture_directory,
     fixture_environment,
     key,
+    mouse_button,
     stop_fixture_agents,
     window_geometry,
 )
@@ -85,6 +86,41 @@ def run(provider, executable):
                     direction="up",
                 )
                 ui.control(ready)
+                grip = control("agent-visualization-resize", str(path))
+                start = ui.control(grip, hovered=True)
+                end = (start[0], round(start[1] + 80 * ui.layout()["pixels_per_point"]))
+                ui.layout(
+                    lambda state: state.get("cursor") == "ResizeVertical",
+                    "The visualization grip had no resize cursor",
+                )
+                mouse_button(*start, 1, True)
+                try:
+                    ui.control(control("agent-visualization-resize-active", str(path)))
+                    ui.move_pointer(*end)
+                    ui.value("agent-visualization-height", f"{path}\n420")
+                    ui.layout(
+                        lambda state: (
+                            abs(
+                                next(
+                                    b["rect"][3] - b["rect"][1]
+                                    for b in state["buttons"]
+                                    if b["name"] == ready
+                                )
+                                - 420
+                            )
+                            < 2.0
+                        ),
+                        "Dragging did not resize the visualization's layout box",
+                    )
+                finally:
+                    mouse_button(*end, 1, False)
+                ui.press(grip, "Home")
+                ui.value("agent-visualization-height", f"{path}\n340")
+                ui.press(grip, "Down")
+                ui.value("agent-visualization-height", f"{path}\n360")
+                ui.click(control("agent-visualization-reload", str(path)))
+                ui.control(ready)
+                ui.value("agent-visualization-height", f"{path}\n360")
                 ui.wait_pixels(
                     "inline.png",
                     ready,
@@ -169,6 +205,7 @@ def run(provider, executable):
                 ui.control(ready)
                 ui.click("html-preview")
                 copied_count()
+                ui.value("agent-visualization-height", f"{path}\n360")
                 for width in (640, 1380):
                     ui.resize(width, 900)
                     ui.scroll_to_control(
@@ -177,6 +214,7 @@ def run(provider, executable):
                         direction="up",
                     )
                     ui.control(ready)
+                    ui.value("agent-visualization-height", f"{path}\n360")
                     ui.layout(
                         lambda state: (
                             next(b["rect"][2] for b in state["buttons"] if b["name"] == ready)
@@ -184,6 +222,9 @@ def run(provider, executable):
                         ),
                         "Inline visualization overflowed the chat",
                     )
+                ui.scroll_to_control(grip, over="agent-transcript-scroll")
+                click(*ui.control(grip, hovered=True), count=2)
+                ui.value("agent-visualization-height", f"{path}\n340")
                 failed = control("agent-visualization-error", str(missing))
                 ui.scroll_to_control(failed, over="agent-transcript-scroll")
                 shutil.copy2(path, missing)

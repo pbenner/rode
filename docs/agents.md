@@ -34,6 +34,7 @@ the full viewer; right-click to reload it or copy its path. Sandbox restrictions
 still apply, and external image URLs are not downloaded automatically.
 
 Interactive HTML visualizations returned by agents appear directly in the chat.
+Drag the grip along the bottom to adjust the height; double-click it to reset.
 Use **Reload** to reread the file or **Open** for the full HTML viewer. External
 scripts and styles require **Web resources** and the project's network permission.
 The HTML file and linked assets are read on the project host, including over SSH.

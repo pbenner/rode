@@ -4,6 +4,11 @@ use super::*;
 
 const RETAINED: usize = 4;
 const IN_FLIGHT: usize = 2;
+pub(super) const DEFAULT_HEIGHT: f32 = 340.;
+const MIN_HEIGHT: f32 = 180.;
+// Match the browser's maximum logical viewport dimension.
+const MAX_HEIGHT: f32 = 16384.;
+const GRIP_HEIGHT: f32 = 10.;
 
 enum Content {
     Empty,
@@ -16,6 +21,8 @@ struct Entry {
     network: bool,
     seen: u64,
     visible: u64,
+    height: f32,
+    drag_start: Option<f32>,
 }
 
 #[derive(Default)]
@@ -79,8 +86,8 @@ impl State {
             .to_string_lossy()
             .into())
     }
-    /// Keep a slot independent of its pixels and browser lifetime.
-    pub fn reserve(&mut self, path: &str, position: usize) {
+    /// Return the slot's preferred height, independent of browser reloads or eviction.
+    pub fn reserve(&mut self, path: &str, position: usize) -> f32 {
         let entry = self
             .entries
             .entry((self.message.clone(), position, path.into()))
@@ -89,8 +96,11 @@ impl State {
                 network: false,
                 seen: self.frame,
                 visible: 0,
+                height: DEFAULT_HEIGHT,
+                drag_start: None,
             });
         entry.seen = self.frame;
+        entry.height
     }
     pub fn pause(&self) {
         for entry in self.entries.values() {
@@ -199,22 +209,51 @@ impl State {
                 ui_probe::value(ui, "agent-visualization-network", &network, path);
                 if network.changed() { entry.content = Content::Empty; }
             });
-            if !self.enabled {
-                ui.label("Enable HTML previews in Extensions to view this visualization.");
-            } else {
-                match &mut entry.content {
-                    Content::Ready(view) => {
-                        view.visible(self.active && ui.is_enabled());
-                        view.resource_problems_ui(ui);
-                        view.canvas(ui, ui.id().value(), false, true);
-                        ready = view.ready();
+            let bounds = ui.available_rect_before_wrap();
+            let grip = egui::Rect::from_min_max(egui::pos2(bounds.left(), bounds.bottom() - GRIP_HEIGHT), bounds.max);
+            let content = egui::Rect::from_min_max(bounds.min, egui::pos2(bounds.right(), (grip.top() - 2.).max(bounds.top())));
+            let mut body = ui.new_child(egui::UiBuilder::new().max_rect(content).id_salt("visualization-content"));
+            body.set_clip_rect(body.clip_rect().intersect(content));
+            {
+                let ui = &mut body;
+                if !self.enabled {
+                    ui.label("Enable HTML previews in Extensions to view this visualization.");
+                } else {
+                    match &mut entry.content {
+                        Content::Ready(view) => {
+                            view.visible(self.active && ui.is_enabled());
+                            view.resource_problems_ui(ui);
+                            view.canvas(ui, ui.id().value(), false, true);
+                            ready = view.ready();
+                        }
+                        Content::Error(error) => { ui.colored_label(palette.error, error.as_str()); }
+                        _ => { ui.label("Loading visualization…"); }
                     }
-                    Content::Error(error) => { ui.colored_label(palette.error, error.as_str()); }
-                    _ => { ui.label("Loading visualization…"); }
                 }
             }
+            let resized = layout::resize::Handle {
+                rect: grip,
+                id: ui.id().with("visualization-height"),
+                label: "Resize visualization height",
+                edge: layout::resize::Edge::Bottom,
+                size: entry.height,
+                default: DEFAULT_HEIGHT,
+                range: MIN_HEIGHT..=MAX_HEIGHT,
+                enabled: self.active && ui.is_enabled(),
+            }.show(ui, &mut entry.drag_start);
+            ui_probe::value(ui, "agent-visualization-resize", &resized.response, path);
+            if resized.response.is_pointer_button_down_on() || resized.response.dragged() {
+                ui_probe::value(ui, "agent-visualization-resize-active", &resized.response, path);
+            }
+            if resized.response.changed() { entry.height = resized.size; }
         });
         ui_probe::value(ui, "agent-visualization", &frame.response, path);
+        ui_probe::value(
+            ui,
+            "agent-visualization-height",
+            &frame.response,
+            &format!("{path}\n{}", entry.height),
+        );
         if ready {
             ui_probe::value(ui, "agent-visualization-ready", &frame.response, path);
         }
