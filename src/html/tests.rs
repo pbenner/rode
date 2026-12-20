@@ -137,6 +137,110 @@ fn browser_renders_css_javascript_and_cleans_up_its_process() {
 
 #[test]
 #[ignore = "requires RODE_HTML_BROWSER pointing to Chromium"]
+fn browser_keeps_the_final_static_repaint_after_navigation() {
+    let context = egui::Context::default();
+    let (wake, ready) = mpsc::channel();
+    context.set_request_repaint_callback(move |_| {
+        let _ = wake.send(());
+    });
+    let document = |color: &str| {
+        format!(
+            "<body style='background:rgb(200,20,20)'><script>\
+         let frame=0;function paint(){{document.body.style.background=\
+         ++frame<6?'rgb(20,200,20)':'{color}';if(frame<6)requestAnimationFrame(paint)}}\
+         requestAnimationFrame(paint)</script>"
+        )
+    };
+    let site = Site::new(
+        document("rgb(20,20,200)"),
+        "/project/index.html",
+        Some("/project"),
+    )
+    .unwrap();
+    let origin = site.origin.clone();
+    let details = document("rgb(200,180,20)");
+    let read: ReadAsset = Arc::new(move |path| {
+        ensure!(
+            path == "/project/details.html",
+            "unexpected resource {path}"
+        );
+        Ok(details.as_bytes().to_vec())
+    });
+    let renderer = Renderer::start(
+        site,
+        read,
+        true,
+        false,
+        Arc::new(crate::images::Budget::default()),
+        context.clone(),
+    );
+    let await_page = |path: &str, yellow: bool, height: usize| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut resize = true;
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "No final painted frame for {path}"
+            );
+            let _ = context.run(egui::RawInput::default(), |_| {});
+            {
+                let mut state = renderer.state();
+                assert!(state.error.is_none(), "{:?}", state.error);
+                if state.loaded && state.location.ends_with(path) && resize {
+                    // The native toolbar can resize the canvas just after
+                    // navigation, when resource warnings disappear or return.
+                    drop(state);
+                    assert!(renderer.send(
+                        "Emulation.setDeviceMetricsOverride",
+                        json!({
+                            "width":1000,"height":height,"deviceScaleFactor":1,"mobile":false
+                        })
+                    ));
+                    resize = false;
+                    continue;
+                }
+                if state.loaded
+                    && state.location.ends_with(path)
+                    && state.frame.take().is_some_and(|frame| {
+                        if frame.pixels.size != [1000, height] {
+                            return false;
+                        }
+                        let pixels = &frame.pixels.pixels;
+                        let color = pixels[pixels.len() / 2];
+                        if yellow {
+                            color.r() > 150 && color.g() > 150 && color.b() < 60
+                        } else {
+                            color.r() < 60 && color.g() < 60 && color.b() > 150
+                        }
+                    })
+                {
+                    return;
+                }
+            }
+            ready
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("No final painted frame for {path}"));
+        }
+    };
+    await_page("/index.html", false, 700);
+    for _ in 0..4 {
+        // Moving between document tabs freezes and resumes the same browser.
+        // Its next navigation must still produce a fresh static frame.
+        renderer.visible(false);
+        renderer.visible(true);
+        await_page("/index.html", false, 700);
+        assert!(renderer.send(
+            "Page.navigate",
+            json!({"url":format!("{origin}/details.html")})
+        ));
+        await_page("/details.html", true, 660);
+        assert!(renderer.send("rode.home", json!({})));
+        await_page("/index.html", false, 700);
+    }
+}
+
+#[test]
+#[ignore = "requires RODE_HTML_BROWSER pointing to Chromium"]
 fn browser_typesets_offline_math_and_copies_latex_with_document_scripts_on_or_off() {
     fn copy(
         renderer: &Renderer,

@@ -431,8 +431,8 @@ def failure_output(logfile, limit=12000):
     large enough to hide the assertion. Every buffer and the final excerpt are
     bounded; the artifact retains the complete original output.
     """
-    headlines, diagnostics, libtest, pending = (bytearray() for _ in range(4))
-    seen_headlines, seen_diagnostics = set(), set()
+    headlines, summaries, diagnostics, libtest, pending = (bytearray() for _ in range(5))
+    seen_headlines, seen_summaries, seen_diagnostics = set(), set(), set()
     capture_libtest = False
     diagnostic = None
     truncated = set()
@@ -492,12 +492,22 @@ def failure_output(logfile, limit=12000):
                     and line.strip()
                     and not line[:1].isspace()
                 ):
+                    # Exception chaining can put a long capture/decode stack
+                    # ahead of the actual failed UI condition in CI's excerpt.
+                    summary = b"Python failure: " + line[:1024].rstrip(b"\n") + b"\n"
+                    if summary not in seen_summaries:
+                        append(summaries, summary, "summaries", limit // 4)
+                        if "summaries" not in truncated:
+                            seen_summaries.add(summary)
                     finish_diagnostic()
     finish_diagnostic()
     kind = "diagnostics" if diagnostics else "libtest"
     result = headlines + (b"\n" if headlines and not headlines.endswith(b"\n") else b"")
+    result += summaries
+    if summaries and not summaries.endswith(b"\n"):
+        result += b"\n"
     result += diagnostics or libtest
-    clipped = len(result) > limit or bool(truncated & {"headlines", kind})
+    clipped = len(result) > limit or bool(truncated & {"headlines", "summaries", kind})
     return bytes(result[:limit]) + (
         b"\n... further failure details are in the log artifact ...\n" if clipped else b""
     )
@@ -793,12 +803,12 @@ def suite_environment(name):
             "RODE_TEST_REQUIRED_CAPABILITIES",
         ):
             env.pop(key, None)
-    if name in ("documents", "remote", "remote-documents"):
+    if name in ("agents", "documents", "remote", "remote-documents"):
         env["RODE_TEST_REQUIRED_CAPABILITIES"] = "html-browser"
     if name in ("runtimes", "remote-runtimes"):
         env["RODE_TEST_REQUIRED_CAPABILITIES"] = "jupyter,debugpy,lldb"
     if name in ("ssh", "remote-smoke"):
-        env["RODE_TEST_REQUIRED_CAPABILITIES"] = "fuse"
+        env["RODE_TEST_REQUIRED_CAPABILITIES"] = "fuse,html-browser"
     if name == "sandbox":
         env["RODE_TEST_REQUIRED_CAPABILITIES"] = "bwrap"
     if name == "landlock":

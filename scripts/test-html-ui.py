@@ -356,6 +356,12 @@ def run():
             ui.wait_pixels(
                 "document-math.png",
                 "html-preview",
+                lambda p: document_marker(p, True),
+                "Navigating to the details page did not paint its contents",
+            )
+            ui.wait_pixels(
+                "document-math.png",
+                "html-preview",
                 lambda p: document_marker(p, True) and background(p, True),
                 "The HTML fallback overrode the document's own math styles",
             )

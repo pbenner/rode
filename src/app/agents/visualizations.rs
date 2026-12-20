@@ -194,7 +194,7 @@ impl State {
         let mut ready = false;
         let pending = matches!(entry.content, Content::Pending(_));
         let frame = layout::settings_frame(palette).show(ui, |ui| {
-            ui.set_min_height(ui.available_height());
+            ui.set_min_size(ui.available_size());
             if !self.active { ui.disable(); }
             ui.horizontal_wrapped(|ui| {
                 ui.add(egui::Label::new(palette.tag(format!("Visualization · {title}"))).truncate()).on_hover_text(path);

@@ -97,7 +97,6 @@ def run(provider, executable):
                 try:
                     ui.control(control("agent-visualization-resize-active", str(path)))
                     ui.move_pointer(*end)
-                    ui.value("agent-visualization-height", f"{path}\n420")
                     ui.layout(
                         lambda state: (
                             abs(
@@ -227,6 +226,13 @@ def run(provider, executable):
                 ui.value("agent-visualization-height", f"{path}\n340")
                 failed = control("agent-visualization-error", str(missing))
                 ui.scroll_to_control(failed, over="agent-transcript-scroll")
+                ui.layout(
+                    lambda state: (
+                        next(b["rect"][2] for b in state["buttons"] if b["name"] == failed)
+                        >= next(b["rect"][2] for b in state["buttons"] if b["name"] == body) - 2
+                    ),
+                    "The visualization error frame did not fill its reserved width",
+                )
                 shutil.copy2(path, missing)
                 ui.click(control("agent-visualization-reload", str(missing)))
                 ui.control(control("agent-visualization-ready", str(missing)))

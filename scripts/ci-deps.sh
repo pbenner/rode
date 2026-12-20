@@ -37,7 +37,7 @@ case "$suite" in
 esac
 if [[ "$suite" == runtimes ]]; then packages+=(lldb-19); fi
 case "$suite" in
-    documents|remote) packages+=(libnss3 libnspr4 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libgbm1) ;;
+    agents|ssh|documents|remote) packages+=(libnss3 libnspr4 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libgbm1) ;;
 esac
 # Bound each connection/read; the CI command also has an overall 600-second deadline.
 # APT retries individual downloads, retaining completed archives; do not retry
@@ -96,7 +96,7 @@ if [[ -n "${GITHUB_ENV:-}" ]]; then
     fi
 fi
 
-if [[ "$suite" == documents || "$suite" == remote ]]; then
+if [[ "$suite" == agents || "$suite" == ssh || "$suite" == documents || "$suite" == remote ]]; then
     browser=$(python3 scripts/html_test_browser.py)
     if [[ -n "${GITHUB_ENV:-}" ]]; then
         echo "RODE_HTML_BROWSER=$browser" >> "$GITHUB_ENV"

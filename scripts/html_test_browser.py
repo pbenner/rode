@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install pinned Chrome for Testing for the document CI lanes; never run by RODE."""
+"""Install pinned Chrome for Testing for browser CI lanes; never run by RODE."""
 
 import hashlib
 import shlex

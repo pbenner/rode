@@ -522,6 +522,36 @@ class RunnerTests(unittest.TestCase):
                 transcript.write_text("discovery output\n" * 2000 + diagnostic)
                 self.assertIn(diagnostic.encode(), ci.failure_output(transcript))
 
+    def test_chained_capture_errors_surface_the_failed_condition_before_the_stacks(self):
+        transcript = self.root / "transcript.log"
+        failure = "AssertionError: Navigating to the details page did not paint its contents"
+        traceback = (
+            "Traceback (most recent call last):\n"
+            + "  File 'capture.py', line 1, in capture\n" * 50
+            + "subprocess.TimeoutExpired: import timed out\n\n"
+            + "The above exception was the direct cause of the following exception:\n\n"
+            + "Traceback (most recent call last):\n  File 'test-html-ui.py', line 356\n"
+            + failure
+            + "\n"
+        )
+        transcript.write_text(traceback * 2)
+        output = ci.failure_output(transcript).decode()
+        self.assertIn(failure, output[:1000])
+        self.assertLess(output.index(failure), output.index("Traceback (most recent call last):"))
+        self.assertEqual(output.count("Python failure: " + failure), 1)
+
+    def test_truncated_exception_summaries_keep_the_traceback_on_a_separate_line(self):
+        transcript = self.root / "transcript.log"
+        heading = "Traceback (most recent call last):"
+        transcript.write_text(
+            heading + "\n  File 'test.py', line 1\nAssertionError: " + "details " * 200 + "\n"
+        )
+        output = ci.failure_output(transcript, limit=1200).decode()
+        self.assertIn("\n" + heading, output)
+        self.assertIn("Python failure: AssertionError:", output)
+        self.assertIn("further failure details", output)
+        self.assertLess(len(output), 1300)
+
     def test_failure_excerpt_prioritizes_assertions_and_deduplicates_nested_headlines(self):
         headline = "CI FAILURE: background_agents; failed; exit 101; log: child.log\n"
         diagnostic = (
@@ -831,7 +861,11 @@ class RunnerTests(unittest.TestCase):
             # This tests helper propagation, not the host's mount capabilities.
             with (
                 patch.dict(os.environ, settings, clear=True),
-                patch.object(ci, "inventory", return_value={"fuse": {"available": True}}),
+                patch.object(
+                    ci,
+                    "inventory",
+                    return_value={name: {"available": True} for name in ("fuse", "html-browser")},
+                ),
                 patch.object(ci, "measure") as run,
             ):
                 ci.run_suite("ssh")
@@ -992,8 +1026,10 @@ class DependencySetupTests(unittest.TestCase):
                 result, calls = self.run_setup(suite)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 expected = ["apt-get", "apt-get"]
-                if suite in ("documents", "remote"):
+                if suite in ("agents", "ssh", "documents", "remote"):
                     expected.append("python3")
+                    for package in ("libnss3", "libnspr4", "libasound2t64", "libgbm1"):
+                        self.assertIn(package, calls[1]["args"])
                     self.assertEqual(calls[-1]["args"], ["scripts/html_test_browser.py"])
                     self.assertIn(
                         "RODE_HTML_BROWSER=/fixture/html-browser",

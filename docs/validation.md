@@ -225,9 +225,9 @@ local/remote and capability-required coverage.
 | Extension contracts/panels | `--test extensions`; `-p rode-extension-api --lib` | `test-extension-panels-ui.py`, `test-extension-charts-ui.py` |
 | Process ownership | `-p rode-runtime-core --lib process`, `-p rode-host-core --lib command::` | `test-desktop-lifetime-ui.py`, service/SSH integration suites |
 
-The document and remote document lanes provision a checksum-verified Chrome for
-Testing with `scripts/html_test_browser.py`. Its fixture-only launcher disables
-the browser sandbox for CI hosts without user namespaces; production previews
+The agent, SSH, document and remote document lanes provision a checksum-verified
+Chrome for Testing with `scripts/html_test_browser.py`. Its fixture-only launcher
+disables the browser sandbox for CI hosts without user namespaces; production previews
 keep Chromium's sandbox enabled. Set `RODE_HTML_BROWSER` when running HTML UI
 tests locally. Missing-runtime editing is tested independently of browser availability.
 

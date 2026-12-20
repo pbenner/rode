@@ -237,7 +237,9 @@ impl Browser {
         // active without producing frames. Restart it instead of issuing a second
         // start that Chromium rejects as already active.
         self.send("Page.stopScreencast", json!({}))?;
-        self.send("Page.startScreencast",json!({"format":"jpeg","quality":90,"maxWidth":4096,"maxHeight":4096,"everyNthFrame":1}))?;
+        // Keep the final repaint when decoding or host reads delay an ACK.
+        // Dropping it can leave a static page showing the previous document.
+        self.send("Page.startScreencast",json!({"format":"jpeg","quality":90,"maxWidth":4096,"maxHeight":4096,"everyNthFrame":1,"maxFramesInFlight":1,"sendLastFrame":true}))?;
         Ok(())
     }
     /// One in-flight hit test, independent of input delivery. A slow page must
@@ -460,6 +462,13 @@ pub(super) fn run(
                     break;
                 };
                 match method.as_str() {
+                    "Emulation.setDeviceMetricsOverride" => {
+                        // A resize can replace the surface after navigation has
+                        // already restarted capture. Bind to the acknowledged
+                        // viewport so a static page cannot retain its old frame.
+                        browser.call(&method, params)?;
+                        browser.start_frames()?;
+                    }
                     "rode.visibility" => {
                         let visible = params["visible"] == true;
                         browser.call(
