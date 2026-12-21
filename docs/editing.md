@@ -100,6 +100,13 @@ Implicit startup prepares CWD in Normal mode and shows Welcome with Explorer
 hidden. The RODE logo / **View → Welcome** shows that page without discarding files,
 drafts or jobs. Empty editors use the same Welcome view.
 
+Welcome lists live RODE services across all projects on this computer, or on the
+connected SSH host. The scrollable list shows chats, terminals, Slurm allocations
+(including queued requests), kernels, debuggers and model servers, with their
+status, attached views and project path. It refreshes automatically while visible;
+**Manage chats**, **Manage sessions** and **Slurm** open the existing controls.
+Viewing the list does not start or attach to services.
+
 Right-click file tabs to move them to additional editor windows. Those windows
 share the project/documents; closing one returns its tabs to the main window.
 **Detach** moves the whole tools view; **Detach tab** / **Open in separate window**

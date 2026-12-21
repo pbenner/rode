@@ -145,6 +145,7 @@ SUITES = {
         ui("ssh-auth"),
         ([sys.executable, "scripts/test-readiness-ui.py"], {}, 90),
         ui("project", RODE_PROJECT_UI_CASE="failure"),
+        ui("welcome-services"),
         ([sys.executable, "scripts/test-ui.py"], {}, 180),
         ui("workspace"),
         ui("navigation"),

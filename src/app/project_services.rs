@@ -31,6 +31,7 @@ impl EditorApp {
     pub(super) fn reset_project_services(&mut self) {
         self.sessions.reset_context();
         self.project_services.reset_context();
+        self.welcome_services = Default::default();
         self.slurm.reset_cache();
         self.models.reset_draft();
     }
