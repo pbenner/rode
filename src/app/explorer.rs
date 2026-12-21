@@ -468,6 +468,7 @@ impl EditorApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let ready = self.project_ready()
                     && !self.explorer_state.busy
+                    && self.explorer_state.loading.is_empty()
                     && self.dialog == Dialog::None
                     && !self.pending.modal()
                     && !egui::Popup::is_any_open(ctx)
@@ -496,8 +497,21 @@ impl EditorApp {
                 let size = egui::vec2(ui.available_width().max(0.), 24.);
                 ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
                     ui.set_min_size(size);
+                    // Refresh feedback must not insert/remove a row above the
+                    // tree: completing host I/O could move a click to a different file.
+                    let activity = if self.explorer_state.busy {
+                        Some("Updating files…")
+                    } else if !self.explorer_state.loading.is_empty() {
+                        Some("Loading…")
+                    } else {
+                        None
+                    };
+                    if activity.is_some() {
+                        let spinner = ui.add(egui::Spinner::new().size(14.));
+                        ui_probe::button(ui, "explorer-loading", &spinner);
+                    }
                     ui.add(
-                        egui::Label::new(palette.tag("Explorer").color(
+                        egui::Label::new(palette.tag(activity.unwrap_or("Explorer")).color(
                             if palette.chrome.is_decorated() {
                                 palette.heading
                             } else {
@@ -509,12 +523,6 @@ impl EditorApp {
                 });
             });
         });
-        if self.explorer_state.busy {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Updating files…");
-            });
-        }
         ui.add_space(12.0);
         if let Some(workspace) = self.workspace.as_ref() {
             let root = workspace.root.clone();
@@ -572,13 +580,10 @@ impl EditorApp {
     fn tree(&mut self, ui: &mut egui::Ui, root: &str, ctx: &egui::Context) {
         let palette = self.themes.active().palette;
         self.explorer_state.project(root, self.show_hidden);
-        if !self.explorer_state.loading.is_empty() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(palette.tag("Loading…"));
-            });
-        } else if !self.explorer_state.directories.contains_key(root) {
-            if crate::keyboard::button(ui, "Load folder").clicked() {
+        if !self.explorer_state.directories.contains_key(root) {
+            if self.explorer_state.loading.is_empty()
+                && crate::keyboard::button(ui, "Load folder").clicked()
+            {
                 self.list(root.into(), ctx);
             }
         } else if self.explorer_state.tree_rows.is_empty() {
@@ -699,6 +704,17 @@ impl EditorApp {
                         color,
                     );
                     ui_probe::button(ui, &format!("explorer-row:{}", entry.path), &response);
+                    if entry.dir {
+                        ui_probe::button(
+                            ui,
+                            &format!(
+                                "explorer-{}:{}",
+                                if expanded { "expanded" } else { "collapsed" },
+                                entry.path
+                            ),
+                            &response,
+                        );
+                    }
                     if self.explorer_state.selection.path.as_deref() == Some(&entry.path) {
                         ui_probe::button(
                             ui,

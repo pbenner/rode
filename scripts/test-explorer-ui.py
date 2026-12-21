@@ -177,7 +177,12 @@ with fixture_directory(prefix="rode-explorer-ui-") as base:
             assert (duplicate / "child.txt").read_text() == "unsaved contents"
 
             idle()
-            button("explorer-row:" + str(moved))
+            if any(
+                control["name"] == "explorer-collapsed:" + str(moved)
+                for control in ui.layout()["buttons"]
+            ):
+                button("explorer-row:" + str(moved))
+            point("explorer-expanded:" + str(moved))
             menu(saved)
             screenshot(window, "file-menu.png")
             button("explorer-copy-relative")

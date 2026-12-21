@@ -116,6 +116,97 @@ fn folder_disclosure_uses_vector_icons_and_aligned_filename_labels() {
 }
 
 #[test]
+fn directory_refresh_keeps_rows_and_context_menu_targets_at_the_same_position() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.workspace.set_fixture(Some(Workspace {
+        root: "/project".into(),
+        remote: None,
+        connected: true,
+        ready: true,
+        plan: Default::default(),
+        sandbox_options: Default::default(),
+    }));
+    app.explorer_state.directories.insert(
+        "/project".into(),
+        vec![
+            entry("/project/renamed", true),
+            entry("/project/browse-a.txt", false),
+            entry("/project/browse-b.txt", false),
+        ],
+    );
+    let render = |app: &mut EditorApp, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(360., 400.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.explorer_content(ui, ctx));
+            },
+        )
+    };
+    let mut positions = None;
+    let mut target = egui::Pos2::ZERO;
+    for (busy, loading) in [(false, false), (true, false), (false, true)] {
+        app.explorer_state.busy = busy;
+        if loading {
+            app.explorer_state.loading.insert("/project".into());
+        }
+        let output = render(&mut app, vec![]);
+        let rows: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if ["renamed", "browse-a.txt", "browse-b.txt"]
+                        .contains(&text.galley.text()) =>
+                {
+                    if text.galley.text() == "renamed" {
+                        target = text.pos + text.galley.size() / 2.;
+                    }
+                    Some(text.pos)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            *positions.get_or_insert(rows.clone()),
+            rows,
+            "Refreshing a directory moved its existing rows"
+        );
+    }
+    // Complete the asynchronous refresh after hover but before the click.
+    render(&mut app, vec![egui::Event::PointerMoved(target)]);
+    app.explorer_state.loading.clear();
+    for pressed in [true, false] {
+        render(
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: target,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+    assert_eq!(
+        app.explorer_state.selection.path.as_deref(),
+        Some("/project/renamed")
+    );
+    assert!(
+        egui::Popup::is_any_open(&ctx),
+        "The directory's context menu did not open"
+    );
+}
+
+#[test]
 fn opening_files_keep_their_row_layout_and_clip_loading_indicators() {
     for width in [180., 450.] {
         let ctx = egui::Context::default();

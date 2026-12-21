@@ -40,38 +40,119 @@ struct Entry {
     views: usize,
     created: u64,
 }
+
+/// Keep an entire cell's footprint while aligning its text within the column.
+/// add_sized centers short labels, even inside a left-aligned parent column.
+fn row_label(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    text: RichText,
+    align: egui::Align,
+) -> egui::Response {
+    ui.allocate_ui_with_layout(
+        size,
+        egui::Layout::top_down(align).with_main_align(egui::Align::Center),
+        |ui| {
+            ui.set_min_size(size);
+            ui.add(egui::Label::new(text).truncate())
+        },
+    )
+    .inner
+}
+
 impl Entry {
     fn show(&self, ui: &mut egui::Ui, palette: theme::Palette) {
         ui.push_id((&self.id, self.kind), |ui| {
-            theme::card_frame(palette).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_sized(
-                        [80., 18.],
-                        egui::Label::new(palette.tag(self.kind.label())).truncate(),
-                    )
-                    .on_hover_text(self.kind.label());
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width());
-                        let name = ui
-                            .add(egui::Label::new(RichText::new(&self.name).strong()).truncate())
-                            .on_hover_text(&self.name);
-                        ui_probe::button(ui, &format!("welcome-service:{}", self.id), &name);
-                        let views = if self.views == 0 {
-                            "No attached views".into()
-                        } else {
-                            format!("{} attached", self.views)
-                        };
-                        ui.add(
-                            egui::Label::new(palette.tag(format!("{} · {views}", self.status)))
-                                .truncate(),
+            let row = theme::card_frame(palette)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    let gap = ui.spacing().item_spacing.x;
+                    let kind_width = 80_f32.min(ui.available_width() * 0.22);
+                    let remaining = (ui.available_width() - kind_width - 2. * gap).max(0.);
+                    let status_width = (remaining * 0.28).clamp(72., 160.).min(remaining * 0.45);
+                    let name_width = remaining - status_width;
+                    let line_height = ui
+                        .text_style_height(&egui::TextStyle::Body)
+                        .max(ui.fonts_mut(|fonts| palette.tag("").font_height(fonts, ui.style())));
+                    ui.spacing_mut().item_spacing.y = 2.;
+                    ui.horizontal_top(|ui| {
+                        let kind = row_label(
+                            ui,
+                            egui::vec2(kind_width, line_height),
+                            palette.tag(self.kind.label()),
+                            egui::Align::Min,
                         )
-                        .on_hover_text(&self.status);
-                        ui.add(egui::Label::new(palette.tag(&self.root)).truncate())
-                            .on_hover_text(&self.root);
+                        .on_hover_text(self.kind.label());
+                        ui_probe::button(ui, &format!("welcome-service-kind:{}", self.id), &kind);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(name_width, 0.),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(name_width);
+                                let name = row_label(
+                                    ui,
+                                    egui::vec2(name_width, line_height),
+                                    RichText::new(&self.name).strong(),
+                                    egui::Align::Min,
+                                )
+                                .on_hover_text(&self.name);
+                                ui_probe::button(
+                                    ui,
+                                    &format!("welcome-service:{}", self.id),
+                                    &name,
+                                );
+                                let project = row_label(
+                                    ui,
+                                    egui::vec2(name_width, line_height),
+                                    palette.tag(&self.root),
+                                    egui::Align::Min,
+                                )
+                                .on_hover_text(&self.root);
+                                ui_probe::button(
+                                    ui,
+                                    &format!("welcome-service-project:{}", self.id),
+                                    &project,
+                                );
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(status_width, 0.),
+                            egui::Layout::top_down(egui::Align::Max),
+                            |ui| {
+                                ui.set_width(status_width);
+                                let status = row_label(
+                                    ui,
+                                    egui::vec2(status_width, line_height),
+                                    palette.tag(&self.status),
+                                    egui::Align::Max,
+                                )
+                                .on_hover_text(&self.status);
+                                ui_probe::button(
+                                    ui,
+                                    &format!("welcome-service-status:{}", self.id),
+                                    &status,
+                                );
+                                let views = if self.views == 0 {
+                                    "No attached views".into()
+                                } else {
+                                    format!("{} attached", self.views)
+                                };
+                                row_label(
+                                    ui,
+                                    egui::vec2(status_width, line_height),
+                                    palette.tag(&views),
+                                    egui::Align::Max,
+                                )
+                                .on_hover_text(&views);
+                            },
+                        );
                     });
                 });
-            });
-            ui.add_space(4.);
+            ui_probe::button(
+                ui,
+                &format!("welcome-service-row:{}", self.id),
+                &row.response,
+            );
         });
     }
 }
@@ -355,6 +436,7 @@ impl EditorApp {
                         .min_scrolled_height(0.)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.;
                             if snapshot.entries.is_empty() && snapshot.errors.is_empty() {
                                 theme::card_frame(palette).show(ui, |ui| {
                                     ui.set_width(ui.available_width());

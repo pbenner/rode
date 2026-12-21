@@ -202,6 +202,63 @@ fn hidden_completions_keep_their_capture_time_and_expire_without_waiting() {
 }
 
 #[test]
+fn service_metadata_stays_aligned_when_theme_font_sizes_differ() {
+    for (body_size, small_size, heading_font) in [
+        (14., 12., theme::HeadingFont::Interface),
+        (12., 14., theme::HeadingFont::Interface),
+        (18., 14., theme::HeadingFont::Interface),
+        (12., 14., theme::HeadingFont::Display),
+    ] {
+        let ctx = egui::Context::default();
+        let palette = theme::Palette {
+            ui: Some(theme::InterfaceStyle {
+                body_size,
+                small_size,
+                heading_font,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        theme::install(&ctx, palette);
+        let entry = Entry {
+            id: "chat".into(),
+            kind: Kind::Chat,
+            name: "Chat name".into(),
+            root: "/project".into(),
+            status: "Ready".into(),
+            views: 1,
+            created: 0,
+        };
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720., 200.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| entry.show(ui, palette));
+            },
+        );
+        let text_top = |value: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == value => Some(text.pos.y),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(
+            (text_top("/project") - text_top("1 attached")).abs() <= 0.5,
+            "Project and attached-view labels misaligned with body={body_size}, metadata={small_size}"
+        );
+    }
+}
+
+#[test]
 fn inventory_stays_bounded_and_scrolls_with_long_names_at_narrow_sizes() {
     let ctx = egui::Context::default();
     let mut app = EditorApp::new(
@@ -211,12 +268,35 @@ fn inventory_stays_bounded_and_scrolls_with_long_names_at_narrow_sizes() {
     let mut snapshot = Snapshot::default();
     for index in 0..30 {
         let mut info = terminal(&format!("shell-{index}"), true, false);
-        info.name = "Long terminal name 🦀 ".repeat(20);
-        info.root = "/a long project directory".repeat(30);
+        info.name = if index == 0 {
+            "Long".into()
+        } else {
+            "Long terminal name 🦀 ".repeat(20)
+        };
+        info.root = if index == 0 {
+            "/p".into()
+        } else {
+            "/a long project directory".repeat(30)
+        };
         snapshot.add(
             &Operation::List,
             reply(rode_session::Response::Sessions(vec![info])),
         );
+        let entry = snapshot.entries.last_mut().unwrap();
+        entry.kind = [
+            Kind::Chat,
+            Kind::Terminal,
+            Kind::Slurm,
+            Kind::Notebook,
+            Kind::Debugger,
+            Kind::Model,
+        ][index % 6];
+        entry.status = match index {
+            0 => "Ready".into(),
+            1 => "Not ready".into(),
+            _ => "A long service status ".repeat(10),
+        };
+        entry.views = index;
     }
     app.welcome_services.snapshot = Some(snapshot);
     // Keep an acknowledged in-flight channel open so slow scheduling can never
@@ -225,8 +305,9 @@ fn inventory_stays_bounded_and_scrolls_with_long_names_at_narrow_sizes() {
     app.welcome_services.pending = Some(pending);
     for width in [360., 640., 1380.] {
         let mut bounds = egui::Rect::NOTHING;
+        let mut painted = None;
         for _ in 0..3 {
-            let _ = ctx.run(
+            painted = Some(ctx.run(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -239,8 +320,41 @@ fn inventory_stays_bounded_and_scrolls_with_long_names_at_narrow_sizes() {
                         ui.vertical_centered(|ui| bounds = app.welcome_services_ui(ui, 400.));
                     });
                 },
-            );
+            ));
         }
+        // Check painted glyphs: equally sized control rectangles can still
+        // hide centered labels that jump horizontally for shorter names.
+        let painted = painted.unwrap();
+        let text_bounds = |value: &str| {
+            painted
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == value => {
+                        Some(text.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing painted text: {value}"))
+        };
+        let short = text_bounds("Long");
+        let long = text_bounds(&"Long terminal name 🦀 ".repeat(20));
+        assert!(
+            (short.left() - long.left()).abs() <= 1.,
+            "Service names must align on the left"
+        );
+        let short = text_bounds("/p");
+        let long = text_bounds(&"/a long project directory".repeat(30));
+        assert!(
+            (short.left() - long.left()).abs() <= 1.,
+            "Project paths must align on the left"
+        );
+        let ready = text_bounds("Ready");
+        let not_ready = text_bounds("Not ready");
+        assert!(
+            (ready.right() - not_ready.right()).abs() <= 1.,
+            "Service statuses must align on the right"
+        );
         assert!(bounds.width() <= width - 16., "{width}: {bounds:?}");
         assert!(
             bounds.height() > 320.,

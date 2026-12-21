@@ -83,6 +83,27 @@ def check_layout(ui, width, height, *, empty=False):
         assert bounds[3] - bounds[1] < 140, "An empty list should not reserve a large blank panel"
     else:
         assert bounds[3] - bounds[1] >= 90, "The service list must remain usable in short windows"
+        rows = [rect for name, rect in controls.items() if name.startswith("welcome-service-row:")]
+        assert len(rows) >= 4, "The list should show several services, not two oversized cards"
+        names, statuses = [], []
+        for name, rect in controls.items():
+            if not name.startswith("welcome-service:"):
+                continue
+            identity = name.split(":", 1)[1]
+            kind = controls["welcome-service-kind:" + identity]
+            status = controls["welcome-service-status:" + identity]
+            assert kind[2] <= rect[0] and rect[2] <= status[0], "Service columns overlap"
+            assert abs((rect[1] + rect[3]) - (status[1] + status[3])) <= 2, (
+                "Names and statuses should share a row"
+            )
+            project = controls.get("welcome-service-project:" + identity)
+            if project:
+                assert abs(project[0] - rect[0]) <= 1, "Project paths should align with names"
+            names.append(rect[0])
+            statuses.append(status[2])
+        assert max(names) - min(names) <= 1 and max(statuses) - min(statuses) <= 1, (
+            "All service rows should use the same columns"
+        )
     screenshot(ui.window, f"{'empty' if empty else 'services'}-{width}x{height}.png")
 
 
@@ -92,7 +113,7 @@ SIZES = ((1380, 900), (1100, 700), (850, 560), (640, 560), (640, 900))
 with fixture_directory(prefix="rode-welcome-ui-") as base:
     project = base / "project"
     project.mkdir()
-    other = base / "other-project"
+    other = base / "another project with a long descriptive folder name and Unicode λ"
     other.mkdir()
     shutil.copy2(ROOT / "tests/fixtures/agent.py", project / "agent.py")
     (project / "agent.py").chmod(0o700)
@@ -111,7 +132,8 @@ with fixture_directory(prefix="rode-welcome-ui-") as base:
                     environment,
                     "create",
                     id=session,
-                    name=f"Terminal {index}",
+                    name=f"Terminal {index}"
+                    + (" — a long session name for layout checks and λ" if index == 1 else ""),
                     root=str(other),
                     policy=POLICY,
                     mode="NORMAL MODE",
@@ -136,6 +158,21 @@ with fixture_directory(prefix="rode-welcome-ui-") as base:
             # Scroll the inventory, not the page, to reach a service below its viewport.
             ui.scroll_to_control("welcome-service:" + sessions[0], over="welcome-services-list")
             screenshot(ui.window, "slurm-owner.png")
+            top = next(
+                b["rect"][1]
+                for b in ui.layout()["buttons"]
+                if b["name"] == "welcome-services-heading"
+            )
+            ui.scroll_to_control(
+                "welcome-service:" + sessions[7], over="welcome-services-list", direction="up"
+            )
+            ui.scroll_to_control("welcome-service:" + sessions[0], over="welcome-services-list")
+            after = next(
+                b["rect"][1]
+                for b in ui.layout()["buttons"]
+                if b["name"] == "welcome-services-heading"
+            )
+            assert abs(after - top) <= 1, "Scrolling services moved the outer Welcome page"
             ui.click("welcome-services-terminal")
             listed = ui.layout(
                 lambda state: any(
