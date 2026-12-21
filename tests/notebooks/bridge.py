@@ -186,4 +186,159 @@ class OutputPolicy(unittest.TestCase):
         self.assertEqual(manager.interrupts, 0)
 
 
+class WidgetProtocol(unittest.TestCase):
+    def setUp(self):
+        self.widgets = bridge["Widgets"](None, dict(limits, bytes=8 * 1024 * 1024))
+
+    def message(self, kind, model, state=None, buffers=None, paths=None):
+        return dict(
+            msg_type=kind,
+            content=dict(
+                comm_id=model,
+                target_name="jupyter.widget",
+                data=dict(method="update", state=state or {}, buffer_paths=paths or []),
+            ),
+            buffers=buffers or [],
+        )
+
+    def test_frontend_changes_work_without_echoes_and_ignore_older_echo_updates(self):
+        from types import SimpleNamespace
+
+        sent = []
+        self.widgets.client = SimpleNamespace(
+            session=SimpleNamespace(msg=lambda kind, content: dict(kind=kind, content=content)),
+            shell_channel=SimpleNamespace(send=sent.append),
+        )
+        self.widgets.handle(
+            self.message("comm_open", "slider", {"_model_name": "IntSliderModel", "value": 0})
+        )
+        for value in (1, 2):
+            self.widgets.send(
+                dict(comm_id="slider", data=dict(method="update", state={"value": value}))
+            )
+        self.assertEqual(self.widgets.models["slider"]["state"]["value"], 2)
+        echo = self.message("comm_msg", "slider", {"value": 1})
+        echo["content"]["data"]["method"] = "echo_update"
+        self.widgets.handle(echo)
+        self.assertEqual(self.widgets.models["slider"]["state"]["value"], 2)
+        self.widgets.handle(self.message("comm_msg", "slider", {"value": 3}))
+        self.assertEqual(self.widgets.models["slider"]["state"]["value"], 3)
+        self.assertEqual(len(sent), 2)
+
+    def test_malformed_optional_widget_data_does_not_break_other_outputs(self):
+        for data in [
+            None,
+            "ordinary text",
+            {},
+            {bridge["WIDGET_VIEW"]: None},
+            {bridge["WIDGET_VIEW"]: "bad view"},
+        ]:
+            output = dict(output_type="display_data", data=data)
+            self.assertIsNone(self.widgets.decorate(output))
+            self.assertEqual(output["data"], data)
+        for data in [None, [], "invalid"]:
+            event = self.message("comm_open", "bad")
+            event["content"]["data"] = data
+            self.assertTrue(self.widgets.handle(event))
+        self.assertEqual(self.widgets.used, 0)
+
+    def test_lowering_the_budget_keeps_nongrowing_updates_and_display_metadata(self):
+        widgets = self.widgets
+        widgets.handle(
+            self.message(
+                "comm_open",
+                "root",
+                {"_model_name": "LabelModel", "value": "x" * 4000, "counter": 0},
+            )
+        )
+        original = dict(
+            output_type="display_data",
+            metadata={"custom": "preserve me"},
+            data={bridge["WIDGET_VIEW"]: {"model_id": "root"}},
+        )
+        widgets.decorate(original)
+        used = widgets.used
+        widgets.limits = dict(widgets.limits, bytes=100)
+        widgets.handle(self.message("comm_msg", "root", {"counter": 1}))
+        self.assertEqual(widgets.used, used)
+        self.assertEqual(widgets.models["root"]["state"]["counter"], 1)
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            widgets.flush()
+        chunks = [json.loads(line) for line in stream.getvalue().splitlines()]
+        event = json.loads("".join(chunk["data"] for chunk in chunks))
+        self.assertEqual(event["output"]["metadata"], original["metadata"])
+
+    def test_buffers_partial_updates_graph_links_and_closed_comms(self):
+        widgets = self.widgets
+        for model, state in [
+            ("picture", {"_model_name": "ImageModel", "format": "png"}),
+            ("play", {"_model_name": "PlayModel", "value": 0}),
+            ("slider", {"_model_name": "IntSliderModel", "value": 0}),
+            (
+                "root",
+                {"_model_name": "VBoxModel", "children": ["IPY_MODEL_picture", "IPY_MODEL_play"]},
+            ),
+            (
+                "link",
+                {
+                    "_model_name": "LinkModel",
+                    "source": ["IPY_MODEL_play", "value"],
+                    "target": ["IPY_MODEL_slider", "value"],
+                },
+            ),
+            ("unrelated", {"_model_name": "IntSliderModel"}),
+        ]:
+            widgets.handle(self.message("comm_open", model, state))
+        pixels = b"\x89PNG" + b"x" * (2 * 1024 * 1024)
+        widgets.handle(
+            self.message("comm_msg", "picture", buffers=[memoryview(pixels)], paths=[["value"]])
+        )
+        output = dict(
+            output_type="display_data", data={bridge["WIDGET_VIEW"]: {"model_id": "root"}}
+        )
+        self.assertEqual(widgets.decorate(output), "rode-widget:root")
+        graph = output["data"][bridge["WIDGET_STATE"]]["state"]
+        self.assertEqual(set(graph), {"root", "picture", "play", "slider", "link"})
+        self.assertEqual(
+            graph["picture"]["buffers"][0]["data"], bridge["base64"].b64encode(pixels).decode()
+        )
+        widgets.handle(self.message("comm_msg", "picture", {"width": "320"}))
+        self.assertEqual(widgets.models["picture"]["buffers"], graph["picture"]["buffers"])
+        widgets.handle(
+            self.message("comm_msg", "picture", buffers=[b"replacement"], paths=[["value"]])
+        )
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            widgets.flush()
+        chunks = [json.loads(line) for line in stream.getvalue().splitlines()]
+        event = json.loads("".join(chunk["data"] for chunk in chunks))
+        self.assertEqual(event["id"], 0)
+        self.assertTrue(event["update"])
+        self.assertEqual(event["display_id"], "rode-widget:root")
+        self.assertEqual(len(widgets.models["picture"]["buffers"]), 1)
+        widgets.handle(self.message("comm_close", "picture"))
+        self.assertNotIn("picture", widgets.graph("root"))
+        widgets.handle(self.message("comm_close", "play"))
+        widgets.handle(self.message("comm_close", "slider"))
+        widgets.handle(self.message("comm_close", "link"))
+        widgets.handle(self.message("comm_close", "root"))
+        widgets.handle(self.message("comm_close", "unrelated"))
+        self.assertEqual(widgets.used, 0)
+
+    def test_invalid_buffers_and_over_budget_updates_preserve_the_last_state(self):
+        widgets = self.widgets
+        widgets.handle(self.message("comm_open", "picture", {"_model_name": "ImageModel"}))
+        original = widgets.models["picture"]
+        for paths in [[[]], [[[]]], [[False]], [list(range(33))]]:
+            widgets.handle(self.message("comm_msg", "picture", buffers=[b"pixels"], paths=paths))
+            self.assertEqual(widgets.models["picture"], original)
+        widgets.limits = dict(widgets.limits, bytes=128)
+        with contextlib.redirect_stdout(io.StringIO()):
+            widgets.handle(
+                self.message("comm_msg", "picture", buffers=[b"x" * 1024], paths=[["value"]])
+            )
+        self.assertEqual(widgets.models["picture"], original)
+
+
 unittest.main(argv=[sys.argv[0]])

@@ -199,6 +199,13 @@ pub enum DebugAction {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    /// Send a standard widget trait update or custom event to the owned kernel.
+    Widget {
+        /// Existing Jupyter widget comm identity.
+        comm_id: String,
+        /// Widget protocol data; never executable source text.
+        data: Value,
+    },
     /// Update discovery after an explicit notebook Save As.
     Document {
         /// Current document path on the same project host.

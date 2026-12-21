@@ -6,23 +6,23 @@ use serde_json::Value;
 pub(super) fn event(shared: &mut Shared, event: notebook::Event) -> Result<()> {
     use notebook::Event;
     let event = match event {
-        Event::Output {
+        Event::Display { display_id, output }
+        | Event::Output {
             output,
             update: true,
-            display_id,
+            display_id: Some(display_id),
             ..
         } => {
-            if let Some(id) = display_id {
-                update_displays(
-                    &mut shared.cells,
-                    &id,
-                    Arc::new(output),
-                    &mut shared.output_bytes,
-                    shared.view.output_budget,
-                )?;
-            }
+            update_displays(
+                &mut shared.cells,
+                &display_id,
+                Arc::new(output),
+                &mut shared.output_bytes,
+                shared.view.output_budget,
+            )?;
             return Ok(());
         }
+        Event::Output { update: true, .. } => return Ok(()),
         Event::Ready(language) => {
             shared.view.language = language;
             return Ok(());

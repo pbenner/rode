@@ -1,9 +1,10 @@
-//! Read-only, per-tab raster preview. Textures are uploaded once and released
-//! with the tab; encoded files and full decoding buffers are not cached here.
+//! Read-only, per-tab raster preview. GIF playback streams into a single texture;
+//! other textures are uploaded once. Closing the tab releases its decoder and pixels.
 //!
 //! A successful reload replaces the retained pixels/texture; a failed or stale reload leaves
 //! the previous preview intact. Every source read uses the active document host and sandbox,
 //! and preview tabs never enter source-save/tool paths.
+use super::image_playback as animation;
 use super::*;
 use crate::images;
 
@@ -43,11 +44,13 @@ pub(super) struct ImageView {
     displayed_zoom: f32,
     reset_scroll: Option<ScrollOrigin>,
     pub loading: bool,
+    animation: Option<animation::Player>,
 }
 impl ImageView {
     /// Retain decoded pixels and their lease; upload the GPU texture only on the first visible frame.
     pub fn new(decoded: images::Decoded) -> Self {
         Self {
+            animation: decoded.animation.map(animation::Player::new),
             original: decoded.original,
             format: decoded.format,
             encoded_bytes: decoded.encoded_bytes,
@@ -97,11 +100,16 @@ impl ImageView {
     }
     fn upload(&mut self, ctx: &egui::Context, id: u64) {
         if let Some(pixels) = self.pixels.take() {
-            self.texture = Some(ctx.load_texture(
-                format!("image-{id}"),
-                egui::ImageData::Color(pixels),
-                egui::TextureOptions::LINEAR,
-            ));
+            let pixels = egui::ImageData::Color(pixels);
+            if let Some(texture) = &mut self.texture {
+                texture.set(pixels, egui::TextureOptions::LINEAR);
+            } else {
+                self.texture = Some(ctx.load_texture(
+                    format!("image-{id}"),
+                    pixels,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
         }
     }
     /// Paint a cached page into a virtual document; upload its texture only once.
@@ -142,6 +150,9 @@ impl ImageView {
         ui.horizontal_wrapped(|ui| {
             self.fit_controls(ui, false);
             self.zoom_controls(ui, palette);
+            if let Some(animation) = &mut self.animation {
+                animation.controls(ui, "image-animation");
+            }
             if ui
                 .add_enabled(!self.loading, crate::keyboard::Button::new("Reload"))
                 .clicked()
@@ -226,6 +237,12 @@ impl ImageView {
         palette: theme::Palette,
         focus: bool,
     ) -> ImageResponse {
+        if let Some(animation) = &mut self.animation
+            && let Some(frame) = animation.tick(ctx)
+        {
+            self.pixels = Some(frame.pixels);
+            self._lease = frame.lease;
+        }
         let reload = self.controls(ui, palette);
         let metadata = format!(
             "{} · {} × {} px · {:.1} KiB{}",
@@ -239,7 +256,12 @@ impl ImageView {
                 ""
             }
         );
-        ui.add(egui::Label::new(palette.tag(&metadata)).truncate()).on_hover_text(format!("{metadata}\nScroll or drag to pan. Large images are downsampled to the GPU preview limit. Animated images show their first frame."));
+        ui.add(egui::Label::new(palette.tag(&metadata)).truncate()).on_hover_text(format!("{metadata}\nScroll or drag to pan. Large images are downsampled to the GPU preview limit."));
+        if let Some(animation) = &self.animation
+            && let Some(error) = &animation.error
+        {
+            ui.colored_label(palette.error, format!("Animation stopped: {error}"));
+        }
         ui.separator();
         let mut response = self.canvas(ui, ctx, id, palette, focus, None);
         response.reload = reload;

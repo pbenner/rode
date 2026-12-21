@@ -26,6 +26,9 @@ impl EditorApp {
         let mut jobs = Vec::new();
         let mut image_export = None;
         let mut image_copy = None;
+        let mut widget_messages = vec![];
+        let widgets_live = view.session.kernel().is_some_and(Kernel::widgets_connected);
+        view.render.widgets.begin();
         let copying_image = self.notebook_clipboard.busy();
         let mut changed = false;
         let mut link = None;
@@ -262,7 +265,22 @@ impl EditorApp {
                                 });
                                 for (output_index, output) in cell.outputs().iter().take(state.output_limit).enumerate() {
                                     ui.add_space(6.);
-                                    if output["data"].get("image/png").is_some() || output["data"].get("image/jpeg").is_some() {
+                                    if output["data"][widgets::VIEW].is_object() {
+                                        for request in view.render.widgets.show(ui, output, widgets_live, &mut jobs, copying_image) {
+                                            match request {
+                                                widgets::Action::Send { id, data } => widget_messages.push((id, data)),
+                                                widgets::Action::Image(action, bundle) => {
+                                                    match export::ImageExport::capture(id, &path, at + 1, output_index + 1, &bundle) {
+                                                        Ok(snapshot) => match action {
+                                                            output_image::Action::Save => image_export = Some(snapshot),
+                                                            output_image::Action::Copy => image_copy = Some(snapshot),
+                                                        },
+                                                        Err(error) => view.render.error = error.to_string(),
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else if export::is_image_bundle(&output["data"]) {
                                         let key = (uid, output_index);
                                         if view.render.pictures.get(&key).is_some_and(|cached| !cached.identity.matches(output)) {
                                             view.render.pictures.remove(&key);
@@ -288,7 +306,7 @@ impl EditorApp {
                                             .unwrap_or_else(|| output_image::Identity::new(output, cell.outputs_version));
                                         let presentation = state.image_views.entry(output_index)
                                             .or_insert_with(|| output_image::Presentation::new(identity));
-                                        let content = match view.render.pictures.get(&key).map(|cached| &cached.picture) {
+                                        let content = match view.render.pictures.get_mut(&key).map(|cached| &mut cached.picture) {
                                             Some(Picture::Ready(image)) => output_image::Content::Ready(image),
                                             Some(Picture::Error(error)) => output_image::Content::Error(error),
                                             Some(Picture::Pending) => output_image::Content::Pending,
@@ -457,6 +475,14 @@ impl EditorApp {
                 view.sync(&mut self.documents[index]);
             }
         }
+        view.render.widgets.end(&view.book);
+        for (id, data) in widget_messages {
+            if let Some(kernel) = view.session.kernel_mut()
+                && let Err(error) = kernel.widget(id, data)
+            {
+                view.render.error = error.to_string();
+            }
+        }
         let source = view.render.source_mode;
         ui_probe::notebook(
             ctx,
@@ -535,7 +561,7 @@ fn text_parts(value: &Value) -> Option<Box<dyn Iterator<Item = &str> + '_>> {
         _ => None,
     }
 }
-fn output_text(output: &Value) -> String {
+pub(super) fn output_text(output: &Value) -> String {
     let parts: Box<dyn Iterator<Item = &str> + '_> = match output["output_type"].as_str().unwrap_or("") {
         "stream" => text_parts(&output["text"]).unwrap_or_else(|| Box::new(std::iter::empty())),
         "error" if output["traceback"].as_array().is_some_and(|lines| !lines.is_empty()) => {
@@ -544,7 +570,7 @@ fn output_text(output: &Value) -> String {
         }
         "error" => Box::new([output["ename"].as_str().unwrap_or("Error"), ": ", output["evalue"].as_str().unwrap_or("")].into_iter()),
         _ => text_parts(&output["data"]["text/plain"]).or_else(|| text_parts(&output["data"]["text/markdown"]))
-            .unwrap_or_else(|| Box::new(std::iter::once("[Rich output has no supported text/PNG/JPEG representation; its data is preserved.]"))),
+            .unwrap_or_else(|| Box::new(std::iter::once("[Rich output has no supported text/PNG/JPEG/GIF representation; its data is preserved.]"))),
     };
     let mut result = String::new();
     let mut raw = parts.flat_map(str::chars);

@@ -15,7 +15,8 @@ fn zoom_uses_original_dimensions_and_keeps_controls_inside_narrow_cells() {
                     .palette;
                 theme::install(&ctx, palette);
                 // Simulate a high-resolution portrait reduced by the GPU limit.
-                let image = Image {
+                let mut image = Image {
+                    animation: None,
                     texture: ctx.load_texture(
                         "plot",
                         egui::ColorImage::filled([2, 4], egui::Color32::WHITE),
@@ -30,7 +31,9 @@ fn zoom_uses_original_dimensions_and_keeps_controls_inside_narrow_cells() {
                 };
                 let output = Arc::new(json!({"data":{"image/png":"original pixels"}}));
                 let mut presentation = Presentation::new(Identity::new(&output, 0));
-                let frame = |presentation: &mut Presentation, events| {
+                let texture_id = image.texture.id();
+                let original = image.original;
+                let mut frame = |presentation: &mut Presentation, events| {
                     let mut bounds = egui::Rect::NOTHING;
                     let mut next = egui::Rect::NOTHING;
                     let painted = ctx.run(
@@ -46,7 +49,14 @@ fn zoom_uses_original_dimensions_and_keeps_controls_inside_narrow_cells() {
                             egui::CentralPanel::default().show(ctx, |ui| {
                                 bounds = ui.available_rect_before_wrap();
                                 egui::ScrollArea::vertical().show(ui, |ui| {
-                                    presentation.show(ui, Content::Ready(&image), 1, 1, 0, false);
+                                    presentation.show(
+                                        ui,
+                                        Content::Ready(&mut image),
+                                        1,
+                                        1,
+                                        0,
+                                        false,
+                                    );
                                     next = ui.label("Next cell").rect;
                                 });
                             });
@@ -87,9 +97,10 @@ fn zoom_uses_original_dimensions_and_keeps_controls_inside_narrow_cells() {
                     .iter()
                     .find_map(|shape| match &shape.shape {
                         egui::Shape::Rect(rect)
-                            if rect.brush.as_ref().is_some_and(|brush| {
-                                brush.fill_texture_id == image.texture.id()
-                            }) =>
+                            if rect
+                                .brush
+                                .as_ref()
+                                .is_some_and(|brush| brush.fill_texture_id == texture_id) =>
                         {
                             Some((rect.rect, shape.clip_rect))
                         }
@@ -98,7 +109,7 @@ fn zoom_uses_original_dimensions_and_keeps_controls_inside_narrow_cells() {
                     .unwrap();
                 assert_eq!(
                     rect.size(),
-                    image.original,
+                    original,
                     "Actual size used reduced texture dimensions"
                 );
                 assert!(
@@ -192,9 +203,10 @@ fn zoom_uses_original_dimensions_and_keeps_controls_inside_narrow_cells() {
                     .iter()
                     .find_map(|shape| match &shape.shape {
                         egui::Shape::Rect(rect)
-                            if rect.brush.as_ref().is_some_and(|brush| {
-                                brush.fill_texture_id == image.texture.id()
-                            }) =>
+                            if rect
+                                .brush
+                                .as_ref()
+                                .is_some_and(|brush| brush.fill_texture_id == texture_id) =>
                         {
                             Some(rect.rect.size())
                         }

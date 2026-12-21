@@ -118,7 +118,11 @@ def toolchain(environment):
         if path:
             commands[name] = [path, "--version"]
     for name, variable, packages in (
-        ("jupyter", "RODE_TEST_JUPYTER", ("jupyter-client", "ipykernel", "matplotlib")),
+        (
+            "jupyter",
+            "RODE_TEST_JUPYTER",
+            ("jupyter-client", "ipykernel", "matplotlib", "ipywidgets"),
+        ),
         ("debugpy", "RODE_TEST_DEBUGPY", ("debugpy",)),
     ):
         python = environment.get(variable) or (

@@ -251,6 +251,12 @@ pub(super) fn run(job: Arc<Job>, input: mpsc::Receiver<Envelope>, spec: Spec) {
 }
 fn apply(controller: &mut Controller, job: &Job, action: Action) -> Result<()> {
     match action {
+        Action::Widget { comm_id, data } => {
+            let Controller::Notebook(kernel) = controller else {
+                bail!("This is not a notebook kernel")
+            };
+            kernel.widget(comm_id, data)
+        }
         Action::Document { path } => {
             ensure!(
                 matches!(controller, Controller::Notebook(_))

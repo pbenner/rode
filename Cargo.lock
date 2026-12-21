@@ -4981,6 +4981,7 @@ dependencies = [
  "eotrs",
  "flate2",
  "fontdb",
+ "gif",
  "glob",
  "hayro",
  "hmac 0.12.1",

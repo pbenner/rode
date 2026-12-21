@@ -5,8 +5,8 @@
 //!
 //! Decode on the desktop so an SSH host needs no image library and both local
 //! and remote files use the same supported codecs. Native textures avoid a
-//! browser/viewer runtime; this provides bounded static previews rather than a
-//! general image-editing or animation subsystem.
+//! browser/viewer runtime. Animated GIF previews stream frames on demand with
+//! bounded retained pixels instead of caching an entire animation.
 //!
 //! RAII leases bound retained decoded pixels and separately account for document
 //! snapshots. A reload can overlap the old preview, transfer bytes and new pixels.
@@ -24,6 +24,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+pub mod animation;
 
 /// Maximum decoded image allocation in bytes.
 pub const MAX_DECODED: usize = 64 * 1024 * 1024;
@@ -136,7 +137,7 @@ impl Drop for Lease {
     }
 }
 
-/// CPU-decoded raster ready for one desktop texture upload.
+/// CPU-decoded poster with optional playback source, ready for desktop texture upload.
 #[derive(Clone, Debug)]
 pub struct Decoded {
     /// Shared RGBA pixels, possibly reduced to the texture-side limit.
@@ -149,6 +150,8 @@ pub struct Decoded {
     pub encoded_bytes: usize,
     /// Shared reservation retained as long as the preview pixels are owned.
     pub lease: Arc<Lease>,
+    /// Optional GIF source for lazy playback; ordinary raster consumers keep the poster only.
+    pub animation: Option<Arc<animation::Source>>,
 }
 
 /// Return a supported raster codec hint from the extension; byte signatures still determine
@@ -196,6 +199,11 @@ pub fn decode_bytes(
 ) -> Result<Decoded> {
     let raster = decode_raster(bytes, path, budget, Some(texture_limit))?;
     let size = [raster.rgba.width() as usize, raster.rgba.height() as usize];
+    let animation = if raster.format == "GIF" {
+        animation::Source::prepare(bytes, budget, texture_limit, raster.original)?
+    } else {
+        None
+    };
     Ok(Decoded {
         pixels: Arc::new(ColorImage::from_rgba_unmultiplied(
             size,
@@ -205,6 +213,7 @@ pub fn decode_bytes(
         format: raster.format,
         encoded_bytes: raster.encoded_bytes,
         lease: raster.lease,
+        animation,
     })
 }
 

@@ -162,7 +162,7 @@ def inventory(environment=None):
         )
         record(name, bool(value and os.access(value, os.X_OK)), value or f"Set {variable}")
     for name, variable, imports in (
-        ("jupyter", "RODE_TEST_JUPYTER", "jupyter_client, ipykernel, matplotlib"),
+        ("jupyter", "RODE_TEST_JUPYTER", "jupyter_client, ipykernel, matplotlib, ipywidgets"),
         ("debugpy", "RODE_TEST_DEBUGPY", "debugpy"),
     ):
         python = env.get(variable) or (env.get("RODE_TEST_JUPYTER") if name == "debugpy" else None)

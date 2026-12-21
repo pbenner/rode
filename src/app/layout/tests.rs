@@ -593,6 +593,7 @@ fn document_terminal_and_dialog_buttons_align_at_multiple_sizes_and_scales() {
                 app.file_browser.needs_load = false;
                 app.new_notebook();
                 let mut image = crate::app::image_view::ImageView::new(crate::images::Decoded {
+                    animation: None,
                     pixels: std::sync::Arc::new(egui::ColorImage::filled(
                         [2, 2],
                         egui::Color32::WHITE,

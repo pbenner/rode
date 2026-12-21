@@ -323,6 +323,20 @@ impl Kernel {
             Backend::Host(host) => host.send(Command::Interrupt),
         }
     }
+    /// Send a trait update/custom event over this kernel's captured host policy.
+    pub fn widget(&mut self, comm_id: String, data: serde_json::Value) -> Result<()> {
+        match &mut self.backend {
+            Backend::Direct(kernel) => kernel.widget(comm_id, data),
+            Backend::Host(host) => host.send(Command::Widget { comm_id, data }),
+        }
+    }
+    /// Saved widget snapshots are interactive only while their kernel is attached.
+    pub fn widgets_connected(&self) -> bool {
+        match &self.backend {
+            Backend::Direct(kernel) => kernel.ready() && !kernel.is_finished(),
+            Backend::Host(host) => self.ready && host.info.as_ref().is_some_and(|info| info.alive),
+        }
+    }
     /// Clear retained host output without changing Python state.
     pub fn clear_outputs(&mut self, cell: Option<String>) -> Result<()> {
         if let Backend::Host(host) = &mut self.backend {

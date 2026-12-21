@@ -27,7 +27,8 @@ Headings accept left/center/right alignment; rules accept solid widths from 0 to
 run. Linked images follow project access; external URLs are not loaded automatically.
 See [Markdown math](markdown.md#latex-equations) for equation controls.
 
-Outputs show text, errors and PNG/JPEG plots. Unknown metadata, attachments and
+Outputs show text, errors and PNG/JPEG/GIF images. Animated GIFs play automatically
+with **Pause / Play** and **Restart** controls above the image. Unknown metadata, attachments and
 unsupported MIME bundles remain preserved in the file. **Show more outputs**
 reveals additional records; shortened text previews do not truncate saved data.
 
@@ -143,11 +144,27 @@ ordinary vertical scrolling moves through the notebook. Size choices affect
 display, not notebook data. Reloading offscreen images preserves their space,
 so scrolling back to a plot keeps your reading position.
 
-Right-click a PNG/JPEG for **Save image as…** or **Copy image**; **Shift+F10** opens
+Right-click a PNG/JPEG/GIF for **Save image as…** or **Copy image**; **Shift+F10** opens
 the same menu when focused. Save is also beside the size controls. Choose a folder
 and new filename; existing files are not overwritten. SSH saves target the
 project host under its permissions. Original image bytes/resolution are preserved.
-Copy places a full-resolution decoded image on the desktop clipboard.
+Saving a GIF preserves every frame and its timing. Copy places a full-resolution
+decoded image on the desktop clipboard; for GIFs, this is the first frame.
+
+## Interactive widgets
+
+RODE renders core `ipywidgets` controls directly in notebook cells: image widgets,
+VBox/HBox layouts, Play controls, numeric sliders and fields, choices, checkboxes,
+text fields, labels and buttons. Play controls support autoplay and repeat;
+`jslink`/`jsdlink` connections keep linked controls in sync. Python observers and
+button callbacks continue working after the cell finishes, locally or over SSH.
+
+Install `ipywidgets` in the notebook's Python environment if needed. No widget
+package is required on the desktop when the kernel runs remotely. Saved widget
+state can be previewed; run its cell or reattach its live kernel to use the controls.
+Image widgets share the normal image zoom, save and clipboard actions.
+Custom JavaScript widget packages and HTML widgets are not rendered by this native
+viewer; unsupported widgets show an explanation while preserving their data.
 
 ## Limits
 

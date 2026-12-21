@@ -559,7 +559,7 @@ fn notebook_ram_admission_checks_display_fanout_atomically_and_snapshots_share_p
 
 fn output_values(events: &[Event]) -> impl Iterator<Item = &serde_json::Value> {
     events.iter().flat_map(|event| match event {
-        Event::Output { output, .. } => vec![output],
+        Event::Output { output, .. } | Event::Display { output, .. } => vec![output],
         Event::Edits { edits, .. } => edits
             .iter()
             .filter_map(|edit| match edit {
@@ -575,6 +575,107 @@ fn output_values(events: &[Event]) -> impl Iterator<Item = &serde_json::Value> {
 }
 fn interpreter() -> Option<String> {
     native_peer::capabilities::tool("jupyter", &["RODE_TEST_JUPYTER"])
+}
+
+#[test]
+fn widget_buffers_and_callbacks_keep_working_after_execution_with_direct_and_managed_kernels() {
+    let Some(python) = interpreter() else {
+        return;
+    };
+    let available = std::process::Command::new(&python)
+        .args(["-c", "import ipywidgets"])
+        .status()
+        .unwrap();
+    if !available.success() {
+        native_peer::capabilities::skip(
+            "jupyter-widgets",
+            "Install ipywidgets in RODE_TEST_JUPYTER for widget protocol coverage",
+        );
+        return;
+    }
+    for managed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let plan =
+            native_peer::prepare(root.path().to_str().unwrap(), &Default::default()).unwrap();
+        let mut kernel = if managed {
+            Kernel::start_managed(
+                plan,
+                None,
+                python.clone(),
+                "python3".into(),
+                None,
+                root.path().join("widgets.ipynb").to_string_lossy().into(),
+                true,
+                Arc::new(|| {}),
+            )
+        } else {
+            Kernel::start(
+                plan,
+                None,
+                python.clone(),
+                "python3".into(),
+                Arc::new(|| {}),
+            )
+        }
+        .unwrap();
+        let run = Run {
+            uid: 1,
+            cell: "widgets".into(),
+            version: 0,
+            code: r#"
+import ipywidgets as w
+from IPython.display import display
+from pathlib import Path
+picture = w.Image(value=b'first', format='png')
+slider = w.IntSlider(min=0, max=2)
+slider.observe(lambda change: setattr(picture, 'value', b'changed'), names='value')
+display(w.VBox([picture, slider]))
+Path('slider-id').write_text(slider.model_id)
+"#
+            .into(),
+        };
+        kernel.bind(vec![run.clone()]);
+        kernel.run(vec![run]).unwrap();
+        let events = wait(&mut kernel, 1);
+        const MIME: &str = "application/vnd.jupyter.widget-state+json";
+        assert!(
+            output_values(&events).any(|output| output["data"][MIME]["state"].is_object()),
+            "No widget state: {events:?}"
+        );
+        let id = std::fs::read_to_string(root.path().join("slider-id")).unwrap();
+        kernel
+            .widget(
+                id,
+                serde_json::json!({"method":"update", "state":{"value":2}, "buffer_paths":[]}),
+            )
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let events = kernel.poll();
+            assert!(
+                !events.iter().any(|event| matches!(event, Event::Error(_))),
+                "{events:?}"
+            );
+            if output_values(&events).any(|output| {
+                output["data"][MIME]["state"]
+                    .as_object()
+                    .is_some_and(|models| {
+                        models
+                            .values()
+                            .any(|model| model["buffers"][0]["data"] == "Y2hhbmdlZA==")
+                    })
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "Widget callback timed out: {}",
+                kernel.status
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        kernel.stop();
+    }
 }
 fn wait(kernel: &mut Kernel, done: usize) -> Vec<Event> {
     let mut events = vec![];

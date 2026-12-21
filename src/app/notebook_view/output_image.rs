@@ -10,10 +10,26 @@ pub(super) struct Image {
     texture: egui::TextureHandle,
     original: egui::Vec2,
     _lease: Arc<crate::images::Lease>,
+    animation: Option<super::super::image_playback::Player>,
 }
 impl Image {
+    /// Widget frame updates reuse the same texture and retain sizing independently.
+    pub(super) fn replace(&mut self, decoded: crate::images::Decoded) {
+        self.texture.set(
+            egui::ImageData::Color(decoded.pixels),
+            egui::TextureOptions::LINEAR,
+        );
+        self.original = egui::vec2(decoded.original[0] as f32, decoded.original[1] as f32);
+        self._lease = decoded.lease;
+        self.animation = decoded
+            .animation
+            .map(super::super::image_playback::Player::new);
+    }
     pub(super) fn new(ctx: &egui::Context, name: String, decoded: crate::images::Decoded) -> Self {
         Self {
+            animation: decoded
+                .animation
+                .map(super::super::image_playback::Player::new),
             texture: ctx.load_texture(
                 name,
                 egui::ImageData::Color(decoded.pixels),
@@ -69,7 +85,7 @@ pub(super) struct Presentation {
     original: Option<egui::Vec2>,
 }
 pub(super) enum Content<'a> {
-    Ready(&'a Image),
+    Ready(&'a mut Image),
     Pending,
     Error(&'a str),
     Deferred,
@@ -104,7 +120,7 @@ impl Presentation {
         index: usize,
         copying: bool,
     ) -> Option<Action> {
-        let (image, message, color) = match content {
+        let (mut image, message, color) = match content {
             Content::Ready(image) => (Some(image), "", ui.visuals().weak_text_color()),
             Content::Pending => (
                 None,
@@ -118,7 +134,7 @@ impl Presentation {
                 ui.visuals().weak_text_color(),
             ),
         };
-        if let Some(image) = image {
+        if let Some(image) = image.as_deref() {
             self.original = Some(image.original);
         }
         let Some(original) = self.original else {
@@ -211,6 +227,11 @@ impl Presentation {
                 if save.clicked() {
                     action = Some(Action::Save);
                 }
+                if let Some(image) = image.as_deref_mut()
+                    && let Some(animation) = &mut image.animation
+                {
+                    animation.controls(ui, &format!("notebook-image-animation:{uid}:{index}"));
+                }
             });
         });
         // Keep the entire wrapped toolbar clear of the plot, including the zoom
@@ -229,7 +250,20 @@ impl Presentation {
             // Shift-wheel) input pans a wide plot; egui otherwise redirects Y to X.
             ui.style_mut().always_scroll_the_only_direction = false;
             scroll.show(ui, |ui| {
-                let response = if let Some(image) = image {
+                let response = if let Some(image) = image.as_deref_mut() {
+                    // A tall visible cell can contain offscreen images. Only
+                    // decode/repaint animations that intersect the notebook viewport.
+                    if ui
+                        .is_rect_visible(egui::Rect::from_min_size(ui.next_widget_position(), size))
+                        && let Some(animation) = &mut image.animation
+                        && let Some(frame) = animation.tick(ui.ctx())
+                    {
+                        image.texture.set(
+                            egui::ImageData::Color(frame.pixels),
+                            egui::TextureOptions::LINEAR,
+                        );
+                        image._lease = frame.lease;
+                    }
                     ui.add(
                         egui::Image::new(&image.texture)
                             .fit_to_exact_size(size)
@@ -294,6 +328,15 @@ impl Presentation {
                 });
             });
         });
+        if let Some(image) = image.as_deref()
+            && let Some(animation) = &image.animation
+            && let Some(error) = &animation.error
+        {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("Animation stopped: {error}"),
+            );
+        }
         action
     }
 }

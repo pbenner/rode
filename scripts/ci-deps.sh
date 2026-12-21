@@ -81,7 +81,7 @@ shutil.copy2(shutil.which('ruff'), destination)
 PY
     uv venv --python python3 target/notebook-env
     uv pip install --python target/notebook-env/bin/python \
-        jupyter-client==8.10.0 ipykernel==7.4.0 matplotlib==3.11.2
+        jupyter-client==8.10.0 ipykernel==7.4.0 matplotlib==3.11.2 ipywidgets==8.1.9
 fi
 # Export optional tools only when they are installed, so missing coverage is
 # visible in the ordinary lane and exercised explicitly in the runtime lane.

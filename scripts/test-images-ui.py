@@ -118,6 +118,24 @@ def run(remote=False):
             ],
             check=True,
         )
+        alternate = root / "animation-frame.png"
+        png(alternate, alternate=True)
+        subprocess.run(
+            [
+                "convert",
+                "-delay",
+                "20",
+                str(image),
+                "-delay",
+                "30",
+                str(alternate),
+                "-loop",
+                "0",
+                str(root / "animation.gif"),
+            ],
+            check=True,
+        )
+        alternate.unlink()
         (root / "corrupt.png").write_bytes(b"not a PNG")
         original = hashlib.sha256(image.read_bytes()).digest()
         state_path = base / "ui-state.json"
@@ -195,6 +213,32 @@ def run(remote=False):
                 ui.source("text remains editable\npreserved while viewing images\n")
                 ui.open_file("photo.JPG")
                 screenshot(window, label + "-jpeg.png")
+                ui.open_file("animation.gif")
+                ui.control("image-animation-playing")
+                pixels(ui, label + "-gif-first.png", (224, 40, 64))
+                pixels(ui, label + "-gif-second.png", (240, 160, 24))
+                ui.click("image-animation-toggle")
+                ui.control("image-animation-paused")
+
+                def animation_frame():
+                    return next(
+                        button["name"]
+                        for button in ui.layout()["buttons"]
+                        if button["name"].startswith("image-animation-frame:")
+                    )
+
+                paused = animation_frame()
+                ui.click("image-preview")
+                key("equal", ("Control_L",))
+                ui.resize(1000, 700)
+                ui.resize(1380, 900)
+                assert animation_frame() == paused, "A paused GIF advanced while zooming/resizing"
+                ui.click("image-animation-toggle")
+                ui.control("image-animation-playing")
+                pixels(ui, label + "-gif-resumed.png", (240, 160, 24))
+                ui.click("image-animation-restart")
+                ui.value("image-animation-frame", "1")
+                pixels(ui, label + "-gif-restarted.png", (224, 40, 64))
                 ui.open_file("alpha.png")
                 png(image, alternate=True)
                 ui.command("Image: Reload preview")
@@ -264,7 +308,7 @@ def run(remote=False):
                 close_window(window, process)
                 print(
                     label
-                    + ": native image tabs, zoom, reload, themes, read-only saves, and text preservation passed."
+                    + ": native image tabs, GIF playback/pause/restart, zoom, reload, themes, read-only saves, and text preservation passed."
                 )
             except Exception:
                 if window is not None and process.poll() is None:

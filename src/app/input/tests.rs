@@ -809,6 +809,7 @@ fn closing_an_image_hands_batched_commands_to_the_remaining_preview() {
     for _ in 0..2 {
         app.new_file();
         let decoded = crate::images::Decoded {
+            animation: None,
             pixels: Arc::new(egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE])),
             original: [1, 1],
             format: "PNG".into(),

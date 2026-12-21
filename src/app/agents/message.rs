@@ -24,6 +24,27 @@ struct PlacedFormula {
     source: String,
     size: egui::Vec2,
     artwork: Artwork,
+    inline: Option<(f32, math::TextMetrics)>,
+}
+
+impl PlacedFormula {
+    fn rect(&self, output: &egui::text_edit::TextEditOutput) -> egui::Rect {
+        if let Some((baseline, metrics)) = self.inline {
+            let at = output.galley.layout_from_cursor(egui::text::CCursor {
+                index: self.character,
+                prefer_next_row: true,
+            });
+            let row = &output.galley.rows[at.row];
+            let top =
+                row.pos.y + (row.height() - metrics.height) * 0.5 + metrics.baseline - baseline;
+            egui::Rect::from_min_size(
+                output.galley_pos + egui::vec2(row.glyphs[at.column].pos.x, top),
+                self.size,
+            )
+        } else {
+            artwork_rect(output, self.character, self.size)
+        }
+    }
 }
 
 enum Artwork {
@@ -95,7 +116,7 @@ impl MessageLayout {
             picture.paint(ui, output, palette);
         }
         for formula in &self.formulas {
-            let rect = artwork_rect(output, formula.character, formula.size);
+            let rect = formula.rect(output);
             if !ui.is_rect_visible(rect) {
                 continue;
             }
@@ -220,11 +241,19 @@ impl Layout {
             .min(ui.clip_rect().right() - ui.next_widget_position().x)
             .max(1.);
         let size = self.format.font_id.size.max(14.);
-        let (artwork, dimensions) = if let Some((texture, dimensions)) =
+        let mut inline = None;
+        let (artwork, dimensions) = if let Some(formula_image) =
             math::texture(ui.ctx(), &formula.source, formula.display, size)
         {
+            let dimensions = formula_image.size;
             let scale = (width / dimensions.x.max(1.)).min(1.);
-            (Artwork::Formula(texture), dimensions * scale)
+            if !formula.display {
+                inline = Some((
+                    formula_image.baseline * scale,
+                    math::TextMetrics::new(ui.ctx(), self.format.font_id.clone()),
+                ));
+            }
+            (Artwork::Formula(formula_image.texture), dimensions * scale)
         } else {
             let galley = ui.fonts_mut(|fonts| {
                 fonts.layout(
@@ -241,12 +270,19 @@ impl Layout {
         if block {
             self.separate(2);
         }
-        let character = self.artwork_slot(ui, dimensions.x, dimensions.y.max(size) + 2.);
+        let height = inline.map_or(dimensions.y.max(size) + 2., |(baseline, metrics)| {
+            metrics.height
+                + 2. * (baseline - metrics.baseline)
+                    .max(dimensions.y - baseline - metrics.descent())
+                    .max(0.)
+        });
+        let character = self.artwork_slot(ui, dimensions.x, height);
         self.formulas.push(PlacedFormula {
             character,
             source: formula.source.clone(),
             size: dimensions,
             artwork,
+            inline,
         });
         if block {
             self.separate(2);
@@ -274,6 +310,9 @@ pub(super) fn layout_with_previews(
         format: TextFormat {
             font_id: body.clone(),
             color: palette.text,
+            // Inline artwork reserves its ascent and descent symmetrically.
+            // Center prose in that taller row before aligning the math baseline.
+            valign: egui::Align::Center,
             ..Default::default()
         },
         styles: vec![],
@@ -513,6 +552,77 @@ pub(super) fn layout_with_previews(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_formula_baselines_follow_prose_without_leaving_their_text_rows() {
+        let ctx = egui::Context::default();
+        let source = r"Prose $t$ word $-1$ word $X_0$ word $x_i^2$ word $\frac{1}{2}$ word.";
+        for width in [900., 220.] {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let mut ready = false;
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 800.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let layout = layout(ui, source, theme::Palette::default());
+                            ready = layout
+                                .formulas
+                                .iter()
+                                .all(|formula| matches!(formula.artwork, Artwork::Formula(_)));
+                            if !ready {
+                                return;
+                            }
+                            let output = super::super::render_message(
+                                ui,
+                                source,
+                                theme::Palette::default(),
+                                false,
+                            );
+                            for formula in &layout.formulas {
+                                let at = output.galley.layout_from_cursor(egui::text::CCursor {
+                                    index: formula.character,
+                                    prefer_next_row: true,
+                                });
+                                let row = &output.galley.rows[at.row];
+                                let prose = row
+                                    .glyphs
+                                    .iter()
+                                    .find(|glyph| glyph.chr.is_alphabetic())
+                                    .unwrap();
+                                let expected = output.galley_pos.y + row.pos.y + prose.pos.y;
+                                let rect = formula.rect(&output);
+                                let actual = rect.top() + formula.inline.unwrap().0;
+                                assert!(
+                                    (actual - expected).abs() <= 1.,
+                                    "{} baseline {actual} != prose {expected}",
+                                    formula.source
+                                );
+                                assert!(rect.top() >= output.galley_pos.y + row.rect().top() - 1.);
+                                assert!(
+                                    rect.bottom() <= output.galley_pos.y + row.rect().bottom() + 1.
+                                );
+                            }
+                        });
+                    },
+                );
+                if ready {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < until,
+                    "Chat math did not render"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
 
     #[test]
     fn adjacent_formulas_and_code_keep_all_contents_without_synthetic_spacing() {

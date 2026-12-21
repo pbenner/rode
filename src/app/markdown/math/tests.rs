@@ -32,6 +32,145 @@ Unsupported $\notARealCommand{x}$ stays readable.
 ";
 
 #[test]
+fn inline_formulas_share_the_prose_baseline_across_sizes_themes_and_wrapping() {
+    let expressions = [
+        "t",
+        "-1",
+        "3",
+        "t=1/2",
+        "X_0",
+        "p_1",
+        "x_i^2",
+        r"\frac{1}{2}",
+    ];
+    let source = expressions
+        .iter()
+        .map(|formula| format!("Prose ${formula}$ word. "))
+        .collect::<String>();
+    for notebook in [false, true] {
+        for (theme, size, scale) in [
+            ("atelier-dark", 18., 1.),
+            ("atelier-light", 24., 1.5),
+            ("atelier-dark", 14., 2.),
+        ] {
+            let ctx = egui::Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let app = EditorApp::new(
+                &cc,
+                Startup {
+                    theme: Some(theme.into()),
+                    ..Default::default()
+                },
+            );
+            ctx.set_pixels_per_point(scale);
+            let palette = app.themes.active().palette;
+            let mut preview = if notebook {
+                Preview::new_notebook(Arc::new(Images::default()))
+            } else {
+                Preview::new(Arc::new(Images::default()))
+            };
+            preview.prepare(1, "/project/baselines.md", &source);
+            for width in [1400., 320.] {
+                let mut frame = || {
+                    ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 1200.),
+                            )),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                if notebook {
+                                    preview.inline_ui(ui, size, palette);
+                                } else {
+                                    preview.ui(ui, 1, theme, size, palette);
+                                }
+                            });
+                        },
+                    )
+                };
+                let until = Instant::now() + Duration::from_secs(5);
+                let formulas = loop {
+                    frame();
+                    if let Some(formulas) = expressions
+                        .iter()
+                        .map(|source| math::texture(&ctx, source, false, size))
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        break formulas;
+                    }
+                    assert!(Instant::now() < until, "Inline formulas did not render");
+                    std::thread::sleep(Duration::from_millis(1));
+                };
+                frame();
+                let painted = frame();
+                let prose: Vec<_> = painted
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| {
+                        if let egui::Shape::Text(text) = &shape.shape {
+                            Some(
+                                text.galley
+                                    .rows
+                                    .iter()
+                                    .flat_map(|row| {
+                                        row.glyphs
+                                            .iter()
+                                            .filter(|glyph| glyph.chr.is_alphabetic())
+                                            .map(|glyph| {
+                                                (
+                                                    text.pos.x + row.pos.x + glyph.pos.x,
+                                                    text.pos.y + row.pos.y + glyph.pos.y,
+                                                )
+                                            })
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )
+                        } else {
+                            None
+                        }
+                    })
+                    .flatten()
+                    .collect();
+                for (source, formula) in expressions.iter().zip(formulas) {
+                    let rect = painted
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Rect(rect)
+                                if rect.brush.as_ref().is_some_and(|brush| {
+                                    brush.fill_texture_id == formula.texture.id()
+                                }) =>
+                            {
+                                Some(rect.rect)
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    let baseline = rect.top() + formula.baseline;
+                    let closest = prose
+                        .iter()
+                        .min_by(|(x1, y1), (x2, y2)| {
+                            let distance = |x: f32, y: f32| {
+                                (baseline - y).abs() * 10000. + (rect.left() - x).abs()
+                            };
+                            distance(*x1, *y1).total_cmp(&distance(*x2, *y2))
+                        })
+                        .unwrap();
+                    assert!(
+                        (baseline - closest.1).abs() <= 1. / scale + 0.1,
+                        "{source} baseline {baseline} != prose {} ({notebook}/{theme}/{size}/{scale}/{width})",
+                        closest.1
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn image_alt_text_preserves_math_as_literal_text_including_blocked_images() {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
@@ -123,7 +262,7 @@ fn previews_render_math_fit_themes_and_keep_code_and_fallbacks_literal() {
                     .iter()
                     .map(|(source, display)| {
                         math::texture(&ctx, source, *display, font_size)
-                            .map(|(texture, _)| texture.id())
+                            .map(|formula| formula.texture.id())
                     })
                     .collect();
                 if let Some(textures) = textures {
@@ -227,13 +366,13 @@ fn math_source_never_creates_asset_reads_and_wide_equations_fit_after_resize() {
                     });
                 },
             );
-            if let Some((texture, _)) = math::texture(&ctx, &formula, true, 16.)
+            if let Some(texture) = math::texture(&ctx, &formula, true, 16.)
                 && let Some(rect) = output.shapes.iter().find_map(|shape| match &shape.shape {
                     egui::Shape::Rect(rect)
                         if rect
                             .brush
                             .as_ref()
-                            .is_some_and(|brush| brush.fill_texture_id == texture.id()) =>
+                            .is_some_and(|brush| brush.fill_texture_id == texture.texture.id()) =>
                     {
                         Some(rect.rect)
                     }

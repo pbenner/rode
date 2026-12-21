@@ -6,6 +6,30 @@ use crate::{
 };
 use eframe::egui::{self, Align, RichText};
 
+/// Inline ink may extend beyond the prose line box. Reserve breathing room
+/// between rows, without moving the prose baseline according to each formula.
+#[derive(Default)]
+pub(super) struct Spacing {
+    pub above: f32,
+    pub below: f32,
+}
+
+pub(super) fn spacing(ui: &egui::Ui, source: &str, font_size: f32) -> Spacing {
+    let metrics = math::TextMetrics::new(ui.ctx(), egui::FontId::proportional(font_size));
+    let mut extra = Spacing::default();
+    for event in pulldown_cmark::Parser::new_ext(source, super::options()) {
+        if let pulldown_cmark::Event::InlineMath(source) = event
+            && let Some(formula) = math::cached(ui.ctx(), &source, false, font_size)
+        {
+            extra.above = extra.above.max(formula.baseline - metrics.baseline);
+            extra.below = extra
+                .below
+                .max(formula.size.y - formula.baseline - metrics.descent());
+        }
+    }
+    extra
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -22,15 +46,28 @@ pub(super) fn ui(
     let draw = |ui: &mut egui::Ui| {
         let delimiter = if inline { "$" } else { "$$" };
         let literal = format!("{delimiter}{source}{delimiter}");
-        if let Some((texture, size)) = math::texture(ui.ctx(), source, !inline, font_size) {
-            let size = size * (width / size.x.max(1.)).min(1.);
-            let response = ui
-                .add(
-                    egui::Image::new((texture.id(), size))
-                        .tint(palette.text)
-                        .sense(egui::Sense::click()),
-                )
-                .on_hover_text(format!("{literal}\nClick or press Enter to copy LaTeX"));
+        if let Some(formula) = math::texture(ui.ctx(), source, !inline, font_size) {
+            let scale = (width / formula.size.x.max(1.)).min(1.);
+            let size = formula.size * scale;
+            let image = egui::Image::new((formula.texture.id(), size)).tint(palette.text);
+            let response = if inline {
+                let metrics =
+                    math::TextMetrics::new(ui.ctx(), egui::FontId::proportional(font_size));
+                let (id, slot) = ui.allocate_space(egui::vec2(size.x, metrics.height));
+                let top = slot.bottom() - metrics.descent() - formula.baseline * scale;
+                let rect = egui::Rect::from_min_size(egui::pos2(slot.left(), top), size);
+                image.paint_at(ui, rect);
+                ui.expand_to_include_rect(rect);
+                ui.interact(rect, id, egui::Sense::click())
+            } else {
+                ui.add(image.sense(egui::Sense::click()))
+            }
+            .on_hover_text(format!("{literal}\nClick or press Enter to copy LaTeX"));
+            response.widget_info(|| {
+                let mut info = egui::WidgetInfo::new(egui::WidgetType::Image);
+                info.label = Some(literal.clone());
+                info
+            });
             let label = format!(
                 "Copy LaTeX: {}",
                 source.chars().take(80).collect::<String>()

@@ -14,6 +14,7 @@ mod shutdowns;
 mod source;
 mod toolbar;
 mod ui;
+mod widgets;
 use super::*;
 use crate::notebook::{
     self, Cell, Notebook,
@@ -37,6 +38,10 @@ struct CachedPicture {
 #[derive(Clone)]
 /// Captured cell/output or Markdown request identity used to reject stale image decodes.
 enum Target {
+    Widget {
+        id: String,
+        generation: u64,
+    },
     Output {
         uid: u64,
         generation: u64,
@@ -107,6 +112,7 @@ pub(in crate::app) enum Replacement {
 /// Disposable state derived from one parsed notebook. Replacing this also drops
 /// the decode receiver, so results from the previous content cannot reach the new view.
 struct Presentation {
+    widgets: widgets::View,
     source_mode: bool,
     settings_open: bool,
     active: u64,
@@ -127,6 +133,7 @@ impl Presentation {
         let active = book.cells.first().map(|c| c.uid).unwrap_or(0);
         let (tx, rx) = mpsc::channel();
         Self {
+            widgets: widgets::View::new(&book.data["metadata"]),
             active,
             focus: Some(active),
             selection: None,
@@ -324,6 +331,9 @@ impl View {
     fn pictures(&mut self, ctx: &egui::Context) {
         while let Ok(PictureResult { target, result }) = self.render.rx.try_recv() {
             match target {
+                Target::Widget { id, generation } => {
+                    self.render.widgets.complete(ctx, id, generation, result)
+                }
                 Target::Output {
                     uid,
                     generation,
@@ -889,6 +899,23 @@ impl EditorApp {
             let mut changed = false;
             for event in events {
                 let result = match event {
+                    kernel::Event::Display { display_id, output } => {
+                        let targets = view
+                            .render
+                            .display_ids
+                            .get(&display_id)
+                            .cloned()
+                            .unwrap_or_default();
+                        view.book
+                            .update_display_outputs(&targets, &output)
+                            .map(|uids| {
+                                let changed = !uids.is_empty();
+                                for uid in uids {
+                                    view.prune_pictures(uid);
+                                }
+                                changed
+                            })
+                    }
                     kernel::Event::Edits {
                         run,
                         reset,
@@ -914,11 +941,13 @@ impl EditorApp {
                             for edit in edits {
                                 let (index, display) = match edit {
                                     OutputEdit::Append { output } => {
+                                        view.render.widgets.connect(&output.value);
                                         let at = next;
                                         next += 1;
                                         (at, output.display)
                                     }
                                     OutputEdit::Replace { index, output } => {
+                                        view.render.widgets.connect(&output.value);
                                         for targets in view.render.display_ids.values_mut() {
                                             targets.retain(|(uid, _, old)| {
                                                 *uid != run.uid || *old != index
@@ -941,6 +970,7 @@ impl EditorApp {
                         result
                     }
                     kernel::Event::Ready(info) => {
+                        view.render.widgets.ready();
                         if let Some(info) = info.as_object() {
                             if !view.book.data["metadata"]["language_info"].is_object() {
                                 view.book.data["metadata"]["language_info"] = json!({});
@@ -982,6 +1012,7 @@ impl EditorApp {
                                     changed
                                 })
                         } else {
+                            view.render.widgets.connect(&output);
                             let mut index = view
                                 .book
                                 .cells

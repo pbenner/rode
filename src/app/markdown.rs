@@ -303,6 +303,7 @@ impl Preview {
             ui.colored_label(palette.error, error);
             return None;
         }
+        super::math::revision(ui.ctx());
         // Cell typography is local: a text heading must not enlarge the next
         // cell's controls or the notebook toolbar. Keep a restrained hierarchy.
         let clicked = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -328,6 +329,11 @@ impl Preview {
             ] {
                 ui.style_mut().text_styles.insert(style, font);
             }
+            let extra = math::spacing(ui, &self.source, font_size);
+            if extra.above > 0. {
+                ui.add_space(extra.above);
+            }
+            ui.spacing_mut().item_spacing.y += extra.above + extra.below;
             CommonMarkViewer::new()
                 .indentation_spaces(2)
                 .explicit_image_uri_scheme(true)
@@ -393,6 +399,11 @@ impl Preview {
         ui.style_mut()
             .text_styles
             .insert(egui::TextStyle::Monospace, FontId::monospace(font_size));
+        let extra = math::spacing(ui, &self.source, font_size);
+        if extra.above > 0. {
+            ui.add_space(extra.above);
+        }
+        ui.spacing_mut().item_spacing.y += extra.above + extra.below;
         let render_math = move |ui: &mut egui::Ui, source: &str, inline| {
             math::ui(ui, source, inline, font_size, palette);
         };

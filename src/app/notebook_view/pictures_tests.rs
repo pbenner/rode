@@ -3,6 +3,7 @@ use super::*;
 
 fn picture_fixture(budget: &Arc<crate::images::Budget>) -> crate::images::Decoded {
     crate::images::Decoded {
+        animation: None,
         pixels: Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::WHITE)),
         original: [200, 200],
         format: "PNG".into(),

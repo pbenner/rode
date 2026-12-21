@@ -24,6 +24,7 @@ from ui_harness import (
     fixture_directory,
     fixture_environment,
     key,
+    mouse_button,
     screenshot,
     text,
     wait_for_effect,
@@ -702,6 +703,267 @@ def scrolling(ui, label):
     screenshot(ui.window, label + "-stable-scroll.png")
 
 
+def animated_images(ui, label):
+    """Saved MIME bundles and live IPython output use the same animated renderer."""
+    project = ui.project_root
+    image_path = project / "animation.gif"
+    subprocess.run(
+        [
+            "convert",
+            "-size",
+            "160x90",
+            "-delay",
+            "80",
+            "xc:red",
+            "-delay",
+            "30",
+            "xc:lime",
+            "-loop",
+            "0",
+            str(image_path),
+        ],
+        check=True,
+        timeout=10,
+    )
+    encoded = base64.b64encode(image_path.read_bytes()).decode()
+    source = project / "gif.ipynb"
+    original = dict(
+        nbformat=4,
+        nbformat_minor=5,
+        metadata={},
+        cells=[
+            dict(
+                cell_type="code",
+                metadata={},
+                execution_count=None,
+                source="from IPython.display import Image, display\n"
+                "display(Image(filename='animation.gif'))\n",
+                outputs=[
+                    dict(
+                        output_type="display_data",
+                        metadata={},
+                        data={
+                            "image/gif": encoded,
+                            "text/plain": "<IPython.core.display.Image object>",
+                        },
+                    )
+                ],
+            )
+        ],
+    )
+    source.write_text(json.dumps(original))
+    ui.open_file(source.name)
+    uid = notebook(ui)["cells"][0]["uid"]
+    ready = f"notebook-output-image-ready:{uid}:0"
+    playback = f"notebook-image-animation:{uid}:0"
+
+    def green(image):
+        return (
+            sum(
+                g > 200 and r < 30 and b < 30
+                for r, g, b in zip(image.rgb[::3], image.rgb[1::3], image.rgb[2::3])
+            )
+            > 10000
+        )
+
+    def red(image):
+        return (
+            sum(
+                r > 200 and g < 30 and b < 30
+                for r, g, b in zip(image.rgb[::3], image.rgb[1::3], image.rgb[2::3])
+            )
+            > 10000
+        )
+
+    ui.control(ready)
+    ui.wait_pixels(
+        label + "-notebook-gif-playing.png", ready, green, "Stored notebook GIF did not animate"
+    )
+    ui.click(playback + "-toggle")
+    ui.control(playback + "-paused")
+    frozen = ui.pixels(label + "-notebook-gif-paused.png", ready)
+    ui.resize(850, 560)
+    ui.wait_pixels(
+        label + "-notebook-gif-paused-resized.png",
+        ready,
+        lambda image: image.rgb == frozen.rgb,
+        "Paused GIF changed when resizing the notebook",
+    )
+    ui.resize(1380, 900)
+    ui.click(playback + "-restart")
+    ui.wait_pixels(
+        label + "-notebook-gif-restarted.png",
+        ready,
+        red,
+        "GIF restart did not show its first frame",
+    )
+    assert json.loads(source.read_text()) == original, "GIF playback changed notebook data"
+
+    # Execute the user's actual IPython Image workflow, replacing the stored output.
+    run_all(ui)
+    ui.control(ready)
+    ui.wait_pixels(
+        label + "-notebook-gif-live.png", ready, green, "Live kernel GIF output did not animate"
+    )
+    book = save(
+        ui,
+        source,
+        lambda book: (
+            book["cells"][0]["execution_count"] is not None
+            and any(
+                o.get("data", {}).get("image/gif") == encoded for o in book["cells"][0]["outputs"]
+            )
+        ),
+        "Saving notebook output lost the original GIF",
+    )
+    ui.click(f"notebook-save-image:{uid}:0")
+    ui.value("file-dialog-path-value", "gif-cell-1-output-1.gif")
+    ui.fill_path("exported-animation.gif")
+    key("Return")
+    ui.absent("file-dialog-path")
+    exported = project / "exported-animation.gif"
+    ui.wait(exported.exists, "Animated GIF was not saved on the project host")
+    assert exported.read_bytes() == image_path.read_bytes(), "GIF export lost frames or timing"
+    assert json.loads(source.read_text()) == book, "GIF export changed the notebook"
+    screenshot(ui.window, label + "-notebook-gif.png")
+
+
+def interactive_widgets(ui, label):
+    project = ui.project_root
+    (project / "widgets_setup.py").write_text(
+        """import base64, io, json, os
+os.environ['JUPYTER_WIDGETS_ECHO'] = '0'
+from pathlib import Path
+from PIL import Image as PILImage
+import ipywidgets as w
+from IPython.display import display
+frames = []
+for color in ('red', 'lime', 'blue'):
+    buffer = io.BytesIO()
+    PILImage.new('RGB', (160, 90), color).save(buffer, format='PNG')
+    frames.append(buffer.getvalue())
+picture = w.Image(value=frames[0], format='png')
+slider = w.IntSlider(min=0, max=2, value=0, description='Frame', continuous_update=False)
+play = w.Play(min=0, max=2, value=0, interval=400, repeat=True, description='Playback')
+link = w.jslink((play, 'value'), (slider, 'value'))
+def changed(change):
+    picture.value = frames[change['new']]
+slider.observe(changed, names='value')
+button = w.Button(description='Last frame')
+button.on_click(lambda _: setattr(picture, 'value', frames[2]))
+box = w.VBox([picture, w.HBox([play, slider]), button])
+display(box)
+Path('widget-ids.json').write_text(json.dumps({
+    'image': picture.model_id, 'slider': slider.model_id,
+    'play': play.model_id, 'button': button.model_id,
+}))
+"""
+    )
+    source = project / "widgets.ipynb"
+    source.write_text(
+        json.dumps(
+            dict(
+                nbformat=4,
+                nbformat_minor=5,
+                metadata={},
+                cells=[
+                    dict(
+                        cell_type="code",
+                        metadata={},
+                        execution_count=None,
+                        outputs=[],
+                        source="exec(open('widgets_setup.py').read())",
+                    )
+                ],
+            )
+        )
+    )
+    ui.open_file(source.name)
+    run_all(ui)
+    ids = json.loads((project / "widget-ids.json").read_text())
+    image = f"notebook-widget-image-ready:{ids['image']}"
+    slider = f"notebook-widget:{ids['slider']}"
+    play = f"notebook-widget:{ids['play']}"
+
+    def color(channel):
+        def matches(image):
+            return (
+                sum(
+                    pixel[channel] > 200
+                    and all(c < 30 for at, c in enumerate(pixel) if at != channel)
+                    for pixel in zip(image.rgb[::3], image.rgb[1::3], image.rgb[2::3])
+                )
+                > 10000
+            )
+
+        return matches
+
+    ui.control(image)
+    ui.wait_pixels(label + "-widget-first.png", image, color(0), "Widget Image did not render")
+    point = ui.control(slider, hovered=True)
+    mouse_button(*point, 1, True)
+    try:
+        ui.move_pointer(point[0] + 8, point[1])
+    finally:
+        mouse_button(point[0] + 8, point[1], 1, False)
+    ui.value(f"notebook-widget-value:{ids['slider']}", "2")
+    ui.value(f"notebook-widget-value:{ids['play']}", "2")
+    ui.wait_pixels(
+        label + "-widget-slider.png",
+        image,
+        color(2),
+        "Slider callback did not update its image after cell completion",
+    )
+    ui.click(play)
+    ui.control(f"notebook-widget-playing:{ids['play']}")
+    ui.wait_pixels(
+        label + "-widget-autoplay.png",
+        image,
+        color(1),
+        "Play/jslink did not advance the slider and image",
+    )
+    ui.click(play)
+    ui.control(f"notebook-widget-paused:{ids['play']}")
+    ui.click(f"notebook-widget-restart:{ids['play']}")
+    ui.value(f"notebook-widget-value:{ids['slider']}", "0")
+    ui.wait_pixels(
+        label + "-widget-restarted.png",
+        image,
+        color(0),
+        "Widget restart did not update its linked slider",
+    )
+    ui.resize(850, 560)
+    ui.control(play)
+    ui.control(slider)
+    ui.resize(1380, 900)
+    ui.click(f"notebook-widget:{ids['button']}")
+    ui.wait_pixels(
+        label + "-widget-button.png", image, color(2), "Widget custom button callback did not run"
+    )
+    book = save(
+        ui,
+        source,
+        lambda book: any(
+            "application/vnd.jupyter.widget-state+json" in o.get("data", {})
+            for o in book["cells"][0]["outputs"]
+        ),
+        "Widget state was not saved for replay",
+    )
+    snapshot = book["cells"][0]["outputs"][0]["data"]["application/vnd.jupyter.widget-state+json"]
+    encoded = snapshot["state"][ids["image"]]["buffers"][0]["data"]
+    save_button = next(
+        b["name"] for b in ui.layout()["buttons"] if b["name"].startswith("notebook-save-image:")
+    )
+    ui.click(save_button)
+    ui.fill_path("widget-frame.png")
+    key("Return")
+    ui.absent("file-dialog-path")
+    exported = project / "widget-frame.png"
+    ui.wait(exported.exists, "Widget image was not exported")
+    assert exported.read_bytes() == base64.b64decode(encoded), "Widget export changed its pixels"
+    screenshot(ui.window, label + "-widgets.png")
+
+
 def run(remote=False):
     assert PYTHON.is_file(), (
         "Set RODE_TEST_JUPYTER to an interpreter with jupyter_client, ipykernel and matplotlib"
@@ -782,6 +1044,9 @@ def run(remote=False):
         ]
         mode_source.write_text(json.dumps(mode_book))
         environment = fixture_environment(base)
+        # Frontend-owned state must work even when the kernel suppresses the
+        # optional echo messages (also absent from older widget versions).
+        environment["JUPYTER_WIDGETS_ECHO"] = "0"
         # IPython writes its profile on the execution host. Grant that fixture
         # directory explicitly while keeping the sibling access probe hidden.
         host_home = Path(os.environ["RODE_TEST_SSH_HOME"] if remote else environment["HOME"])
@@ -821,12 +1086,15 @@ def run(remote=False):
             if remote and (backend := os.environ.get("RODE_NOTEBOOK_UI_SSH_BACKEND")):
                 args += ["--ssh-backend", backend]
             with native_session(args, environment, project, label) as ui:
-                execution(ui, source, original, label)
-                protected_saves(ui, source, label)
-                insertion(ui, label)
-                execution_modes(ui, mode_source, secret, label)
-                execution_progress(ui, progress_source, label)
-                scrolling(ui, label)
+                if not os.environ.get("RODE_NOTEBOOK_UI_WIDGETS_ONLY"):
+                    execution(ui, source, original, label)
+                    protected_saves(ui, source, label)
+                    insertion(ui, label)
+                    execution_modes(ui, mode_source, secret, label)
+                    execution_progress(ui, progress_source, label)
+                    scrolling(ui, label)
+                    animated_images(ui, label)
+                interactive_widgets(ui, label)
         except BaseException:
             shutil.copyfile(source, ARTIFACTS / (label + "-failure.ipynb"))
             raise

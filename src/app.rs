@@ -53,6 +53,7 @@ mod git_gutter;
 mod host_tools;
 mod html_view;
 mod icons;
+mod image_playback;
 mod image_view;
 mod input;
 mod latex_tools;

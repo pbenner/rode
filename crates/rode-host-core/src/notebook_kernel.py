@@ -7,6 +7,8 @@ execution. stdin loss ends the owned kernel, and output carries execution ids fo
 source-version checks.
 """
 
+import base64
+import copy
 import json
 import os
 import queue
@@ -20,10 +22,13 @@ import time
 from contextlib import contextmanager
 
 LIMIT = 256 * 1024
-commands = queue.Queue(maxsize=4)
+commands = queue.Queue(maxsize=128)
 closed = threading.Event()
 interrupt = threading.Event()
+widget_input_full = threading.Event()
 write_lock = threading.Lock()
+WIDGET_VIEW = "application/vnd.jupyter.widget-view+json"
+WIDGET_STATE = "application/vnd.jupyter.widget-state+json"
 
 
 def emit(kind, **data):
@@ -122,6 +127,185 @@ def emit_output(limits, **data):
             )
 
 
+class Widgets:
+    """Standard widget comms, retained as replayable rich-output snapshots.
+
+    The bridge never imports ipywidgets or evaluates frontend code. Binary
+    buffers keep their standard embedding representation. Ordinary output RAM
+    admission, chunking, source ownership and host replay also apply to widgets.
+    """
+
+    def __init__(self, client, limits):
+        self.client = client
+        self.limits = limits
+        self.models = {}
+        self.sizes = {}
+        self.used = 0
+        self.roots = {}
+        self.published = {}
+        self.dirty = set()
+
+    @staticmethod
+    def references(value):
+        pending = [value]
+        while pending:
+            value = pending.pop()
+            if isinstance(value, str) and value.startswith("IPY_MODEL_"):
+                yield value[10:]
+            elif isinstance(value, dict):
+                pending.extend(value.values())
+            elif isinstance(value, list):
+                pending.extend(value)
+
+    def graph(self, root):
+        wanted = {root}
+        pending = [root]
+        # Frontend-only jslink models are not children of their visible boxes.
+        # Include links touching the displayed graph, including chained links.
+        while True:
+            while pending:
+                model = pending.pop()
+                for reference in self.references(self.models.get(model, {}).get("state", {})):
+                    if reference not in wanted:
+                        wanted.add(reference)
+                        pending.append(reference)
+            additions = set()
+            for model, value in self.models.items():
+                state = value["state"]
+                if state.get("_model_name") in ("LinkModel", "DirectionalLinkModel"):
+                    references = set(self.references(state))
+                    if references & wanted:
+                        additions.update(references | {model})
+            additions -= wanted
+            if not additions:
+                break
+            wanted.update(additions)
+            pending.extend(additions)
+        return {key: self.models[key] for key in sorted(wanted) if key in self.models}
+
+    def decorate(self, output):
+        data = output.get("data", {})
+        view = data.get(WIDGET_VIEW) if isinstance(data, dict) else None
+        root = view.get("model_id") if isinstance(view, dict) else None
+        if not isinstance(root, str) or root not in self.models:
+            return None
+        if root not in self.roots:
+            self.roots[root] = dict(
+                output_type="display_data",
+                data=copy.deepcopy(
+                    {key: value for key, value in data.items() if key != WIDGET_STATE}
+                ),
+                metadata=copy.deepcopy(output.get("metadata", {})),
+            )
+        output["data"] = dict(data, **{WIDGET_STATE: self.snapshot(root)})
+        self.published[root] = len(compact(output).encode("utf-8"))
+        self.dirty.discard(root)
+        return "rode-widget:" + root
+
+    def snapshot(self, root):
+        return dict(version_major=2, version_minor=0, state=self.graph(root))
+
+    def handle(self, event):
+        kind, content = event.get("msg_type"), event.get("content", {})
+        if kind not in ("comm_open", "comm_msg", "comm_close"):
+            return False
+        if not isinstance(content, dict):
+            return True
+        model = content.get("comm_id")
+        if not isinstance(model, str) or not 0 < len(model) <= 128:
+            return True
+        affected = {root for root in self.roots if root == model or model in self.graph(root)}
+        if kind == "comm_close":
+            self.models.pop(model, None)
+            self.used -= self.sizes.pop(model, 0)
+        else:
+            if kind == "comm_open" and content.get("target_name") != "jupyter.widget":
+                return True
+            data = content.get("data", {})
+            if not isinstance(data, dict):
+                return True
+            # Frontend updates are already reflected in our model. Delayed
+            # optional echoes must not overwrite more recent control input.
+            if kind == "comm_msg" and data.get("method") != "update":
+                return True
+            patch = data.get("state", {})
+            if not isinstance(patch, dict):
+                return True
+            previous = self.models.get(model)
+            if kind == "comm_msg" and previous is None:
+                return True
+            entry = copy.deepcopy(previous or {"state": {}, "buffers": []})
+            entry["state"].update(patch)
+            # A patch replaces buffers at its changed top-level traits only.
+            paths = data.get("buffer_paths", [])
+            buffers = event.get("buffers", [])
+            if (
+                not isinstance(paths, list)
+                or not isinstance(buffers, (list, tuple))
+                or len(paths) != len(buffers)
+                or any(not isinstance(buffer, (bytes, bytearray, memoryview)) for buffer in buffers)
+                or any(
+                    not isinstance(path, list)
+                    or not path
+                    or len(path) > 32
+                    or not isinstance(path[0], str)
+                    or any(type(key) not in (str, int) for key in path)
+                    for path in paths
+                )
+            ):
+                return True
+            changed = set(patch) | {path[0] for path in paths}
+            entry["buffers"] = [b for b in entry["buffers"] if b["path"][0] not in changed]
+            entry["buffers"].extend(
+                dict(encoding="base64", path=path, data=base64.b64encode(buffer).decode("ascii"))
+                for path, buffer in zip(paths, buffers)
+            )
+            for field in ("model_name", "model_module", "model_module_version"):
+                entry[field] = entry["state"].get("_" + field, "")
+            size = len(compact(entry).encode("utf-8"))
+            candidate = self.used - self.sizes.get(model, 0) + size
+            if candidate > self.used and candidate > self.limits["bytes"]:
+                emit(
+                    "warning", id=0, message="Widget state exceeds the notebook output RAM budget."
+                )
+                return True
+            self.used = candidate
+            self.sizes[model] = size
+            self.models[model] = entry
+        self.dirty.update(affected | {root for root in self.roots if model in self.graph(root)})
+        return True
+
+    def flush(self):
+        for root in sorted(self.dirty):
+            output = dict(self.roots[root], data=dict(self.roots[root]["data"]))
+            output["data"][WIDGET_STATE] = self.snapshot(root)
+            size = len(compact(output).encode("utf-8"))
+            if size <= max(self.limits["bytes"], self.published[root]):
+                emit_output(
+                    self.limits, id=0, output=output, update=True, display_id="rode-widget:" + root
+                )
+                self.published[root] = size
+            if root not in self.models:
+                self.roots.pop(root)
+                self.published.pop(root)
+        self.dirty.clear()
+
+    def send(self, message):
+        model = message.get("comm_id")
+        data = message.get("data")
+        if model not in self.models or not isinstance(data, dict):
+            emit("warning", id=0, message="Widget is no longer connected; run its cell again.")
+            return
+        if data.get("method") not in ("update", "custom"):
+            return
+        message = self.client.session.msg("comm_msg", dict(comm_id=model, data=data))
+        self.client.shell_channel.send(message)
+        if data.get("method") == "update":
+            # Jupyter frontends own their local model changes. Older widgets
+            # and kernels with JUPYTER_WIDGETS_ECHO=0 send no value echo at all.
+            self.handle(dict(msg_type="comm_msg", content=dict(comm_id=model, data=data)))
+
+
 def read_commands():
     """Parse bounded stdin commands and keep interruption independent of the execution queue."""
     pending = bytearray()
@@ -142,7 +326,12 @@ def read_commands():
                 elif message.get("cmd") == "shutdown":
                     closed.set()
                 else:
-                    commands.put_nowait(message)
+                    try:
+                        commands.put_nowait(message)
+                    except queue.Full:
+                        if message.get("cmd") != "widget":
+                            raise
+                        widget_input_full.set()
             if len(pending) > LIMIT:
                 raise ValueError("Notebook command exceeds 256 KiB.")
     except (OSError, ValueError, queue.Full):
@@ -156,7 +345,7 @@ def terminate(*_args):
     raise SystemExit(0)
 
 
-def execute(manager, client, message, limits):
+def execute(manager, client, message, limits, widgets=None):
     """Run one bounded code snapshot and translate only matching Jupyter messages into safe outputs."""
     budget = message.get("output_budget", limits["bytes"])
     if type(budget) is not int or not 0 < budget <= limits["max_bytes"]:
@@ -180,6 +369,8 @@ def execute(manager, client, message, limits):
         except queue.Empty:
             if not manager.is_alive():
                 raise ValueError("Notebook kernel exited.")
+            continue
+        if widgets is not None and widgets.handle(event):
             continue
         if event.get("parent_header", {}).get("msg_id") != msg_id:
             continue
@@ -223,6 +414,8 @@ def execute(manager, client, message, limits):
                 if kind in ("display_data", "update_display_data", "execute_result")
                 else None
             )
+            if widgets is not None and kind in ("display_data", "execute_result"):
+                display_id = widgets.decorate(output) or display_id
             invalid_display = display_id is not None and (
                 not isinstance(display_id, str) or len(display_id.encode("utf-8")) > 1024
             )
@@ -252,6 +445,8 @@ def execute(manager, client, message, limits):
                 update=kind == "update_display_data",
                 display_id=display_id,
             )
+    if widgets is not None:
+        widgets.flush()
     if closed.is_set():
         return
     # Consume this request's shell reply so errors/aborts stop Run All reliably.
@@ -370,15 +565,43 @@ def run():
                 language_info=info,
                 pid=getattr(manager.provisioner, "pid", None),
             )
+            widgets = Widgets(client, limits)
             while not closed.is_set():
+                # Only this thread emits protocol events, so diagnostics cannot
+                # interleave fragments of a large image or widget snapshot.
+                if widget_input_full.is_set():
+                    widget_input_full.clear()
+                    emit(
+                        "warning",
+                        id=0,
+                        message="Widget input queue is full; wait for the kernel before changing more controls.",
+                    )
                 try:
-                    message = commands.get(timeout=0.1)
+                    message = commands.get_nowait()
                 except queue.Empty:
+                    try:
+                        event = client.get_iopub_msg(timeout=0.1)
+                        widgets.handle(event)
+                        # Drain a single burst before publishing a widget graph.
+                        # Trait observers often update an image and several controls together.
+                        for _ in range(63):
+                            try:
+                                widgets.handle(client.get_iopub_msg(timeout=0))
+                            except queue.Empty:
+                                break
+                        widgets.flush()
+                    except queue.Empty:
+                        pass
                     if not manager.is_alive():
                         raise ValueError("Notebook kernel exited.")
                     continue
                 if message.get("cmd") == "execute":
-                    execute(manager, client, message, limits)
+                    widgets.limits = dict(
+                        limits, bytes=message.get("output_budget", limits["bytes"])
+                    )
+                    execute(manager, client, message, limits, widgets)
+                elif message.get("cmd") == "widget":
+                    widgets.send(message)
         finally:
             if manager is not None:
                 if manager.has_kernel:

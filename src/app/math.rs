@@ -23,14 +23,47 @@ struct Key {
 
 struct Work {
     key: Key,
-    reply: mpsc::SyncSender<Result<egui::ColorImage, String>>,
+    reply: mpsc::SyncSender<Result<Raster, String>>,
     ctx: egui::Context,
 }
 
 enum State {
-    Pending(mpsc::Receiver<Result<egui::ColorImage, String>>),
-    Ready(egui::TextureHandle),
+    Pending(mpsc::Receiver<Result<Raster, String>>),
+    Ready(Formula),
     Failed,
+}
+
+struct Raster {
+    image: egui::ColorImage,
+    baseline: f32,
+}
+
+/// A formula's baseline is measured from the top of its tightly cropped raster.
+/// Keep it alongside the texture: different subscripts and fractions have different depths.
+#[derive(Clone)]
+pub(super) struct Formula {
+    pub texture: egui::TextureHandle,
+    pub size: egui::Vec2,
+    pub baseline: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TextMetrics {
+    pub height: f32,
+    pub baseline: f32,
+}
+impl TextMetrics {
+    pub fn new(ctx: &egui::Context, font: egui::FontId) -> Self {
+        let galley =
+            ctx.fonts_mut(|fonts| fonts.layout_no_wrap("Mg".into(), font, egui::Color32::WHITE));
+        Self {
+            height: galley.size().y,
+            baseline: galley.rows[0].glyphs[0].pos.y,
+        }
+    }
+    pub fn descent(self) -> f32 {
+        self.height - self.baseline
+    }
 }
 
 struct Entry {
@@ -46,13 +79,15 @@ impl Entry {
             return None;
         };
         match rx.try_recv() {
-            Ok(Ok(image)) => {
-                let bytes = image.pixels.len() * 4;
-                self.state = State::Ready(ctx.load_texture(
-                    "math-formula",
-                    image,
-                    egui::TextureOptions::LINEAR,
-                ));
+            Ok(Ok(raster)) => {
+                let bytes = raster.image.pixels.len() * 4;
+                let texture =
+                    ctx.load_texture("math-formula", raster.image, egui::TextureOptions::LINEAR);
+                self.state = State::Ready(Formula {
+                    size: texture.size_vec2(),
+                    texture,
+                    baseline: raster.baseline,
+                });
                 Some(bytes)
             }
             Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => {
@@ -74,7 +109,7 @@ struct Cache {
 }
 
 impl Cache {
-    fn texture(&mut self, ctx: &egui::Context, key: Key) -> Option<egui::TextureHandle> {
+    fn texture(&mut self, ctx: &egui::Context, key: Key) -> Option<Formula> {
         let frame = ctx.cumulative_frame_nr();
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.frame = frame;
@@ -116,7 +151,7 @@ impl Cache {
                 ..
             }) = self.entries.remove(&oldest)
             {
-                self.bytes -= texture.size()[0] * texture.size()[1] * 4;
+                self.bytes -= texture.texture.size()[0] * texture.texture.size()[1] * 4;
                 self.revision = self.revision.wrapping_add(1);
             }
         }
@@ -194,7 +229,27 @@ pub(super) fn texture(
     source: &str,
     display: bool,
     size: f32,
-) -> Option<(egui::TextureHandle, egui::Vec2)> {
+) -> Option<Formula> {
+    lookup(ctx, source, display, size, true)
+}
+
+/// Inspect published geometry without scheduling offscreen work or changing its LRU age.
+pub(super) fn cached(
+    ctx: &egui::Context,
+    source: &str,
+    display: bool,
+    size: f32,
+) -> Option<Formula> {
+    lookup(ctx, source, display, size, false)
+}
+
+fn lookup(
+    ctx: &egui::Context,
+    source: &str,
+    display: bool,
+    size: f32,
+    request: bool,
+) -> Option<Formula> {
     if source.len() > MAX_SOURCE {
         return None;
     }
@@ -206,12 +261,21 @@ pub(super) fn texture(
     };
     let scale = key.scale as f32 / 64.;
     let cache = cache(ctx);
-    let texture = cache.lock().ok()?.texture(ctx, key)?;
-    let size = texture.size_vec2() / scale;
-    Some((texture, size))
+    let mut cache = cache.lock().ok()?;
+    let mut formula = if request {
+        cache.texture(ctx, key)?
+    } else {
+        match &cache.entries.get(&key)?.state {
+            State::Ready(formula) => formula.clone(),
+            _ => return None,
+        }
+    };
+    formula.size /= scale;
+    formula.baseline /= scale;
+    Some(formula)
 }
 
-fn raster(key: &Key, font: &MathFont) -> Result<egui::ColorImage, String> {
+fn raster(key: &Key, font: &MathFont) -> Result<Raster, String> {
     if key.source.len() > MAX_SOURCE {
         return Err("Formula exceeds 4096 bytes".into());
     }
@@ -229,6 +293,10 @@ fn raster(key: &Key, font: &MathFont) -> Result<egui::ColorImage, String> {
     )
     .map_err(|error| error.to_string())?;
     let em = &size * &Dim::ratio(i64::from(key.scale), 64);
+    let (numerator, denominator) = (&tree.height * &em)
+        .as_ratio()
+        .ok_or("Invalid math baseline")?;
+    let baseline = (numerator as f64 / denominator as f64) as f32;
     let width = (&tree.width * &em)
         .ceil_to_u32()
         .map_err(|error| error.to_string())?
@@ -259,12 +327,19 @@ fn raster(key: &Key, font: &MathFont) -> Result<egui::ColorImage, String> {
     for pixel in &mut image.pixels {
         *pixel = egui::Color32::from_white_alpha(pixel.a());
     }
-    Ok(image)
+    Ok(Raster { image, baseline })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture(image: egui::ColorImage) -> Raster {
+        Raster {
+            baseline: image.size[1] as f32 * 0.75,
+            image,
+        }
+    }
 
     fn key(source: &str) -> Key {
         Key {
@@ -281,16 +356,25 @@ mod tests {
         let shared = cache(&ctx);
         let (worker, requests) = mpsc::sync_channel(MAX_PENDING);
         shared.lock().unwrap().worker = Some(worker);
+        assert!(cached(&ctx, "x", false, 16.).is_none());
+        assert!(
+            shared.lock().unwrap().entries.is_empty(),
+            "Measuring paragraph spacing scheduled offscreen work"
+        );
         assert!(shared.lock().unwrap().texture(&ctx, key("x")).is_none());
         requests
             .try_recv()
             .unwrap()
             .reply
-            .send(Ok(egui::ColorImage::filled([12, 8], egui::Color32::WHITE)))
+            .send(Ok(fixture(egui::ColorImage::filled(
+                [12, 8],
+                egui::Color32::WHITE,
+            ))))
             .unwrap();
         assert_eq!(revision(&ctx), 1);
         assert_eq!(revision(&ctx), 1);
         assert_eq!(shared.lock().unwrap().bytes, 12 * 8 * 4);
+        assert_eq!(cached(&ctx, "x", false, 16.).unwrap().baseline, 6.);
         assert!(shared.lock().unwrap().texture(&ctx, key("x")).is_some());
         assert_eq!(revision(&ctx), 1);
 
@@ -324,11 +408,15 @@ mod tests {
             cache.entries.insert(
                 key(&format!("old-{index}")),
                 Entry {
-                    state: State::Ready(ctx.load_texture(
-                        "old-math",
-                        image.clone(),
-                        egui::TextureOptions::LINEAR,
-                    )),
+                    state: State::Ready(Formula {
+                        texture: ctx.load_texture(
+                            "old-math",
+                            image.clone(),
+                            egui::TextureOptions::LINEAR,
+                        ),
+                        size: egui::vec2(image.size[0] as f32, image.size[1] as f32),
+                        baseline: 400.,
+                    }),
                     frame: 0,
                 },
             );
@@ -343,7 +431,7 @@ mod tests {
         let request = requests
             .try_recv()
             .expect("stale textures must not block new formulas");
-        request.reply.send(Ok(image)).unwrap();
+        request.reply.send(Ok(fixture(image))).unwrap();
         assert!(cache.texture(&ctx, next).is_some());
         assert_eq!(cache.entries.len(), 8);
         assert!(cache.bytes <= MAX_CACHE_BYTES);
@@ -363,7 +451,10 @@ mod tests {
                 .try_recv()
                 .unwrap()
                 .reply
-                .send(Ok(egui::ColorImage::filled([1, 1], egui::Color32::WHITE)))
+                .send(Ok(fixture(egui::ColorImage::filled(
+                    [1, 1],
+                    egui::Color32::WHITE,
+                ))))
                 .unwrap();
         }
         assert!(cache.texture(&ctx, key("next")).is_none());
@@ -394,7 +485,10 @@ mod tests {
                 &font,
             )
             .unwrap();
-            assert!(image.pixels.iter().any(|pixel| pixel.a() > 0), "{source}");
+            assert!(
+                image.image.pixels.iter().any(|pixel| pixel.a() > 0),
+                "{source}"
+            );
         }
     }
 

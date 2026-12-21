@@ -30,6 +30,13 @@ pub struct Run {
 /// Normalized Jupyter events tagged with their originating execution snapshot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
+    /// Update an existing display after its originating cell has finished.
+    Display {
+        /// Existing Jupyter display identity.
+        display_id: String,
+        /// Replacement nbformat MIME output.
+        output: Value,
+    },
     /// Host-admitted output replay, already source-bound by the desktop attachment.
     /// Both full snapshots and incremental deltas share this path, preserving the
     /// host's retained output after the execution allowance is reduced.
@@ -211,6 +218,22 @@ impl Kernel {
         self.status = "Interrupting…".into();
         Ok(())
     }
+    /// Forward bounded widget protocol data without creating an execution or changing its queue.
+    pub fn widget(&mut self, comm_id: String, data: Value) -> Result<()> {
+        ensure!(self.ready && !self.failed, "Widget kernel is not connected");
+        ensure!(
+            !comm_id.is_empty()
+                && comm_id.len() <= 128
+                && data.is_object()
+                && matches!(data["method"].as_str(), Some("update" | "custom"))
+                && (data["method"] != "update" || data["state"].is_object())
+                && (data["method"] != "custom" || data["content"].is_object())
+                && serde_json::to_vec(&data)?.len() <= 128 * 1024,
+            "Invalid notebook widget message"
+        );
+        self.session
+            .send(&json!({"cmd":"widget", "comm_id":comm_id, "data":data}))
+    }
     /// Stop the kernel transport and discard pending executions.
     pub fn stop(&mut self) {
         let _ = self.session.send(&json!({"cmd":"shutdown"}));
@@ -284,6 +307,14 @@ impl Kernel {
                                     update: message["update"] == true,
                                     display_id: message["display_id"].as_str().map(str::to_owned),
                                 });
+                            } else if message["update"] == true
+                                && let Some(display_id) = message["display_id"].as_str()
+                                && display_id.len() <= 1024
+                            {
+                                events.push(Event::Display {
+                                    display_id: display_id.into(),
+                                    output: message["output"].take(),
+                                });
                             }
                         }
                         "clear" => {
@@ -323,7 +354,7 @@ impl Kernel {
                             &mut events,
                         ),
                         "warning" => {
-                            if run.is_some() {
+                            if run.is_some() || message["id"] == 0 {
                                 events.push(Event::Warning(
                                     message["message"]
                                         .as_str()

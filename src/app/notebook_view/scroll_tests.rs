@@ -76,6 +76,7 @@ fn image(app: &mut EditorApp, ctx: &egui::Context) -> u64 {
         .unwrap();
     let identity = output_image::Identity::new(&view.book.cells[0].outputs()[0], 0);
     let decoded = crate::images::Decoded {
+        animation: None,
         pixels: Arc::new(egui::ColorImage::filled([8, 2], egui::Color32::WHITE)),
         original: [2400, 600],
         format: "PNG".into(),
@@ -141,6 +142,7 @@ fn markdown_image_geometry_survives_discarding_its_preview_and_pixels() {
     preview.complete(
         requests[0].0.clone(),
         Ok(crate::images::Decoded {
+            animation: None,
             pixels: Arc::new(egui::ColorImage::filled([200, 200], egui::Color32::WHITE)),
             original: [200, 200],
             format: "PNG".into(),

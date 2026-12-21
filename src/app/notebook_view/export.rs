@@ -90,7 +90,7 @@ pub(in crate::app) struct ImageExport {
     data: String,
 }
 impl ImageExport {
-    /// Retain original PNG/JPEG bytes; never export the reduced GPU preview texture.
+    /// Retain original image bytes, including GIF frames; never export a reduced texture.
     pub(super) fn capture(
         document: u64,
         path: &str,
@@ -99,7 +99,7 @@ impl ImageExport {
         bundle: &Value,
     ) -> Result<Self> {
         let (data, _) =
-            image_bundle(bundle).context("This output has no exportable PNG or JPEG image")?;
+            image_bundle(bundle).context("This output has no exportable PNG, JPEG or GIF image")?;
         let bytes = STANDARD
             .decode(&data)
             .context("The image output contains invalid base64")?;
@@ -108,7 +108,8 @@ impl ImageExport {
         {
             image::ImageFormat::Png => "png",
             image::ImageFormat::Jpeg => "jpg",
-            _ => anyhow::bail!("Only PNG and JPEG notebook images can be saved"),
+            image::ImageFormat::Gif => "gif",
+            _ => anyhow::bail!("Only PNG, JPEG and GIF notebook images can be saved"),
         };
         // The codec signature decides the extension even if a notebook's MIME label is inaccurate.
         let path = std::path::Path::new(path);
@@ -179,10 +180,22 @@ impl EditorApp {
 }
 
 const MAX_IMAGE_PREVIEW_BYTES: usize = 32 * 1024 * 1024;
+const IMAGE_FORMATS: [(&str, &str); 3] = [
+    ("image/png", "output.png"),
+    ("image/jpeg", "output.jpg"),
+    ("image/gif", "output.gif"),
+];
+
+/// Route rich image output ahead of an object's text/plain representation.
+pub(super) fn is_image_bundle(bundle: &Value) -> bool {
+    IMAGE_FORMATS
+        .iter()
+        .any(|(mime, _)| bundle.get(*mime).is_some())
+}
 
 /// Share preview/export MIME selection and its encoded bound with Markdown attachments.
 pub(super) fn image_bundle(bundle: &Value) -> Option<(String, String)> {
-    for (mime, path) in [("image/png", "output.png"), ("image/jpeg", "output.jpg")] {
+    for (mime, path) in IMAGE_FORMATS {
         let size = match &bundle[mime] {
             Value::String(text) => Some(text.len()),
             Value::Array(parts) => parts.iter().try_fold(0usize, |size, value| {
@@ -272,6 +285,55 @@ mod tests {
             assert!(files::local(&request).is_err());
             assert_eq!(std::fs::read(reply.path).unwrap(), b"external content");
         }
+    }
+
+    #[test]
+    fn gif_output_takes_precedence_over_object_text_and_exports_every_frame() {
+        let mut bytes = vec![];
+        {
+            let mut encoder = gif::Encoder::new(&mut bytes, 2, 1, &[255, 0, 0, 0, 255, 0]).unwrap();
+            encoder.set_repeat(gif::Repeat::Infinite).unwrap();
+            for color in [0, 1] {
+                encoder
+                    .write_frame(&gif::Frame {
+                        width: 2,
+                        height: 1,
+                        delay: 10,
+                        buffer: std::borrow::Cow::Owned(vec![color; 2]),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+        }
+        let encoded = STANDARD.encode(&bytes);
+        let bundle = json!({
+            "image/gif": [encoded[..12], encoded[12..]],
+            "text/plain": "<IPython.core.display.Image object>"
+        });
+        assert!(is_image_bundle(&bundle));
+        assert!(!is_image_bundle(&json!({"text/plain": "ordinary text"})));
+        assert_eq!(image_bundle(&bundle), Some((encoded, "output.gif".into())));
+        let budget = Arc::new(crate::images::Budget::default());
+        let (data, path) = image_bundle(&bundle).unwrap();
+        let preview = crate::images::decode(&data, &path, &budget, 4096).unwrap();
+        assert!(preview.animation.is_some());
+        // Desktop clipboard images remain a full-resolution, straight-RGBA poster.
+        let copy = crate::images::decode_original(&data, &path, &budget).unwrap();
+        assert_eq!(copy.rgba.dimensions(), (2, 1));
+        assert_eq!(copy.rgba.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = || ImageExport::capture(42, "book.ipynb", 1, 1, &bundle).unwrap();
+        assert!(snapshot().suggested_path.ends_with(".gif"));
+        assert!(snapshot().request("flattened.png".into()).is_err());
+        let request = snapshot()
+            .request(root.path().join("animation").to_string_lossy().into_owned())
+            .unwrap();
+        let reply = files::local(&request).unwrap();
+        assert_eq!(std::fs::read(&reply.path).unwrap(), bytes);
+        assert!(reply.path.ends_with(".gif"));
+        assert!(files::local(&request).is_err());
+        drop((preview, copy));
+        assert_eq!(budget.used(), 0);
     }
 
     #[test]

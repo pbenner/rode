@@ -204,6 +204,7 @@ impl Renderer {
         self.read(&mut pixels, cancel, start)?;
         Ok((
             images::Decoded {
+                animation: None,
                 pixels: Arc::new(eframe::egui::ColorImage::from_rgba_unmultiplied(
                     [width, height],
                     &pixels,
