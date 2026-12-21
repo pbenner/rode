@@ -105,6 +105,87 @@ fn wheel(point: egui::Pos2, delta: egui::Vec2) -> Vec<egui::Event> {
 }
 
 #[test]
+fn find_reveals_matches_inside_tall_cells_without_taking_keyboard_focus() {
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    let document = app.documents[0].id;
+    app.documents[0].notebook_mut().unwrap().book.cells[0]
+        .set_source(format!("{}needle", "# padding\n".repeat(100)));
+    for _ in 0..3 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let (id, mut state) = scroll(&ctx, document);
+    state.offset.y = 0.;
+    state.store(&ctx, id);
+    app.editor.show_find = true;
+    app.editor.find_focus = true;
+    app.editor.find = "needle".into();
+    let target = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("# padding\n") => {
+                    let cursor = text
+                        .galley
+                        .pos_from_cursor(egui::text::CCursor::new(
+                            text.galley.text().chars().count(),
+                        ))
+                        .translate(text.pos.to_vec2());
+                    Some((cursor.center(), shape.clip_rect))
+                }
+                _ => None,
+            })
+            .expect("Tall cell was not painted")
+    };
+    let before = frame(&mut app, &ctx, vec![]);
+    let (cursor, clip) = target(&before);
+    assert!(!clip.contains(cursor), "Fixture match was already visible");
+    let field = ctx.memory(|memory| memory.focused()).unwrap();
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let painted = frame(&mut app, &ctx, vec![]);
+    let (_, found) = scroll(&ctx, document);
+    let (cursor, clip) = target(&painted);
+    assert!(clip.contains(cursor), "Long-cell match was not revealed");
+    assert_eq!(ctx.memory(|memory| memory.focused()), Some(field));
+    frame(&mut app, &ctx, vec![]);
+    let (_, settled) = scroll(&ctx, document);
+    assert!(
+        (settled.offset.y - found.offset.y).abs() < 1.,
+        "Search kept resetting the scroll position"
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let returned = frame(&mut app, &ctx, vec![]);
+    let (cursor, clip) = target(&returned);
+    assert!(!app.editor.show_find);
+    assert_ne!(ctx.memory(|memory| memory.focused()), Some(field));
+    assert!(
+        clip.contains(cursor),
+        "Closing search scrolled away from the matched text"
+    );
+}
+
+#[test]
 fn reloading_a_plot_texture_keeps_its_allocated_height() {
     let ctx = egui::Context::default();
     let mut app = app(&ctx);

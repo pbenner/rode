@@ -6,6 +6,7 @@
 //! terminals.
 use crate::sandbox::PlanExt as _;
 pub(super) mod export;
+mod find;
 mod output_image;
 mod outputs;
 mod session;
@@ -117,6 +118,7 @@ pub(in crate::app) enum Replacement {
 /// Disposable state derived from one parsed notebook. Replacing this also drops
 /// the decode receiver, so results from the previous content cannot reach the new view.
 struct Presentation {
+    find: find::State,
     widgets: widgets::View,
     outputs: outputs::View,
     source_mode: bool,
@@ -139,6 +141,7 @@ impl Presentation {
         let active = book.cells.first().map(|c| c.uid).unwrap_or(0);
         let (tx, rx) = mpsc::channel();
         Self {
+            find: Default::default(),
             widgets: widgets::View::new(&book.data["metadata"]),
             outputs: Default::default(),
             active,

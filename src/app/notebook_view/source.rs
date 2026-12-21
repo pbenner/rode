@@ -35,6 +35,7 @@ impl Editor<'_> {
         language: &str,
         focus: bool,
         selection: Option<(usize, usize)>,
+        find_highlight: Option<(usize, usize)>,
     ) -> Edit {
         let ctx = ui.ctx().clone();
         let id = egui::Id::new(("notebook-source", self.document, cell.uid));
@@ -68,7 +69,21 @@ impl Editor<'_> {
                 )
             };
             job.wrap.max_width = wrap;
-            ui.fonts_mut(|fonts| fonts.layout_job(job))
+            let mut galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+            if let Some((start, end)) = find_highlight
+                && !ctx.memory(|memory| memory.has_focus(id))
+            {
+                egui::text_selection::visuals::paint_text_selection(
+                    &mut galley,
+                    ui.visuals(),
+                    &egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(start),
+                        egui::text::CCursor::new(end),
+                    ),
+                    None,
+                );
+            }
+            galley
         };
         let before = cell.source.clone();
         let glow = self.themes.glow_layer(ui);
@@ -85,6 +100,17 @@ impl Editor<'_> {
         crate::keyboard::editor_target(ui, "Notebook cell source", &response.response);
         self.themes
             .paint_glow(ui, glow, &response.galley, response.galley_pos);
+        if (focus || selection.is_some())
+            && let Some(range) = response.state.cursor.char_range()
+        {
+            // Programmatic selection/focus must reveal its cursor even when
+            // find still owns focus. TextEdit auto-scrolls only focused edits.
+            let cursor = response
+                .galley
+                .pos_from_cursor(range.primary)
+                .translate(response.galley_pos.to_vec2());
+            ui.scroll_to_rect(cursor, None);
+        }
         if focus {
             response.response.request_focus();
         }

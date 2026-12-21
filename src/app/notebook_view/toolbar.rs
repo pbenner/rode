@@ -183,52 +183,7 @@ impl EditorApp {
                     action = Some(settings_action);
                 }
                 if self.editor.show_find {
-                    ui.horizontal(|ui| {
-                        let response = ui.add(crate::keyboard::named(
-                            "Find in cell sources…",
-                            crate::text_edit::TextEdit::singleline(&mut self.editor.find)
-                                .hint_text("Find in cell sources…")
-                                .desired_width(220.),
-                        ));
-                        if self.editor.find_focus {
-                            response.request_focus();
-                            self.editor.find_focus = false;
-                        }
-                        ui_probe::button(ui, "notebook-find", &response);
-                        ui_probe::value(ui, "notebook-find-value", &response, &self.editor.find);
-                        if (crate::keyboard::button(ui, "Next").clicked()
-                            || (response.has_focus() || response.lost_focus())
-                                && ui.input(|i| i.key_pressed(Key::Enter)))
-                            && !self.editor.find.is_empty()
-                        {
-                            let start = view.active_index().unwrap_or(0);
-                            if let Some((at, range)) = (0..view.book.cells.len())
-                                .map(|n| (start + n + 1) % view.book.cells.len())
-                                .find_map(|at| {
-                                    find_matches(
-                                        &view.book.cells[at].source,
-                                        &self.editor.find,
-                                        self.editor.case_sensitive,
-                                    )
-                                    .first()
-                                    .copied()
-                                    .map(|r| (at, r))
-                                })
-                            {
-                                let cell = &view.book.cells[at];
-                                let a = cell.source[..range.0].chars().count();
-                                let b = cell.source[..range.1].chars().count();
-                                view.render.active = cell.uid;
-                                view.render.selection = Some((cell.uid, a, b));
-                                view.render.focus = Some(cell.uid);
-                                view.render.reveal = true;
-                                view.render.cells.entry(cell.uid).or_default().previewing = false;
-                            }
-                        }
-                        if crate::keyboard::button(ui, "Close").clicked() {
-                            self.editor.show_find = false;
-                        }
-                    });
+                    self.notebook_find(ui, view);
                 }
             }
             if let Some(error) = view.session.shutdown_error() {

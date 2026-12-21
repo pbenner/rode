@@ -141,12 +141,44 @@ def save_as(ui, name):
     ui.wait((ui.project_root / name).exists, "Notebook Save As failed")
 
 
+def search_navigation(ui, label="search"):
+    # Search owns Enter until explicitly closed; navigating does not edit or execute.
+    initial = notebook(ui)
+    cells = initial["cells"]
+    key("f", ("Control_L",))
+    ui.fill("notebook-find", "counter")
+    for trigger, at, start in [
+        ("next", 1, 0),
+        ("next", 2, 6),
+        ("previous", 1, 0),
+        ("shift-enter", 2, 6),
+        ("enter", 1, 0),
+    ]:
+        if trigger in ("next", "previous"):
+            ui.click("notebook-find-" + trigger)
+        else:
+            ui.press("notebook-find", "Return", ("Shift_L",) if trigger == "shift-enter" else ())
+        ui.control(f"notebook-find-result:{cells[at]['uid']}:{start}:{start + 7}")
+        ui.control("notebook-find", focused=True)
+        after = notebook(ui)
+        assert [c["source"] for c in after["cells"]] == [c["source"] for c in cells]
+        assert [c["execution_count"] for c in after["cells"]] == [
+            c["execution_count"] for c in cells
+        ], "Find navigation executed a cell"
+        assert not after["busy"], "Find navigation started cell execution"
+    screenshot(ui.window, label + "-find.png")
+    ui.press("notebook-find", "Escape")
+    ui.absent("notebook-find")
+    ui.control(f"notebook-cell:{cells[1]['uid']}", focused=True)
+
+
 def execution(ui, source, original, label):
     ui.open_file("demo.ipynb")
     notebook(ui)
     ui.control("markdown-math-inline")
     ui.control("markdown-math-display")
     screenshot(ui.window, label + "-opened.png")
+    search_navigation(ui, label)
     ui.click("notebook-settings")
     ui.control("notebook-settings-panel")
     ui.resize(850, 560)
@@ -193,8 +225,9 @@ def execution(ui, source, original, label):
     ui.fill("notebook-find", "plt.show()")
     key("Return")
     plot = notebook(ui)["cells"][3]
-    ui.control(f"notebook-cell:{plot['uid']}", focused=True)
+    ui.control("notebook-find", focused=True)
     key("Escape")
+    ui.control(f"notebook-cell:{plot['uid']}", focused=True)
     ui.control("notebook-output-image")
     output_index = next(
         i for i, o in enumerate(book["cells"][3]["outputs"]) if "image/png" in o.get("data", {})
@@ -298,8 +331,9 @@ def execution(ui, source, original, label):
     ui.fill("notebook-find", "counter = 40")
     key("Return")
     first = notebook(ui)["cells"][1]
-    ui.control(f"notebook-cell:{first['uid']}", focused=True)
+    ui.control("notebook-find", focused=True)
     key("Escape")
+    ui.control(f"notebook-cell:{first['uid']}", focused=True)
     text("counter = 41")
     expected = "".join(original["cells"][1]["source"]).replace("counter = 40", "counter = 41")
     ui.value(f"notebook-cell:{first['uid']}-value", expected, focused=True)
@@ -320,8 +354,9 @@ def execution(ui, source, original, label):
     key("f", ("Control_L",))
     ui.fill("notebook-find", "counter = 41")
     key("Return")
-    ui.control(f"notebook-cell:{first['uid']}", focused=True)
+    ui.control("notebook-find", focused=True)
     key("Escape")
+    ui.control(f"notebook-cell:{first['uid']}", focused=True)
     before = notebook(ui)
     ui.command("Notebook: Run cell and select next")
     completed(ui, before, [1])
@@ -396,8 +431,9 @@ def execution_progress(ui, source, label):
     key("f", ("Control_L",))
     ui.fill("notebook-find", "progress-2.ready")
     key("Return")
-    ui.control(last_source, focused=True)
+    ui.control("notebook-find", focused=True)
     key("Escape")
+    ui.control(last_source, focused=True)
     ui.absent(f"notebook-running-cell:{first['uid']}")
     ui.value("notebook-running-status", "Running cell 2 of 4")
     screenshot(ui.window, label + "-running-offscreen.png")

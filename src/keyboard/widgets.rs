@@ -46,7 +46,9 @@ pub(crate) fn text_shortcuts_allowed(
         let mut ime_frame = *composing;
         for event in &input.events {
             if let egui::Event::Ime(event) = event {
-                ime_frame = true;
+                // Native focus transfers can emit Disabled without a composition.
+                // That notification must not swallow the next ordinary key.
+                ime_frame |= !matches!(event, egui::ImeEvent::Disabled);
                 *composing = matches!(event, egui::ImeEvent::Enabled | egui::ImeEvent::Preedit(_));
             }
         }

@@ -60,25 +60,29 @@ impl EditorApp {
             ui.style_mut().always_scroll_the_only_direction = false;
             let mut visible = HashSet::new();
             // Cached heights can shrink when execution clears old output.
-            // Keep revealing a pending source target until it actually renders.
+            // Keep revealing a pending source selection or focus until it actually renders.
             // Reading Markdown has no source editor, so its initial focus intent
             // must not continually reset ordinary scrolling.
-            let pending_focus = view.render.focus.and_then(|uid| {
-                view.book.cells.iter().position(|cell| {
-                    cell.uid == uid
-                        && (cell.kind() != "markdown"
-                            || view
-                                .render
-                                .cells
-                                .get(&uid)
-                                .is_some_and(|state| !state.previewing))
-                })
-            });
-            if pending_focus.is_some() {
+            let pending_source = view
+                .render
+                .focus
+                .or(view.render.selection.map(|s| s.0))
+                .and_then(|uid| {
+                    view.book.cells.iter().position(|cell| {
+                        cell.uid == uid
+                            && (cell.kind() != "markdown"
+                                || view
+                                    .render
+                                    .cells
+                                    .get(&uid)
+                                    .is_some_and(|state| !state.previewing))
+                    })
+                });
+            if pending_source.is_some() {
                 ctx.request_repaint();
             }
-            let reveal =
-                pending_focus.or_else(|| view.render.reveal.then(|| view.active_index()).flatten());
+            let reveal = pending_source
+                .or_else(|| view.render.reveal.then(|| view.active_index()).flatten());
             view.render.reveal = false;
             let scroll_offset = reveal.map(|at| {
                 view.book.cells[..at]
@@ -253,7 +257,8 @@ impl EditorApp {
                                 let selected = selection.filter(|(owner, _, _)| *owner == uid)
                                     .map(|(_, start, end)| (start, end));
                                 let edit = source::Editor { themes, document: id, font_size, palette }
-                                    .show(ui, cell, language, focus_cell == Some(uid), selected);
+                                    .show(ui, cell, language, focus_cell == Some(uid), selected,
+                                        view.render.find.highlight(ctx, cell));
                                 if selected.is_some() { view.render.selection = None; }
                                 if focus_cell == Some(uid) { view.render.focus = None; }
                                 if edit.focused { view.render.active = uid; }

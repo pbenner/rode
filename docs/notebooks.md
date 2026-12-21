@@ -9,7 +9,10 @@ installed kernel on the project host.
 Select a cell, edit its source and use **+ Code cell** / **+ Markdown cell** to
 insert below it. The cell toolbar changes type, moves or deletes cells. Text
 retains native undo; structural cell changes have no separate undo history.
-**Ctrl+F** searches cell sources.
+**Ctrl+F** searches cell sources. Use **Previous** / **Next**, **Shift+Enter** /
+**Enter** to move between matches, including within a cell. Search keeps focus
+and wraps around the notebook; **Escape** closes it and returns to the matched
+cell. Enter in a cell continues to edit its source.
 
 Markdown previews use a compact layout. **Edit** opens the source/toolbar;
 **Preview** or **Shift+Enter** renders it again. Headings, lists, tables, links,
