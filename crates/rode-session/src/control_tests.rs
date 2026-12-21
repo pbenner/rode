@@ -86,8 +86,10 @@ fn runtime_directory_replacement_cannot_redirect_host_artifact_writes() {
 }
 
 #[test]
-fn authenticated_control_requires_the_current_protocol() {
-    for protocol in [PROTOCOL, PROTOCOL - 1] {
+fn authenticated_control_requires_the_current_protocol_including_widget_commands() {
+    // Protocol 39 can launch the current Python bridge and display widgets,
+    // but its runtime command decoder disconnects on the first interaction.
+    for (protocol, compatible) in [(PROTOCOL, true), (39, false)] {
         let dir = tempfile::tempdir().unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let address = control_address(&fs::metadata(dir.path()).unwrap()).unwrap();
@@ -105,18 +107,16 @@ fn authenticated_control_requires_the_current_protocol() {
         });
         let result = connect_control(dir.path());
         server.join().unwrap();
-        if protocol == PROTOCOL {
+        if compatible {
             assert_eq!(
                 result.unwrap().peer_addr().unwrap().as_abstract_name(),
                 address.as_abstract_name()
             );
         } else {
-            assert!(
-                result
-                    .unwrap_err()
-                    .to_string()
-                    .contains("protocol mismatch")
-            );
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("protocol mismatch"), "{error}");
+            assert!(error.contains(&format!("running {protocol}")), "{error}");
+            assert!(error.contains("Existing jobs were not touched"), "{error}");
         }
     }
 }

@@ -8,9 +8,9 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Required service protocol, including retained helper and runtime-cache leases.
-/// Older services cannot protect captured launch paths after desktop loss.
-pub const PROTOCOL: u32 = 39;
+/// Required service protocol, including notebook widget commands.
+/// Pre-widget services reject those commands and disconnect the runtime view.
+pub const PROTOCOL: u32 = 40;
 
 /// Host-service metadata for one terminal; no live PTY handle is transferred to clients.
 #[derive(Clone, Debug, Serialize, Deserialize)]

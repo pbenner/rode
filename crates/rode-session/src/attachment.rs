@@ -27,9 +27,11 @@ pub(super) fn forward_commands<T: DeserializeOwned + 'static>(
             if !leased {
                 input.unbounded();
             }
-            let _ = forward(&mut BufReader::new(input), line_limit, |command| {
+            if let Err(error) = forward(&mut BufReader::new(input), line_limit, |command| {
                 send(&mut stream, &command)
-            });
+            }) {
+                eprintln!("Attachment command failed: {error:#}");
+            }
         }
         let _ = stream.shutdown(Shutdown::Both);
     });

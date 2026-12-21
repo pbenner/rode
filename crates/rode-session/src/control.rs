@@ -134,9 +134,13 @@ pub fn connect_control(dir: &Path) -> Result<UnixStream> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     send_json(&mut stream, &Request::Protocol)?;
+    let response = recv_json::<_, Response>(&mut stream)?.checked()?;
+    let Response::Protocol(version) = response else {
+        anyhow::bail!("Missing session service protocol reply")
+    };
     ensure!(
-        matches!(recv_json::<_, Response>(&mut stream)?.checked()?, Response::Protocol(version) if version == PROTOCOL),
-        "Terminal service protocol mismatch; use the matching service in a new runtime directory"
+        version == PROTOCOL,
+        "Session service protocol mismatch: running {version}, required {PROTOCOL}. Close sessions in the older RODE version before restarting its background service, or use a separate RODE_SESSION_DIR. Existing jobs were not touched."
     );
     Ok(stream)
 }

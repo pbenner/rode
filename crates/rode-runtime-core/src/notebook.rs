@@ -236,6 +236,7 @@ impl Kernel {
     }
     /// Stop the kernel transport and discard pending executions.
     pub fn stop(&mut self) {
+        self.ready = false;
         let _ = self.session.send(&json!({"cmd":"shutdown"}));
         self.session.stop();
         self.queue.clear();

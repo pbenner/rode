@@ -642,6 +642,7 @@ Path('slider-id').write_text(slider.model_id)
             output_values(&events).any(|output| output["data"][MIME]["state"].is_object()),
             "No widget state: {events:?}"
         );
+        assert!(kernel.widgets_connected());
         let id = std::fs::read_to_string(root.path().join("slider-id")).unwrap();
         kernel
             .widget(
@@ -675,6 +676,10 @@ Path('slider-id').write_text(slider.model_id)
             std::thread::sleep(Duration::from_millis(5));
         }
         kernel.stop();
+        assert!(
+            !kernel.widgets_connected(),
+            "Stopped kernels must disable widget controls"
+        );
     }
 }
 fn wait(kernel: &mut Kernel, done: usize) -> Vec<Event> {

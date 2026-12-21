@@ -334,7 +334,12 @@ impl Kernel {
     pub fn widgets_connected(&self) -> bool {
         match &self.backend {
             Backend::Direct(kernel) => kernel.ready() && !kernel.is_finished(),
-            Backend::Host(host) => self.ready && host.info.as_ref().is_some_and(|info| info.alive),
+            Backend::Host(host) => {
+                self.ready
+                    && host.connected()
+                    && host.error.is_none()
+                    && host.info.as_ref().is_some_and(|info| info.alive)
+            }
         }
     }
     /// Clear retained host output without changing Python state.
@@ -365,6 +370,7 @@ impl Kernel {
             Backend::Host(host) => host.end(),
         }
         self.busy = false;
+        self.ready = false;
         self.status = "Stopped".into();
     }
     /// Drop the view according to the host's acknowledged persistence setting.

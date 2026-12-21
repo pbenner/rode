@@ -116,6 +116,8 @@ pub struct Client {
     pub info: Option<Info>,
     /// Current attachment/preparation failure; does not imply the host job ended.
     pub error: Option<String>,
+    /// Keep bounded bridge diagnostics until exit without treating warnings as failures.
+    diagnostics: String,
     initial_persistence: bool,
     persistence_change: Option<bool>,
 }
@@ -243,6 +245,7 @@ impl Client {
             state: None,
             info,
             error: None,
+            diagnostics: String::new(),
             initial_persistence: persistent,
             persistence_change: None,
         }
@@ -275,6 +278,7 @@ impl Client {
         )?;
         self.lifecycle = Lifecycle::Connecting(bridge);
         self.incoming = Default::default();
+        self.diagnostics.clear();
         self.info = Some(info);
         Ok(())
     }
@@ -394,15 +398,18 @@ impl Client {
                         if self.error.is_none()
                             && !matches!(self.lifecycle, Lifecycle::Ending(_) | Lifecycle::Ended)
                         {
-                            self.error = Some(format!(
+                            let mut message = format!(
                                 "Runtime view disconnected ({code:?}); persistent work may still be running. Reattach from Sessions."
-                            ));
+                            );
+                            if !self.diagnostics.trim().is_empty() {
+                                message.push('\n');
+                                message.push_str(self.diagnostics.trim());
+                            }
+                            self.error = Some(message);
                         }
                     }
                     process::Event::Stderr(error) => {
-                        if !connected {
-                            self.error = Some(error);
-                        }
+                        rode_agent_core::io::append_diagnostic(&mut self.diagnostics, &error);
                     }
                     process::Event::Started => {}
                 }
@@ -572,6 +579,87 @@ impl Drop for Client {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[test]
+    fn bridge_warnings_are_nonfatal_during_startup_and_after_attachment() {
+        for attached in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let plan = sandbox::Plan {
+                root: root.path().to_string_lossy().into(),
+                ..Default::default()
+            };
+            let script = concat!(
+                "printf 'startup warning\\n' >&2; ",
+                "read -r command; ",
+                "printf 'widget command rejected\\n' >&2; ",
+                "exit 1",
+            );
+            let bridge = process::Session::start(
+                process::Launch {
+                    argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                    plan: plan.clone(),
+                    remote: None,
+                    python: "off".into(),
+                    python_program: false,
+                    native_debug: false,
+                    line_limit: service::ATTACHMENT_LINE_LIMIT,
+                },
+                Arc::new(|| {}),
+            )
+            .unwrap();
+            let lifecycle = if attached {
+                Lifecycle::Attached(bridge)
+            } else {
+                Lifecycle::Connecting(bridge)
+            };
+            let mut client = Client::new(
+                plan,
+                None,
+                Identity {
+                    id: "diagnostic-fixture".into(),
+                    policy: "fixture-policy".into(),
+                },
+                true,
+                lifecycle,
+                None,
+                Arc::new(|| {}),
+            );
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !client.diagnostics.contains("startup warning") {
+                client.poll();
+                assert_eq!(client.connected(), attached, "{:?}", client.error);
+                assert!(std::time::Instant::now() < until, "Missing bridge warning");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(
+                client.error.is_none(),
+                "Warnings must not disable live controls"
+            );
+            if !attached {
+                continue;
+            }
+            client
+                .send(Command::Widget {
+                    comm_id: "slider".into(),
+                    data: serde_json::json!({"method":"update", "state":{"value":1}}),
+                })
+                .unwrap();
+            while !client.offline() {
+                client.poll();
+                assert!(std::time::Instant::now() < until, "Bridge did not exit");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let error = client.error.as_ref().unwrap();
+            assert!(
+                error.contains("Runtime view disconnected (Some(1))"),
+                "{error}"
+            );
+            assert!(
+                error.contains("startup warning\nwidget command rejected"),
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn shutdown_recovery_reuses_only_the_same_destination_and_keeps_captured_authority() {
