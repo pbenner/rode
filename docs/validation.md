@@ -280,6 +280,10 @@ When adding a fixture, reuse `scripts/ui_fixture.py`, `scripts/ui_harness.py` an
   not completion. Do not retry activating input or substitute fixed delays.
 - Read complete newline-terminated protocol records. Publish file readiness markers
   atomically; existence before a write finishes is not an acknowledgement.
+- UI snapshots and input receipts wake on file-change notifications. Keep bounded
+  fallback checks for hosts without notifications. Hold delayed fixture work with
+  `scripts/fixture_events.py` release gates or `tests/support/gate.rs` until the
+  observer confirms the state under test, rather than guessing a work duration.
 - Keep private fixture directories and explicit tool overrides. Test under varied
   umasks without weakening production ownership/permission checks.
 - Bind helpers, jobs and SSH masters to their exact fixture identities. Cleanup

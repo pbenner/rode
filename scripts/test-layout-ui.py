@@ -340,7 +340,7 @@ with fixture_directory(prefix="rode-layout-ui-") as base:
             key("t", ("Control_L", "Shift_L"))
             terminal_focus(ui)
             screenshot(window, "terminal-full-height.png")
-            text("stty size > terminal.size\n")
+            text("stty size > terminal.size.pending && mv terminal.size.pending terminal.size\n")
             wait_for(
                 lambda: (root / "terminal.size").exists(),
                 "Terminal input stopped working after expanding to full height",

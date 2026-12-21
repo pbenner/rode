@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -36,6 +36,34 @@ from ui_harness import (
     wait_for_ui_state,
     wait_for_window,
 )
+
+
+def setUpModule():
+    # These tests supply synthetic snapshots and control their own feedback.
+    # Real file notifications are exercised by test-fixture-support and every
+    # native UI scenario; an imaginary snapshot must not incur a real wait.
+    feedback = ExitStack()
+    feedback.enter_context(patch("ui_harness.FileChanges"))
+    unittest.addModuleCleanup(feedback.close)
+
+
+@contextmanager
+def feedback_timeout(when=lambda: True):
+    """Advance the fake deadline when awaited feedback does not arrive.
+
+    This is independent of how often the harness checks its clock.
+    """
+    with (
+        patch("ui_harness.time.monotonic", return_value=0) as clock,
+        patch("ui_harness.FileChanges") as changes,
+    ):
+
+        def wait(_remaining):
+            if when():
+                clock.return_value = 100
+
+        changes.return_value.__enter__.return_value.wait.side_effect = wait
+        yield
 
 
 class PixelImageTests(unittest.TestCase):
@@ -377,11 +405,13 @@ class InputReceiptTests(unittest.TestCase):
             patch.object(
                 self.target, "counts", side_effect=[dict(keys=1), dict(keys=1), dict(keys=2)]
             ) as counts,
+            patch("ui_harness.FileChanges") as changes,
             patch("ui_harness.time.sleep") as sleep,
         ):
             self.target.wait(dict(keys=2))
         self.assertEqual(counts.call_count, 3)
-        self.assertEqual(sleep.call_args_list, [call(0.01), call(0.01)])
+        self.assertEqual(changes.return_value.__enter__.return_value.wait.call_count, 2)
+        sleep.assert_not_called()
 
     def test_missing_delivery_times_out_with_observed_counters(self):
         with (
@@ -890,7 +920,6 @@ class ButtonReadinessTests(unittest.TestCase):
             ],
         }
         self.read = patch("ui_harness.Path.read_text", return_value=json.dumps(self.state)).start()
-        patch("ui_harness.time.sleep").start()
         patch("ui_harness.window_geometry", return_value=(100, 200, 1200, 900)).start()
         self.move = patch("ui_harness.move_pointer").start()
         self.addCleanup(patch.stopall)
@@ -1040,7 +1069,7 @@ class ButtonReadinessTests(unittest.TestCase):
         with (
             patch("ui_harness.focus_window"),
             patch("ui_harness.click") as click,
-            patch("ui_harness.time.monotonic", side_effect=[0, *([0] * 12), 21]),
+            feedback_timeout(lambda: self.move.call_count == 9),
             self.assertRaisesRegex(AssertionError, "Install Codex"),
         ):
             click_button(0x123, self.process, "log", "state", "Install Codex")
@@ -1116,7 +1145,7 @@ class ButtonReadinessTests(unittest.TestCase):
         with (
             patch("ui_harness.focus_window"),
             patch("ui_harness.click") as click,
-            patch("ui_harness.time.monotonic", side_effect=[0, 0, 21]),
+            feedback_timeout(),
         ):
             with self.assertRaisesRegex(AssertionError, "Install Codex"):
                 click_button(0x123, self.process, "log", "state", "Install Codex")
@@ -1154,7 +1183,7 @@ class ButtonReadinessTests(unittest.TestCase):
         self.assertEqual(self.read.call_count, 4)
 
     def test_missing_edit_times_out_instead_of_sending_the_next_action(self):
-        with patch("ui_harness.time.monotonic", side_effect=[0, 0, 21]):
+        with feedback_timeout():
             with self.assertRaisesRegex(AssertionError, "Install Codex.*log"):
                 wait_for_button(
                     0x123, self.process, "log", "state", "Install Codex", changed_after=10
@@ -1163,7 +1192,7 @@ class ButtonReadinessTests(unittest.TestCase):
     def test_timeout_identifies_disabled_control_and_log(self):
         self.state["buttons"][0]["enabled"] = False
         self.read.return_value = json.dumps(self.state)
-        with patch("ui_harness.time.monotonic", side_effect=[0, 0, 21]):
+        with feedback_timeout():
             with self.assertRaisesRegex(AssertionError, "Install Codex.*False.*startup.log"):
                 self.wait()
 
@@ -1227,7 +1256,7 @@ class NativeInteractionTests(unittest.TestCase):
                 return_value=self.dismissal_state(10, "git-output-close", "git-output-view"),
             ),
             patch("ui_harness.time.sleep"),
-            patch("ui_harness.time.monotonic", side_effect=[0, 0, 0, 0, 13]),
+            feedback_timeout(),
             self.assertRaisesRegex(AssertionError, "did not dismiss.*git-output"),
         ):
             try:
@@ -1336,7 +1365,7 @@ class PaletteReadinessTests(unittest.TestCase):
 
     def test_missing_complete_query_fails_without_click_or_return_or_retry(self):
         self.read.return_value = self.state("command-palette-input")
-        with patch("ui_harness.time.monotonic", side_effect=[0, 0, 0, 0, 13]):
+        with feedback_timeout():
             with self.assertRaisesRegex(AssertionError, "command-match:Terminal: New terminal"):
                 self.command()
         self.click.assert_not_called()
@@ -1608,6 +1637,25 @@ class NativeUIReadinessTests(unittest.TestCase):
             self.assertFalse(acknowledged(states[0]))
             self.assertTrue(acknowledged(states[1]))
             self.assertFalse(acknowledged(dict(states[1], scrolling=True)))
+
+    def test_scrolling_waits_for_the_previous_image_to_leave_the_viewport(self):
+        target = dict(name="last-image", enabled=True)
+        previous = dict(name="first-image", enabled=True)
+        states = [
+            dict(self.paint_state(0), buttons=[previous, target]),
+            dict(self.paint_state(1), buttons=[previous, target]),
+            dict(self.paint_state(2), buttons=[target]),
+        ]
+        with (
+            patch.object(self.ui, "layout", side_effect=states),
+            patch.object(self.ui, "control", return_value=(245, 367)),
+            patch("ui_harness.wait_for_button", return_value=(260, 280)) as hover,
+            patch("ui_harness.focus_window"),
+            patch("ui_harness.click") as click,
+        ):
+            self.ui.scroll_to_control("last-image", over="list-child", also_absent=("first-image",))
+            self.assertEqual(click.call_args_list, [call(245, 367, button=5)] * 2)
+            hover.assert_called_once()
 
     def test_visual_background_waits_for_painted_pixels_without_a_fixed_render_delay(self):
         with (

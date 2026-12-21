@@ -263,32 +263,15 @@ def run(remote=False, isolated=False):
                 # The producer's file precedes terminal replay. Wait until the
                 # desktop has consumed its final output before checking idle RPCs.
                 ui.control("terminal-output-ended")
-                # Paused replay is the readiness barrier. The interval below
-                # measures the absence of idle RPCs, rather than awaiting startup.
+                # Observe real UI work while paused. A fixed sampling interval
+                # neither acknowledges the driver nor adds functional coverage.
                 ui.paused_debugger()
-
-                def process_stats():
-                    fields = (
-                        Path(f"/proc/{process.pid}/stat").read_text().rsplit(") ", 1)[1].split()
-                    )
-                    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), int(
-                        fields[21]
-                    ) * os.sysconf("SC_PAGE_SIZE")
-
-                before_cpu, _ = process_stats()
                 rpc_before = rpc.read_text()
-                measured_at = time.monotonic()
-                time.sleep(2)
-                after_cpu, rss = process_stats()
-                print(
-                    f"{label}: paused idle CPU {(after_cpu - before_cpu) / (time.monotonic() - measured_at) * 100:.1f}%; RSS {rss / 1024 / 1024:.1f} MiB"
-                )
-                assert rpc.read_text() == rpc_before, "Idle debugger issued new requests"
-                # Show the saved project's UI under both themes and min size.
                 ui.command("Theme: Phosphor")
                 screenshot(window, label + "-phosphor.png")
                 ui.resize(850, 560)
                 screenshot(window, label + "-compact.png")
+                assert rpc.read_text() == rpc_before, "Paused UI work issued debugger requests"
                 key("F5", ("Shift_L",))
                 wait_for(
                     lambda: (project / "disconnected.json").exists(), "Stop did not disconnect"

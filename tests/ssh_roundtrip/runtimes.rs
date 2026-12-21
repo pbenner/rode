@@ -1,6 +1,7 @@
 //! Slurm shells, notebooks and debugger sessions on the project host.
 use super::*;
 use rode::slurm::TargetExt as _;
+use std::io::Write as _;
 
 #[test]
 #[ignore = "requires the isolated sshd started by scripts/test-ssh.sh"]
@@ -269,6 +270,7 @@ fn persistent_slurm_runtimes_reattach_after_complete_ssh_disconnect() {
         };
         let done = root.join("queue-done");
         let first = root.join("queue-started");
+        let (mut release, gate) = gate::python(root, "ssh-queue-release");
         // Publish readiness only after closing the written file. The parent
         // observes existence; open(..., 'w') exposes an empty file first.
         let runs = vec![
@@ -277,7 +279,7 @@ fn persistent_slurm_runtimes_reattach_after_complete_ssh_disconnect() {
                 cell: "first".into(),
                 version: 0,
                 code: format!(
-                    "import os,time\nfrom pathlib import Path\ncounter=41\nmarker=Path({:?})\nmarker.write_text(os.environ['SLURM_JOB_ID'])\nos.replace(marker,{:?})\ntime.sleep(1)",
+                    "import os\nfrom pathlib import Path\ncounter=41\nmarker=Path({:?})\nmarker.write_text(os.environ['SLURM_JOB_ID'])\nos.replace(marker,{:?})\n{gate}",
                     first.with_extension("tmp").to_string_lossy(),
                     first.to_string_lossy()
                 ),
@@ -323,6 +325,11 @@ fn persistent_slurm_runtimes_reattach_after_complete_ssh_disconnect() {
         drop(kernel);
         drop(login);
         remote.cleanup();
+        assert!(
+            !done.exists(),
+            "Run All escaped its release gate before SSH disconnected"
+        );
+        release.write_all(b"!").unwrap();
         let until = Instant::now() + Duration::from_secs(10);
         while !done.exists() {
             assert!(Instant::now() < until, "Detached Run All did not finish");

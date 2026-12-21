@@ -68,7 +68,13 @@ with fixture_directory(prefix="rode-text-menu-") as base:
             for field in ["agent-composer", "git-commit-message"]:
                 if field == "git-commit-message":
                     ui.click("workspace-tab:Git")
-                ui.click(field)
+                    ui.control(field)
+                    # The Git panel can reflow after its first accepted layout.
+                    # Focus its observed widget by identity before testing mouse
+                    # menus, so an initial field click cannot hit the editor below.
+                    ui.hint("Commit message")
+                else:
+                    ui.click(field)
                 menu(ui, field, "paste")
                 ui.value(field + "-value", value)
                 key("z", ("Control_L",))

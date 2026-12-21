@@ -1,4 +1,6 @@
 //! Native host-owned kernels/debuggers retain protocol state across desktop loss.
+#[path = "support/gate.rs"]
+mod gate;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rode::slurm::TargetExt as _;
 use rode::{debugger, process, sandbox, sessions};
@@ -1314,12 +1316,17 @@ fn real_kernel_queue_variables_and_outputs_survive_detach_and_exclusive_reattach
         |u| matches!(u,Update::State(s)if!s.language.is_null()),
     );
     let marker = fixture.root.path().join("done");
+    let started = fixture.root.path().join("started");
+    let (mut release, gate) = gate::python(fixture.root.path(), "queue-release");
     let runs = vec![
         rode_runtime_core::notebook::Run {
             uid: 1,
             cell: "first".into(),
             version: 0,
-            code: "import time\ncounter=41\ntime.sleep(0.5)\nprint(counter)".into(),
+            code: format!(
+                "counter=41\n{}\n{gate}\nprint(counter)",
+                publish_python_marker(&started, "'ready'")
+            ),
         },
         rode_runtime_core::notebook::Run {
             uid: 2,
@@ -1342,7 +1349,11 @@ fn real_kernel_queue_variables_and_outputs_survive_detach_and_exclusive_reattach
         &session,
         |u| matches!(u,Update::State(s)if s.acknowledgements.contains(&token)),
     );
+    until(|| started.exists());
     drop(session);
+    until(|| !fixture.infos()[0].attached);
+    assert!(!marker.exists(), "Queued work escaped its release gate");
+    release.write_all(b"!").unwrap();
     until(|| marker.exists());
     assert_eq!(fs::read_to_string(&marker).unwrap(), "42");
     until(|| !fixture.infos()[0].attached);
@@ -1408,6 +1419,7 @@ fn real_kernel_queue_variables_and_outputs_survive_detach_and_exclusive_reattach
     // Its acknowledgement and discovery state must not repeat all that source.
     let marker = fixture.root.path().join("large-queue-done");
     let padding = "x".repeat(116 * 1024);
+    let (mut release, gate) = gate::python(fixture.root.path(), "large-queue-release");
     let runs: Vec<_> = (0..40)
         .map(|index| rode_runtime_core::notebook::Run {
             uid: 100 + index,
@@ -1415,7 +1427,11 @@ fn real_kernel_queue_variables_and_outputs_survive_detach_and_exclusive_reattach
             version: 0,
             code: format!(
                 "#{padding}\n{}counter+=1\n{}",
-                if index == 0 { "time.sleep(0.3)\n" } else { "" },
+                if index == 0 {
+                    format!("{gate}\n")
+                } else {
+                    String::new()
+                },
                 if index == 39 {
                     format!(
                         "print(counter)\n{}",
@@ -1441,6 +1457,9 @@ fn real_kernel_queue_variables_and_outputs_survive_detach_and_exclusive_reattach
     );
     assert!(serde_json::to_vec(&update).unwrap().len() < 32 * 1024);
     drop(session);
+    until(|| !fixture.infos()[0].attached);
+    assert!(!marker.exists(), "Large queue escaped its release gate");
+    release.write_all(b"!").unwrap();
     until(|| marker.exists());
     assert_eq!(fs::read_to_string(marker).unwrap(), "83");
     until(|| !fixture.infos()[0].attached);

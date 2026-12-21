@@ -200,6 +200,7 @@ with fixture_directory(prefix="rode-explorer-ui-") as base:
             button("explorer-confirm-delete:" + str(renamed))
             ui.absent("explorer-apply")
             wait(lambda: not renamed.exists(), "File deletion did not finish")
+            ui.absent("explorer-row:" + str(renamed))
             # A retained editor still owns the deleted path. A new file must
             # not reopen that old draft or acquire a duplicate path binding.
             menu(moved)

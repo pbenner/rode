@@ -5,6 +5,8 @@ mod agent_forwarding;
 mod explorer;
 #[path = "support/process.rs"]
 mod fixture_process;
+#[path = "support/gate.rs"]
+mod gate;
 #[path = "ssh_roundtrip/installed_helpers.rs"]
 mod installed_helpers;
 #[path = "ssh_roundtrip/large_files.rs"]

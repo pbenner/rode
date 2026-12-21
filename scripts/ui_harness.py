@@ -24,6 +24,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from fixture_events import FileChanges
 from fixture_support import (
     decode_ron_string as decode_ron_string,
 )
@@ -113,16 +114,17 @@ class InputTarget:
 
     def wait(self, expected, timeout=20):
         deadline = time.monotonic() + timeout
-        while True:
-            actual = self.counts()
-            if all(actual[key] >= value for key, value in expected.items()):
-                return
-            assert_running(self.process, self.log_path)
-            if time.monotonic() >= deadline:
-                raise AssertionError(
-                    f"Native input was not delivered within {timeout}s: expected {expected}, observed {actual}. Log: {self.log_path}"
-                )
-            time.sleep(0.01)
+        with FileChanges(self.path, self.process) as changes:
+            while True:
+                actual = self.counts()
+                if all(actual[key] >= value for key, value in expected.items()):
+                    return
+                assert_running(self.process, self.log_path)
+                if time.monotonic() >= deadline:
+                    raise AssertionError(
+                        f"Native input was not delivered within {timeout}s: expected {expected}, observed {actual}. Log: {self.log_path}"
+                    )
+                changes.wait(deadline - time.monotonic())
 
 
 _input_targets = {}
@@ -403,13 +405,7 @@ def wait_for_button(
     pointer_pass = None
     geometry = None
     candidate = 0
-    while time.monotonic() < deadline:
-        assert_running(process, log_path)
-        try:
-            state = json.loads(Path(state_path).read_text())
-        except (FileNotFoundError, json.JSONDecodeError):
-            time.sleep(0.05)
-            continue
+    for state in ui_snapshots(process, log_path, state_path, deadline):
         last = repr(state)
         observe_input_target(process, log_path, state_path, state, window)
         if state.get("pid") == process.pid and (after_pass is None or state["pass"] > after_pass):
@@ -492,7 +488,6 @@ def wait_for_button(
                                 pointer_pass = state["pass"]
                             break
                     return point
-        time.sleep(0.05)
     raise AssertionError(
         f"No {'enabled' if enabled else 'disabled'} {name!r} control within {timeout}s. "
         f"Last layout: {last}. Log: {log_path}"
@@ -506,22 +501,29 @@ def click_button(window, process, log_path, state_path, name, timeout=20, *, mou
     click(*point, button=mouse_button)
 
 
+def ui_snapshots(process, log_path, state_path, deadline):
+    """Observe fresh native feedback, registering before the first snapshot read."""
+    with FileChanges(state_path, process) as changes:
+        while time.monotonic() < deadline:
+            assert_running(process, log_path)
+            try:
+                state = json.loads(Path(state_path).read_text())
+            except (FileNotFoundError, json.JSONDecodeError):
+                state = None
+            if state is not None:
+                yield state
+            changes.wait(deadline - time.monotonic())
+
+
 def wait_for_ui_state(process, log_path, state_path, check, description, timeout=12):
-    """Require a valid snapshot from this process before testing an observable UI condition."""
+    """Require this process's observable UI condition; wake on snapshot updates."""
     deadline = time.monotonic() + timeout
     last = "No layout snapshot received"
-    while time.monotonic() < deadline:
-        assert_running(process, log_path)
-        try:
-            state = json.loads(Path(state_path).read_text())
-        except (FileNotFoundError, json.JSONDecodeError):
-            time.sleep(0.05)
-            continue
+    for state in ui_snapshots(process, log_path, state_path, deadline):
         last = repr(state)
         observe_input_target(process, log_path, state_path, state)
         if state.get("pid") == process.pid and check(state):
             return state
-        time.sleep(0.05)
     raise AssertionError(f"{description} within {timeout}s. Last layout: {last}. Log: {log_path}")
 
 
@@ -836,21 +838,24 @@ class NativeUI:
 
         return self.layout(arrived, f"Native pointer did not reach {(x, y)}")
 
-    def scroll_to_control(self, name, *, over, direction="down", timeout=12):
+    def scroll_to_control(self, name, *, over, direction="down", timeout=12, also_absent=()):
         """Reveal a control using directional wheel input over a visible list child.
 
         The initial anchor supplies a point inside the scroller even after that
         child scrolls away. Recheck the target after every acknowledged wheel
         event and require native hover before returning. If resize reflow hides
         it during that acknowledgement, resume scrolling. Never activate it or
-        assume a row count, screen position or delay.
+        assume a row count, screen position or delay. also_absent can require
+        an earlier row to leave the viewport before acknowledging completion.
         """
         if direction not in ("up", "down"):
             raise ValueError(f"Unknown scroll direction: {direction}")
         deadline = time.monotonic() + timeout
 
         def visible(state):
-            return any(button["name"] == name and button["enabled"] for button in state["buttons"])
+            return any(
+                button["name"] == name and button["enabled"] for button in state["buttons"]
+            ) and not any(button["name"] in also_absent for button in state["buttons"])
 
         state = self.layout(
             lambda state: not state.get("scrolling", False),

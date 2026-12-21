@@ -231,19 +231,21 @@ mod tests {
         let (read, mut write) = UnixStream::pair().unwrap();
         let mut input = Input::new(
             duplicate(read.as_raw_fd()).unwrap(),
-            Duration::from_millis(100),
+            Duration::from_secs(10),
         );
-        let sender = std::thread::spawn(move || {
-            for _ in 0..4 {
-                std::thread::sleep(Duration::from_millis(40));
-                write.write_all(b"H").unwrap();
-            }
-        });
-        let mut bytes = vec![];
-        input.read_to_end(&mut bytes).unwrap();
-        assert_eq!(bytes, b"HHHH");
+        let old = Instant::now() - Duration::from_secs(1);
+        for _ in 0..4 {
+            *input.lease.touched.lock().unwrap() = old;
+            write.write_all(b"H").unwrap();
+            let before = Instant::now();
+            let mut byte = [0];
+            input.read_exact(&mut byte).unwrap();
+            assert_eq!(byte, *b"H");
+            assert!(*input.lease.touched.lock().unwrap() >= before);
+        }
+        drop(write);
+        assert_eq!(input.read(&mut [0]).unwrap(), 0);
         assert!(!input.lease().expired());
-        sender.join().unwrap();
     }
 
     #[test]

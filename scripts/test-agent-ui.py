@@ -2,6 +2,7 @@
 """Native agent chat regression checks using a deterministic peer, without inference."""
 
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import time
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(Path(__file__).resolve().parent.parent / "target/agent-ui")
+from fixture_events import release_gate
 from ui_harness import (
     ARTIFACTS,
     BINARY,
@@ -180,35 +182,46 @@ def select_acp_control(
         # Preserve strict boolean checks: Python considers True == 1.
         return actual is value if isinstance(value, bool) else actual == value
 
-    previous = len(rpc(root))
-    open_controls("agent-access-menu" if permissions else "agent-model-menu")
-    if captures:
-        screenshot(window, captures[0])
-    if isinstance(value, bool):
-        click_control(f"agent-acp-option-{option}")
-    else:
-        # Native submenus open on hover; only activate the actual choice.
-        control(f"agent-acp-option-{option}", hovered=True)
-        if len(captures) > 1:
-            screenshot(window, captures[1])
-        click_control(f"agent-acp-choice-{option}-{value}")
-    wait_for(
-        lambda: matches(agent_preferences(preferences).get(field, {}).get(option)),
-        f"{field} {option} selection was not saved",
-    )
-    wait_for(
-        lambda: any(
-            call.get("method") == "session/set_config_option"
-            and call["params"].get("configId") == option
-            and matches(call["params"].get("value"))
-            and (not isinstance(value, bool) or call["params"].get("type") == "boolean")
-            for call in rpc(root)[previous:]
-        ),
-        f"{field} {option} selection did not reach the agent",
-    )
-    # The peer can have logged this request while its reply is still pending.
-    # A fresh idle frame includes both host queue and provider acknowledgements.
-    controls_idle()
+    with release_gate(root / "slow-controls") as release:
+        previous = len(rpc(root))
+        open_controls("agent-access-menu" if permissions else "agent-model-menu")
+        if captures:
+            screenshot(window, captures[0])
+        if isinstance(value, bool):
+            click_control(f"agent-acp-option-{option}")
+        else:
+            # Native submenus open on hover; only activate the actual choice.
+            control(f"agent-acp-option-{option}", hovered=True)
+            if len(captures) > 1:
+                screenshot(window, captures[1])
+            click_control(f"agent-acp-choice-{option}-{value}")
+        wait_for(
+            lambda: matches(agent_preferences(preferences).get(field, {}).get(option)),
+            f"{field} {option} selection was not saved",
+        )
+        wait_for(
+            lambda: any(
+                call.get("method") == "session/set_config_option"
+                and call["params"].get("configId") == option
+                and matches(call["params"].get("value"))
+                and (not isinstance(value, bool) or call["params"].get("type") == "boolean")
+                for call in rpc(root)[previous:]
+            ),
+            f"{field} {option} selection did not reach the agent",
+        )
+        # Logging a request is not its acknowledgement: require the actual
+        # pending state before releasing the peer, then await a fresh idle frame.
+        before = rendered_pass()
+        key("Escape")
+        wait_layout(
+            lambda state: (
+                state["pass"] > before
+                and all(button["name"] != "agent-idle" for button in state["buttons"])
+            ),
+            "Agent controls were marked idle before the backend acknowledged them",
+        )
+        release.write(b"!")
+        control("agent-idle", after_pass=before)
 
 
 def composer_start():
@@ -670,13 +683,20 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             replace_control("file-dialog-path", "main.py")
             key("Return")
             control("source-editor", focused=True)
+            before = rendered_pass()
             key("End", ("Control_L",))
+            control("source-editor", focused=True, after_pass=before)
+            before = rendered_pass()
             text("# keep my unsaved change\n")
+            expected = "# original on disk\n# keep my unsaved change\n"
+            control(
+                "source-editor-value:" + hashlib.sha256(expected.encode()).hexdigest(),
+                focused=True,
+                changed_after=before,
+            )
             key("a", ("Control_L",))
             key("c", ("Control_L",))
-            copied_text(
-                "# original on disk\n# keep my unsaved change\n", "unsaved-buffer-before-agent"
-            )
+            copied_text(expected, "unsaved-buffer-before-agent")
             send(root, "rewrite")
             wait_for(lambda: source.read_text() == "# written by the agent\n", "Agent did not edit")
             screenshot(window, "unsaved-buffer.png")
@@ -729,7 +749,6 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             screenshot(window, "minimum-local-chat.png")
             resize(1380, 900)
             select_provider(preferences, "acp")
-            (root / "slow-controls").touch()
             replace_control("agent-acp-executable", "./agent.py")
             wait_for(
                 lambda: agent_preferences(preferences).get("acp_program") == "./agent.py",

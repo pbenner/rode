@@ -649,7 +649,9 @@ def scrolling(ui, label):
     """Wide plots keep vertical wheel input and their size across texture eviction."""
     encoded = base64.b64encode((ui.project_root / "exported-plot.png").read_bytes()).decode()
     cells = []
-    for index in range(16):
+    # Scroll until the earlier image actually leaves the viewport, rather
+    # than inserting many repeated cells just to force it far away.
+    for index in range(4):
         cells.append(
             dict(
                 cell_type="code",
@@ -657,7 +659,7 @@ def scrolling(ui, label):
                 execution_count=None,
                 source=f"# Scroll section {index}",
                 outputs=[dict(output_type="display_data", data={"image/png": encoded}, metadata={})]
-                if index in (0, 15)
+                if index in (0, 3)
                 else [],
             )
         )
@@ -682,7 +684,7 @@ def scrolling(ui, label):
         ),
         "A wide plot consumed the notebook's vertical wheel input",
     )
-    ui.scroll_to_control(f"notebook-output-image-ready:{last}:0", over=image)
+    ui.scroll_to_control(f"notebook-output-image-ready:{last}:0", over=image, also_absent=(ready,))
     ui.absent(ready)
     ui.scroll_to_control(
         f"notebook-cell:{first}", over=f"notebook-output-image:{last}:0", direction="up"

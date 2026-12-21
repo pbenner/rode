@@ -1,4 +1,6 @@
 //! Local Rust helpers and the headless host helper coordinate on the same file inodes.
+#[path = "support/gate.rs"]
+mod gate;
 use rode::sandbox::PlanExt as _;
 #[path = "support/native.rs"]
 mod native_peer;
@@ -244,13 +246,31 @@ fn parallel_sandboxed_helpers_do_not_collide_even_with_identical_namespace_pids(
 }
 
 #[test]
+fn release_gates_support_quoted_and_nonprinting_unicode_paths() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("quoted ' \u{e000}");
+    fs::create_dir(&root).unwrap();
+    let (mut release, gate) = gate::python(&root, "release");
+    release.write_all(b"!").unwrap();
+    let mut command = Command::new("/usr/bin/python3");
+    command.args(["-c", &format!("{gate}\nprint('released')")]);
+    let output = rode::project::run(command, vec![], std::time::Duration::from_secs(5))
+        .unwrap()
+        .checked()
+        .unwrap();
+    assert_eq!(output, "released\n");
+}
+
+#[test]
 fn concurrent_environment_creation_reserves_the_folder_once() {
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
-    let program = root.path().join("slow-python");
+    let program = root.path().join("gated-python");
+    let ready = root.path().join("python-ready");
+    let (mut release, gate) = gate::python(root.path(), "python-release");
     fs::write(
         &program,
-        "#!/bin/sh\nsleep 0.3\nexec /usr/bin/python3 \"$@\"\n",
+        format!("#!/usr/bin/python3\nimport os, sys\nfrom pathlib import Path\nPath({}).write_text('ready')\n{gate}\nos.execv('/usr/bin/python3', ['/usr/bin/python3', *sys.argv[1:]])\n", serde_json::to_string(ready.to_str().unwrap()).unwrap()),
     )
     .unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -262,12 +282,38 @@ fn concurrent_environment_creation_reserves_the_folder_once() {
             with_pip: false,
         },
     };
-    let first = writer(&request, false);
-    let second = writer(&request, true);
-    let outputs = [
-        first.wait_with_output().unwrap(),
-        second.wait_with_output().unwrap(),
-    ];
+    let mut first = writer(&request, false);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !ready.exists() {
+        assert!(
+            first.try_wait().unwrap().is_none(),
+            "Environment creator exited before readiness"
+        );
+        assert!(
+            std::time::Instant::now() < until,
+            "Environment creator never reached its gate"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        first.try_wait().unwrap().is_none(),
+        "Creator finished before its release"
+    );
+    let mut second = writer(&request, true);
+    while second.try_wait().unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < until,
+            "Competing creation waited on the first creator instead of rejecting its reservation"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let second = second.wait_with_output().unwrap();
+    assert!(
+        !second.status.success(),
+        "Competing creation ignored the held reservation"
+    );
+    release.write_all(b"!").unwrap();
+    let outputs = [first.wait_with_output().unwrap(), second];
     assert_eq!(outputs.iter().filter(|o| o.status.success()).count(), 1);
     for output in &outputs {
         if !output.status.success() {

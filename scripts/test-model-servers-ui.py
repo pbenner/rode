@@ -214,6 +214,9 @@ with fixture_directory(prefix="rode-model-servers-ui-") as base:
                     lambda: all(item["id"] != failed_gpu for item in rpc("runtimes")),
                     "Failed GPU server did not dismiss",
                 )
+                # Host removal precedes the UI catalog update. Its remaining
+                # card can still move the next server's Stop button.
+                ui.absent("model-server-dismiss:" + failed_gpu)
             (model / "no-gpu").unlink(missing_ok=True)
             direct = next(item for item in rpc("runtimes") if item["kind"] == "inference")
             assert direct.get("target") is None, direct

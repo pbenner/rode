@@ -518,11 +518,11 @@ try:
             valid = next(option for option in controls() if option["id"] == name)
             if "--wait-controls" in sys.argv:
                 continue
-            # Receipt in agent-rpc.jsonl precedes this deliberately delayed reply.
-            # Native UI fixtures must wait for rendered readiness before clicking
-            # another selector, rather than treating the request log as an ack.
+            # Hold the reply until the UI has observed pending controls. This
+            # exercises a delayed acknowledgement without a scheduling race.
             if (root / "slow-controls").exists():
-                time.sleep(0.6)
+                with (root / "slow-controls").open("rb", buffering=0) as gate:
+                    assert gate.read(1) == b"!"
             if valid["type"] == "boolean":
                 assert params["type"] == "boolean" and isinstance(params["value"], bool)
             else:

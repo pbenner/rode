@@ -1,5 +1,7 @@
 //! Real native service/PTYS, shared attachment, explicit persistence and
 //! idle/child cleanup in private runtimes.
+#[path = "support/gate.rs"]
+mod gate;
 
 #[path = "support/native.rs"]
 mod native_peer;
@@ -1463,8 +1465,9 @@ fn native_jobs_survive_disconnect_and_multiple_views_share_the_same_shell() {
     first.send(b"echo FIRST_CONNECTED\n".to_vec()).unwrap();
     wait(|| first.contents().contains("FIRST_CONNECTED"));
     let output = fixture.root.path().join("finished");
+    let (mut release, gate) = gate::python(fixture.root.path(), "training-release");
     let code = format!(
-        "import time;from pathlib import Path;print('TRAINING_STARTED',flush=True);time.sleep(1);Path({:?}).write_text('done');print('TRAINING_DONE',flush=True)",
+        "from pathlib import Path;print('TRAINING_STARTED',flush=True);{gate};Path({:?}).write_text('done');print('TRAINING_DONE',flush=True)",
         output.to_str().unwrap()
     );
     first
@@ -1472,6 +1475,14 @@ fn native_jobs_survive_disconnect_and_multiple_views_share_the_same_shell() {
         .unwrap();
     wait(|| first.contents().contains("TRAINING_STARTED"));
     drop(first);
+    wait(|| {
+        fixture
+            .direct_list()
+            .iter()
+            .any(|session| session.id == info.id && session.clients == 0)
+    });
+    assert!(!output.exists(), "Training finished before its release");
+    release.write_all(b"!").unwrap();
     wait(|| output.exists());
     let second = fixture.attach(&info);
     wait(|| second.contents().contains("TRAINING_DONE"));
@@ -1545,11 +1556,22 @@ fn detached_sandbox(backend: sandbox::Backend) {
             "ACCESS_VISIBLE"
         })
     });
+    let (mut release, gate) = gate::python(&project, "detached-release");
+    let code = format!(
+        "from pathlib import Path; print('DETACH_READY', flush=True); {gate}; Path('survived').write_text('detached')"
+    );
     terminal
-        .send(b"printf 'DETACH_%s\\n' READY; sleep 1; echo detached > survived\n".to_vec())
+        .send(format!("/usr/bin/python3 -c {}\n", rode::ssh::quote(&code)).into_bytes())
         .unwrap();
     wait(|| terminal.contents().contains("DETACH_READY"));
     drop(terminal);
+    wait(|| {
+        fixture
+            .direct_list()
+            .iter()
+            .any(|session| session.id == info.id && session.clients == 0)
+    });
+    release.write_all(b"!").unwrap();
     wait(|| project.join("survived").exists());
     let Response::Sessions(infos) = fixture.rpc(&Request::List).unwrap() else {
         panic!()

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import runpy
+import select
 import signal
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from fixture_events import FileChanges, release_gate
 from fixture_support import (
     cleanup_fixture_agents,
     cleanup_fixture_mounts,
@@ -28,6 +30,118 @@ from fixture_support import (
     temporary_root,
     write_python_launcher,
 )
+
+
+class FileFeedbackTests(unittest.TestCase):
+    def test_release_gate_holds_ready_work_until_the_observer_releases_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "release"
+            with release_gate(path) as release:
+                child = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        "import sys\nprint('ready', flush=True)\nwith open(sys.argv[1], 'rb', buffering=0) as gate:\n assert gate.read(1) == b'!'\nprint('done')",
+                        str(path),
+                    ],
+                    stdout=subprocess.PIPE,
+                )
+                try:
+                    self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+                    self.assertEqual(child.stdout.readline(), b"ready\n")
+                    self.assertIsNone(child.poll())
+                    release.write(b"!")
+                    output, _ = child.communicate(timeout=5)
+                    self.assertEqual((child.returncode, output), (0, b"done\n"))
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait(timeout=5)
+            self.assertFalse(path.exists())
+
+    def test_atomic_replacement_is_queued_before_wait_and_descriptors_are_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            with FileChanges(path) as changes:
+                self.assertIsNotNone(changes.file, "Linux fixture feedback must use notifications")
+                descriptor = changes.file
+                pending = path.with_suffix(".pending")
+                pending.write_text('{"ready":true}')
+                pending.replace(path)
+                self.assertIn(descriptor, select.select([descriptor], [], [], 0)[0])
+                changes.wait(1)
+                self.assertEqual(json.loads(path.read_text()), {"ready": True})
+                self.assertEqual(select.select([descriptor], [], [], 0)[0], [])
+            with self.assertRaises(OSError):
+                os.fstat(descriptor)
+
+    def test_owned_child_exit_uses_notifications_when_available(self):
+        with tempfile.TemporaryDirectory() as directory:
+            child = subprocess.Popen(
+                [sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"],
+                stdin=subprocess.PIPE,
+            )
+            try:
+                with FileChanges(Path(directory) / "state", child) as changes:
+                    child.stdin.close()
+                    child.wait(timeout=5)
+                    if changes.process is not None:
+                        self.assertIn(
+                            changes.process, select.select([changes.process], [], [], 0)[0]
+                        )
+                        changes.wait(5)
+                    else:
+                        # A kernel or container may deny pidfds while file
+                        # notifications remain usable. Exit checks stay bounded.
+                        with patch(
+                            "fixture_events.select.select", return_value=([], [], [])
+                        ) as wait:
+                            changes.wait(5)
+                            self.assertLessEqual(wait.call_args.args[3], 0.25)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=5)
+
+    def test_denied_process_notifications_preserve_file_feedback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state"
+            with (
+                patch("fixture_events.os.pidfd_open", create=True, side_effect=PermissionError),
+                FileChanges(path, SimpleNamespace(pid=os.getpid())) as changes,
+            ):
+                self.assertIsNone(changes.process)
+                path.write_text("ready")
+                self.assertIn(changes.file, select.select([changes.file], [], [], 0)[0])
+                changes.wait(1)
+
+    def test_unsupported_watch_retains_bounded_condition_checks(self):
+        with (
+            patch("fixture_events.ctypes.CDLL", side_effect=OSError("No notifications")),
+            patch("fixture_events.select.select", return_value=([], [], [])) as wait,
+            FileChanges("missing/state") as changes,
+        ):
+            changes.wait(20)
+            wait.assert_called_once_with([], [], [], 0.05)
+
+    def test_continuous_notifications_return_control_to_the_condition(self):
+        # Model a producer that keeps the queue readable. Fail a drain loop
+        # promptly, without a wall-clock assertion or an unbounded test hang.
+        events = iter([b"event"] * 64)
+
+        def produce(*_args):
+            try:
+                return next(events)
+            except StopIteration:
+                self.fail("Notification traffic prevented the condition from being checked")
+
+        with tempfile.TemporaryDirectory() as directory:
+            with FileChanges(Path(directory) / "state") as changes:
+                with (
+                    patch("fixture_events.select.select", return_value=([changes.file], [], [])),
+                    patch("fixture_events.os.read", side_effect=produce),
+                ):
+                    changes.wait(1)
 
 
 class FixtureSupportTests(unittest.TestCase):
