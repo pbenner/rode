@@ -37,7 +37,7 @@ def rpc(environment, action, **values):
 
 def check_layout(ui, width, height, *, empty=False):
     ui.resize(width, height)
-    ui.control("welcome-services-ready")
+    ui.scroll_to_control("welcome-screen", over="welcome-page-scroll", direction="up")
     controls = {button["name"]: button["rect"] for button in ui.layout()["buttons"]}
     for name in (
         "welcome-screen",
@@ -45,31 +45,37 @@ def check_layout(ui, width, height, *, empty=False):
         "welcome-open-project",
         "editor-empty-new",
         "editor-empty-open",
-        "welcome-services-refresh",
-        "welcome-services-chat",
-        "welcome-services-terminal",
-        "welcome-services-slurm",
         "welcome-shortcuts",
     ):
         assert name in controls, f"{width}×{height}: {name} was pushed offscreen"
-    actions = controls["welcome-actions"]
+    actions = [
+        controls[name]
+        for name in (
+            "welcome-connect",
+            "welcome-open-project",
+            "editor-empty-new",
+            "editor-empty-open",
+        )
+    ]
+    for previous, following in zip(actions, actions[1:]):
+        assert previous[3] <= following[1], "Welcome actions should stay in one vertical stack"
+        assert abs(previous[0] - following[0]) <= 1 and abs(previous[2] - following[2]) <= 1
+    title = controls["welcome-screen"]
+    center = (title[0] + title[2]) / 2
+    assert abs((actions[0][0] + actions[0][2]) / 2 - center) <= 1, "Keep Welcome centered"
+    screenshot(ui.window, f"welcome-{width}x{height}.png")
+    ui.scroll_to_control("welcome-services-heading", over="welcome-page-scroll")
+    controls = {button["name"]: button["rect"] for button in ui.layout()["buttons"]}
+    assert controls["welcome-shortcuts"][3] + 16 <= controls["welcome-services-heading"][1], (
+        "Running services should follow the complete original Welcome section"
+    )
+    ui.scroll_to_control("welcome-services-terminal", over="welcome-page-scroll")
+    ui.control("welcome-services-ready")
+    controls = {button["name"]: button["rect"] for button in ui.layout()["buttons"]}
     services = controls["welcome-services-panel"]
-    if width >= 1100:
-        assert actions[2] + 16 <= services[0], "Wide windows should use separate columns"
-        assert abs(actions[1] - services[1]) <= 1, "Both sections should align at the top"
-        left, right = controls["welcome-actions-heading"], controls["welcome-services-heading"]
-        assert abs((left[1] + left[3]) - (right[1] + right[3])) <= 2, (
-            "Section headings should align"
-        )
-    else:
-        assert actions[3] + 8 <= services[1], "Stacked sections should have clear spacing"
-        connect, folder = controls["welcome-connect"], controls["welcome-open-project"]
-        new, opened = controls["editor-empty-new"], controls["editor-empty-open"]
-        assert abs(connect[1] - folder[1]) <= 1 and abs(new[1] - opened[1]) <= 1
-        assert abs(connect[0] - new[0]) <= 1 and abs(folder[0] - opened[0]) <= 1
-        assert connect[2] + 8 <= folder[0] and new[2] + 8 <= opened[0], (
-            "Action columns must not overlap"
-        )
+    assert abs((services[0] + services[2]) / 2 - center) <= 2, "Keep the list centered"
+    for name in ("welcome-services-refresh", "welcome-services-chat", "welcome-services-slurm"):
+        assert name in controls, f"{width}×{height}: {name} was pushed offscreen"
     refresh = controls["welcome-services-refresh"]
     assert abs(refresh[2] - services[2]) <= 2, "Refresh should align with the list's right edge"
     bounds = controls["welcome-services-list"]
@@ -94,6 +100,7 @@ with fixture_directory(prefix="rode-welcome-ui-") as base:
     sessions = []
     try:
         with native_session(project_args(project), environment, project, "welcome") as ui:
+            ui.scroll_to_control("welcome-services-ready", over="welcome-page-scroll")
             ui.control("welcome-services-count:0")
             for width, height in SIZES:
                 check_layout(ui, width, height, empty=True)
@@ -117,6 +124,7 @@ with fixture_directory(prefix="rode-welcome-ui-") as base:
                 sessions.append(session)
             ui.click("welcome-services-refresh")
             ui.control("welcome-services-count:8")
+            ui.scroll_to_control("welcome-services-terminal", over="welcome-page-scroll")
             layout = ui.layout()
             bounds = next(
                 button["rect"]
@@ -141,7 +149,7 @@ with fixture_directory(prefix="rode-welcome-ui-") as base:
                 if button["name"].startswith("session-attach:")
             ), "Welcome must not bypass the original project and sandbox policy"
             key("Escape")
-            ui.control("welcome-screen")
+            ui.scroll_to_control("welcome-screen", over="welcome-page-scroll", direction="up")
 
             # A real fixture-backed chat appears alongside terminals from another project.
             key("a", ("Control_L", "Shift_L"))
@@ -164,6 +172,7 @@ with fixture_directory(prefix="rode-welcome-ui-") as base:
 
             chat = ui.wait(active_chat, "The fixture chat did not start its native controller")
             ui.click("welcome-home")
+            ui.scroll_to_control("welcome-services-ready", over="welcome-page-scroll")
             ui.control("welcome-services-count:9")
             ui.scroll_to_control(
                 "welcome-service:" + chat["id"], over="welcome-services-list", direction="up"
