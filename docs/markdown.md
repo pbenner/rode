@@ -22,6 +22,11 @@ $$
 
 Equations render natively with an embedded math font; no TeX installation, external service or network access is required. Fractions, roots, scripts and matrices are supported. Wide equations shrink to fit the preview, and their color follows the active theme. Click an equation, or focus it with keyboard hints and press **Enter**, to copy its LaTeX source. **Copy LaTeX** is also available in the right-click menu. Code spans and fenced code blocks remain literal. Unsupported, incomplete or oversized expressions stay readable as source. This uses the same bounded worker and cache as [agent-chat maths](agents.md), with a 4096-byte limit per formula. This is a math renderer, not a full LaTeX document compiler.
 
+Modulo notation (`\bmod`, `\mod`, `\pmod`, `\pod`), named math spacing and standard
+bracket/brace aliases work in chat, Markdown and notebooks. Copied equations keep
+their original commands. See the [AMSmath guide](https://www.latex-project.org/help/documentation/amsldoc.pdf)
+for the different modulo notations.
+
 ## Links and images
 
 Relative file links and images resolve from the Markdown file's directory **on the active host**. This works locally and over SSH. File links open in normal editor tabs; image reads follow the current sandbox grants and never retry outside an active sandbox. HTTP/HTTPS and email links open an external application only when clicked. Other URL schemes are not opened.

@@ -566,7 +566,18 @@ mod tests {
     #[test]
     fn boxed_display_math_with_blank_lines_renders_and_copies_as_one_equation() {
         let source = include_str!("../../../tests/fixtures/flow-matching-equation.md").trim_end();
-        let source = format!("Before.\n\n{source}\n\nAfter.");
+        assert_display_math_renders_and_copies(&format!("Before.\n\n{source}\n\nAfter."));
+    }
+
+    #[test]
+    fn modulo_display_math_renders_and_copies_the_original_command() {
+        let source = include_str!("../../../tests/fixtures/modulo-equation.md").trim_end();
+        assert_display_math_renders_and_copies(&format!(
+            "We can construct it using\n\n{source}\n\nand"
+        ));
+    }
+
+    fn assert_display_math_renders_and_copies(source: &str) {
         let ctx = egui::Context::default();
         let (wake, ready) = std::sync::mpsc::channel();
         ctx.set_request_repaint_callback(move |_| {
@@ -587,7 +598,7 @@ mod tests {
                     },
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
-                            let layout = layout(ui, &source, theme::Palette::default());
+                            let layout = layout(ui, source, theme::Palette::default());
                             assert_eq!(layout.formulas.len(), 1);
                             assert_eq!(layout.copy(0..usize::MAX), source);
                             let formula = &layout.formulas[0];
@@ -597,7 +608,7 @@ mod tests {
                             }
                             super::super::render_message(
                                 ui,
-                                &source,
+                                source,
                                 theme::Palette::default(),
                                 false,
                             );
@@ -612,7 +623,7 @@ mod tests {
                 }
                 ready
                     .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-                    .expect("The boxed display equation did not render");
+                    .expect("The display equation did not render");
                 assert!(std::time::Instant::now() < deadline);
             }
         }

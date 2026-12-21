@@ -7,6 +7,8 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
+mod commands;
+
 const MAX_SOURCE: usize = 4096;
 const MAX_PIXELS: usize = 256 * 1024;
 const MAX_CACHE_BYTES: usize = 8 * 1024 * 1024;
@@ -279,7 +281,7 @@ fn raster(key: &Key, font: &MathFont) -> Result<Raster, String> {
     if key.source.len() > MAX_SOURCE {
         return Err("Formula exceeds 4096 bytes".into());
     }
-    let ast = latex_rust::parse(&key.source).map_err(|error| error.to_string())?;
+    let ast = commands::parse(&key.source, key.display)?;
     let size = Dim::ratio(i64::from(key.size), 64);
     let tree = latex_rust::layout_with_em_size_pt(
         &ast,
@@ -475,6 +477,7 @@ mod tests {
             r"\frac{\alpha_i^2}{\sqrt{x}}",
             r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
             include_str!("../../tests/fixtures/flow-matching-equation.md"),
+            include_str!("../../tests/fixtures/modulo-equation.md"),
         ] {
             let image = raster(
                 &Key {
