@@ -29,6 +29,7 @@ impl EditorApp {
         let mut widget_messages = vec![];
         let widgets_live = view.session.kernel().is_some_and(Kernel::widgets_connected);
         view.render.widgets.begin();
+        view.render.outputs.begin();
         let copying_image = self.notebook_clipboard.busy();
         let mut changed = false;
         let mut link = None;
@@ -45,6 +46,13 @@ impl EditorApp {
             .path
             .clone()
             .unwrap_or_else(|| self.join_root("untitled.ipynb"));
+        let output_images = view.images.clone();
+        let output_context = outputs::Context {
+            path: &path,
+            images: &output_images,
+            font_size,
+            palette,
+        };
         let mut action = self.notebook_toolbar(ui, ctx, index, &mut view);
         if !view.render.source_mode {
             // Unconsumed horizontal input at a plot's edge must not become
@@ -266,9 +274,10 @@ impl EditorApp {
                                 for (output_index, output) in cell.outputs().iter().take(state.output_limit).enumerate() {
                                     ui.add_space(6.);
                                     if output["data"][widgets::VIEW].is_object() {
-                                        for request in view.render.widgets.show(ui, output, widgets_live, &mut jobs, copying_image) {
+                                        for request in view.render.widgets.show(ui, output, widgets_live, &mut jobs, copying_image, &output_context) {
                                             match request {
                                                 widgets::Action::Send { id, data } => widget_messages.push((id, data)),
+                                                widgets::Action::Link(url) => link = Some(url),
                                                 widgets::Action::Image(action, bundle) => {
                                                     match export::ImageExport::capture(id, &path, at + 1, output_index + 1, &bundle) {
                                                         Ok(snapshot) => match action {
@@ -326,9 +335,9 @@ impl EditorApp {
                                             }
                                         }
                                     } else {
-                                        let text = output_text(output);
-                                        let color = if output["output_type"] == "error" || output["name"] == "stderr" { palette.error } else { palette.text };
-                                        ui.add(egui::Label::new(RichText::new(text).monospace().color(color)).wrap().selectable(true));
+                                        link = ui.push_id(("output-text", uid, output_index), |ui| {
+                                            view.render.outputs.show(ui, output, output, &output_context, &mut jobs)
+                                        }).inner.or(link.take());
                                     }
                                 }
                                 if cell.outputs().len() > state.output_limit {
@@ -476,6 +485,7 @@ impl EditorApp {
             }
         }
         view.render.widgets.end(&view.book);
+        view.render.outputs.end();
         for (id, data) in widget_messages {
             if let Some(kernel) = view.session.kernel_mut()
                 && let Err(error) = kernel.widget(id, data)
@@ -550,55 +560,4 @@ fn cell_toolbar(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
         ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
         ui.horizontal_wrapped(add_contents);
     });
-}
-
-// Borrow strings/lines so a 100 MiB retained result never becomes a 100 MiB
-// temporary allocation just to render its first few visible kilobytes.
-fn text_parts(value: &Value) -> Option<Box<dyn Iterator<Item = &str> + '_>> {
-    match value {
-        Value::String(text) => Some(Box::new(std::iter::once(text.as_str()))),
-        Value::Array(lines) => Some(Box::new(lines.iter().filter_map(Value::as_str))),
-        _ => None,
-    }
-}
-pub(super) fn output_text(output: &Value) -> String {
-    let parts: Box<dyn Iterator<Item = &str> + '_> = match output["output_type"].as_str().unwrap_or("") {
-        "stream" => text_parts(&output["text"]).unwrap_or_else(|| Box::new(std::iter::empty())),
-        "error" if output["traceback"].as_array().is_some_and(|lines| !lines.is_empty()) => {
-            Box::new(output["traceback"].as_array().unwrap().iter().filter_map(Value::as_str)
-                .flat_map(|line| [line, "\n"]))
-        }
-        "error" => Box::new([output["ename"].as_str().unwrap_or("Error"), ": ", output["evalue"].as_str().unwrap_or("")].into_iter()),
-        _ => text_parts(&output["data"]["text/plain"]).or_else(|| text_parts(&output["data"]["text/markdown"]))
-            .unwrap_or_else(|| Box::new(std::iter::once("[Rich output has no supported text/PNG/JPEG/GIF representation; its data is preserved.]"))),
-    };
-    let mut result = String::new();
-    let mut raw = parts.flat_map(str::chars);
-    let mut clipped = false;
-    {
-        // Bound both visible text and scanning of invisible escape sequences.
-        let mut chars = raw.by_ref().take(64 * 1024).peekable();
-        while let Some(c) = chars.next() {
-            if c == '\x1b' {
-                if chars.next() == Some('[') {
-                    for c in chars.by_ref() {
-                        if ('@'..='~').contains(&c) {
-                            break;
-                        }
-                    }
-                }
-            } else if !c.is_control() || "\n\t\r".contains(c) {
-                result.push(c);
-            }
-            if result.len() >= 64 * 1024 {
-                clipped = true;
-                break;
-            }
-        }
-    }
-    if clipped || raw.next().is_some() {
-        result
-            .push_str("\n[Output display limited to 64 KiB; full output remains in the notebook.]");
-    }
-    result
 }

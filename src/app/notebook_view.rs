@@ -7,6 +7,7 @@
 use crate::sandbox::PlanExt as _;
 pub(super) mod export;
 mod output_image;
+mod outputs;
 mod session;
 use session::Execution;
 mod settings;
@@ -38,6 +39,10 @@ struct CachedPicture {
 #[derive(Clone)]
 /// Captured cell/output or Markdown request identity used to reject stale image decodes.
 enum Target {
+    RichText {
+        token: u64,
+        uri: String,
+    },
     Widget {
         id: String,
         generation: u64,
@@ -113,6 +118,7 @@ pub(in crate::app) enum Replacement {
 /// the decode receiver, so results from the previous content cannot reach the new view.
 struct Presentation {
     widgets: widgets::View,
+    outputs: outputs::View,
     source_mode: bool,
     settings_open: bool,
     active: u64,
@@ -134,6 +140,7 @@ impl Presentation {
         let (tx, rx) = mpsc::channel();
         Self {
             widgets: widgets::View::new(&book.data["metadata"]),
+            outputs: Default::default(),
             active,
             focus: Some(active),
             selection: None,
@@ -372,6 +379,16 @@ impl View {
                         .get_mut(&uid)
                         .and_then(|c| c.preview.as_mut())
                         .filter(|p| p.token == token)
+                    {
+                        preview.complete(uri, result, ctx);
+                    }
+                }
+                Target::RichText { token, uri } => {
+                    if let Some(preview) = self
+                        .render
+                        .outputs
+                        .preview(token)
+                        .or_else(|| self.render.widgets.output_preview(token))
                     {
                         preview.complete(uri, result, ctx);
                     }

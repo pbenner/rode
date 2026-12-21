@@ -3,6 +3,7 @@
 
 import base64
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -966,6 +967,102 @@ Path('widget-ids.json').write_text(json.dumps({
     screenshot(ui.window, label + "-widgets.png")
 
 
+def selection_and_markdown(ui, label):
+    project = ui.project_root
+    notes = [
+        "**Widget note** with $t_i$.\n\n![Frame](widget-frame.png)",
+        "### First Markdown output\n\n![Frame](widget-frame.png)",
+        "A **second** Markdown output.",
+    ]
+    (project / "selection-notes.json").write_text(json.dumps(notes))
+    setup = """import json
+from pathlib import Path
+import ipywidgets as w
+from IPython.display import Markdown, display
+messages = json.loads(Path('selection-notes.json').read_text())
+selection = w.SelectionSlider(options=[('Past', 0.0), ('Present', 0.25), ('Future', 2.0)], description='Time', continuous_update=False)
+dropdown = w.Dropdown(options=[0.0, 0.25, 2.0], description='t')
+def record(name):
+    def changed(change):
+        pending = Path(name + '.pending')
+        pending.write_text(json.dumps(change['new']))
+        pending.replace(name)
+    return changed
+selection.observe(record('selection-result.json'), names='value')
+dropdown.observe(record('dropdown-result.json'), names='value')
+notes = w.Output()
+notes.append_display_data(Markdown(messages[0]))
+display(w.VBox([selection, dropdown, notes]))
+display(Markdown(messages[1]))
+display(Markdown(messages[2]))
+Path('selection-ids.json').write_text(json.dumps({'selection':selection.model_id, 'dropdown':dropdown.model_id}))
+"""
+    (project / "selection_setup.py").write_text(setup)
+    source = project / "selection.ipynb"
+    source.write_text(
+        json.dumps(
+            dict(
+                nbformat=4,
+                nbformat_minor=5,
+                metadata={},
+                cells=[
+                    dict(
+                        cell_type="code",
+                        metadata={},
+                        execution_count=None,
+                        outputs=[],
+                        source="exec(open('selection_setup.py').read())",
+                    )
+                ],
+            )
+        )
+    )
+    ui.open_file(source.name)
+    run_all(ui)
+    ids = json.loads((project / "selection-ids.json").read_text())
+    for note in notes:
+        ui.value("notebook-markdown-output-value", note)
+    for index, note in enumerate(notes[:2]):
+        preview = "notebook-markdown-output-value:" + hashlib.sha256(note.encode()).hexdigest()
+        ui.wait_pixels(
+            f"{label}-selection-markdown-{index}.png",
+            preview,
+            lambda image: (
+                sum(
+                    b > 200 and r < 30 and g < 30
+                    for r, g, b in zip(image.rgb[::3], image.rgb[1::3], image.rgb[2::3])
+                )
+                > 8000
+            ),
+            "Linked Markdown image did not render on the project host",
+        )
+    for name in ("selection", "dropdown"):
+        # Drag through the observed track's centre to the middle original
+        # choice, whose value is 0.25 rather than its index or an interpolation.
+        control = f"notebook-widget:{ids[name]}"
+        point = ui.control(control, hovered=True)
+        layout = ui.layout()
+        track = next(button["rect"] for button in layout["buttons"] if button["name"] == control)
+        width = (track[2] - track[0]) * layout["pixels_per_point"]
+        start = (point[0] - max(1, round(width / 4)), point[1])
+        mouse_button(*start, 1, True)
+        try:
+            ui.move_pointer(*point)
+        finally:
+            mouse_button(*point, 1, False)
+        ui.value(f"notebook-widget-value:{ids[name]}", "1")
+        result = project / f"{name}-result.json"
+        ui.wait(
+            lambda: result.exists() and json.loads(result.read_text()) == 0.25,
+            f"{name} slider did not preserve the notebook's exact time value",
+        )
+    book = save(
+        ui, source, lambda book: len(book["cells"][0]["outputs"]) == 3, "Rich output was not saved"
+    )
+    assert [o["data"]["text/markdown"] for o in book["cells"][0]["outputs"][1:]] == notes[1:]
+    screenshot(ui.window, label + "-selection-markdown.png")
+
+
 def run(remote=False):
     assert PYTHON.is_file(), (
         "Set RODE_TEST_JUPYTER to an interpreter with jupyter_client, ipykernel and matplotlib"
@@ -1097,6 +1194,7 @@ def run(remote=False):
                     scrolling(ui, label)
                     animated_images(ui, label)
                 interactive_widgets(ui, label)
+                selection_and_markdown(ui, label)
         except BaseException:
             shutil.copyfile(source, ARTIFACTS / (label + "-failure.ipynb"))
             raise

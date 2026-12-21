@@ -8,10 +8,12 @@ const STATE: &str = "application/vnd.jupyter.widget-state+json";
 
 pub(super) enum Action {
     Send { id: String, data: Value },
+    Link(String),
     Image(output_image::Action, Value),
 }
 #[derive(Default)]
 pub(super) struct View {
+    outputs: outputs::View,
     images: HashMap<String, Image>,
     plays: HashMap<String, Playback>,
     visible: HashSet<String>,
@@ -60,6 +62,32 @@ impl Edit {
         self.waiting = Some(self.value.clone());
         self.dirty = false;
     }
+
+    fn slider_change(
+        &mut self,
+        response: &egui::Response,
+        value: Value,
+        state: &Value,
+        live: bool,
+    ) -> Option<Value> {
+        self.editing = response.dragged() || response.has_focus();
+        if !live || state["disabled"] == true {
+            self.editing = false;
+            self.dirty = false;
+            return None;
+        }
+        if response.changed() {
+            self.value = value;
+            self.dirty = true;
+        }
+        if self.dirty && (state["continuous_update"] != false || !response.dragged()) {
+            let value = self.value.clone();
+            self.sent();
+            Some(value)
+        } else {
+            None
+        }
+    }
 }
 
 impl View {
@@ -81,8 +109,10 @@ impl View {
     }
     pub(super) fn begin(&mut self) {
         self.visible.clear();
+        self.outputs.begin();
     }
     pub(super) fn end(&mut self, book: &Notebook) {
+        self.outputs.end();
         // Keep image geometry while releasing offscreen textures, just as ordinary
         // notebook images do. A later decode must not collapse the cell on return.
         let mut present = HashSet::new();
@@ -157,6 +187,7 @@ impl View {
         live: bool,
         jobs: &mut Vec<PictureJob>,
         copying: bool,
+        context: &outputs::Context<'_>,
     ) -> Vec<Action> {
         let bundle = &output["data"];
         let Some(root) = bundle[VIEW]["model_id"].as_str() else {
@@ -184,6 +215,7 @@ impl View {
                 live,
                 jobs,
                 copying,
+                context,
                 &mut patches,
                 &mut actions,
                 &mut vec![],
@@ -212,6 +244,7 @@ impl View {
         live: bool,
         jobs: &mut Vec<PictureJob>,
         copying: bool,
+        context: &outputs::Context<'_>,
         patches: &mut Vec<(String, Value)>,
         actions: &mut Vec<Action>,
         ancestors: &mut Vec<String>,
@@ -251,8 +284,8 @@ impl View {
                         for child in children.iter().take(1024) {
                             if let Some(child) = reference(child) {
                                 self.node(
-                                    ui, child, models, output, live, jobs, copying, patches,
-                                    actions, ancestors,
+                                    ui, child, models, output, live, jobs, copying, context,
+                                    patches, actions, ancestors,
                                 );
                                 ui.add_space(4.);
                             }
@@ -306,23 +339,7 @@ impl View {
                                 if integer {
                                     slider = slider.integer();
                                 }
-                                let mut response = ui
-                                    .scope(|ui| {
-                                        // A widget can share its containing cell's fill. Keep
-                                        // the unfilled track visible in light and dark themes.
-                                        ui.visuals_mut().widgets.inactive.bg_fill = ui
-                                            .visuals()
-                                            .widgets
-                                            .inactive
-                                            .fg_stroke
-                                            .color
-                                            .gamma_multiply(0.25);
-                                        ui.add(crate::keyboard::named("Widget slider", slider))
-                                    })
-                                    .inner;
-                                if response.drag_started() {
-                                    response.request_focus();
-                                }
+                                let mut response = show_slider(ui, slider);
                                 if state["readout"] != false {
                                     let readout = ui.add(crate::keyboard::named(
                                         "Widget slider value",
@@ -354,18 +371,13 @@ impl View {
                     })
                     .inner;
                 probe(ui, id, &response, &state["value"]);
-                edit.editing = response.dragged() || response.has_focus();
-                if response.changed() {
-                    edit.value = if integer {
-                        json!(value.round() as i64)
-                    } else {
-                        json!(value)
-                    };
-                    edit.dirty = true;
-                }
-                if edit.dirty && (state["continuous_update"] != false || !response.dragged()) {
-                    patches.push((id.into(), json!({"value":edit.value})));
-                    edit.sent();
+                let value = if integer {
+                    json!(value.round() as i64)
+                } else {
+                    json!(value)
+                };
+                if let Some(value) = edit.slider_change(&response, value, state, live) {
+                    patches.push((id.into(), json!({"value":value})));
                 }
             }
             "CheckboxModel" | "ToggleButtonModel" => {
@@ -394,6 +406,46 @@ impl View {
             }
             "DropdownModel" | "SelectionSliderModel" => {
                 let options = state["_options_labels"].as_array();
+                if name == "SelectionSliderModel" || numeric_choices(state) {
+                    if let Some(options) = options.filter(|options| !options.is_empty()) {
+                        let edit = self.edits.entry(id.into()).or_default();
+                        edit.sync(&state["index"]);
+                        let mut index = edit.value.as_u64().unwrap_or(0) as usize;
+                        let response = ui
+                            .add_enabled_ui(live && state["disabled"] != true, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(state["description"].as_str().unwrap_or(""));
+                                    let response = show_slider(
+                                        ui,
+                                        egui::Slider::new(&mut index, 0..=options.len() - 1)
+                                            .integer()
+                                            .show_value(false)
+                                            .trailing_fill(true),
+                                    );
+                                    if state["readout"] != false {
+                                        ui.label(
+                                            options
+                                                .get(index)
+                                                .and_then(Value::as_str)
+                                                .unwrap_or(""),
+                                        );
+                                    }
+                                    response
+                                })
+                                .inner
+                            })
+                            .inner;
+                        probe(ui, id, &response, &state["index"]);
+                        if let Some(index) =
+                            edit.slider_change(&response, json!(index), state, live)
+                        {
+                            patches.push((id.into(), json!({"index":index})));
+                        }
+                    } else {
+                        ui.weak("No choices available");
+                    }
+                    return;
+                }
                 let mut index = state["index"].as_u64().unwrap_or(0) as usize;
                 let old = index;
                 ui.add_enabled_ui(live && state["disabled"] != true, |ui| {
@@ -450,8 +502,20 @@ impl View {
                 }
             }
             "OutputModel" => {
-                for child in state["outputs"].as_array().into_iter().flatten() {
-                    ui.add(egui::Label::new(super::ui::output_text(child)).selectable(true));
+                for (index, child) in state["outputs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    if let Some(url) = ui
+                        .push_id(("widget-output", index), |ui| {
+                            self.outputs.show(ui, child, output, context, jobs)
+                        })
+                        .inner
+                    {
+                        actions.push(Action::Link(url));
+                    }
                 }
             }
             _ => {
@@ -459,6 +523,9 @@ impl View {
             }
         });
         ancestors.pop();
+    }
+    pub(super) fn output_preview(&mut self, token: u64) -> Option<&mut markdown::Preview> {
+        self.outputs.preview(token)
     }
     #[allow(clippy::too_many_arguments)]
     fn image(
@@ -539,6 +606,40 @@ impl View {
             actions.push(Action::Image(action, json!({mime:data})));
         }
     }
+}
+
+fn show_slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> egui::Response {
+    let response = ui
+        .scope(|ui| {
+            // Keep the unfilled track visible even when the containing cell has
+            // the same background as an ordinary inactive widget.
+            ui.visuals_mut().widgets.inactive.bg_fill = ui
+                .visuals()
+                .widgets
+                .inactive
+                .fg_stroke
+                .color
+                .gamma_multiply(0.25);
+            ui.add(crate::keyboard::named("Widget slider", slider))
+        })
+        .inner;
+    if response.drag_started() {
+        response.request_focus();
+    }
+    response
+}
+
+fn numeric_choices(state: &Value) -> bool {
+    state["index"].as_u64().is_some()
+        && state["_options_labels"].as_array().is_some_and(|options| {
+            options.len() > 1
+                && options.iter().all(|label| {
+                    label
+                        .as_str()
+                        .and_then(|label| label.trim().parse::<f64>().ok())
+                        .is_some_and(f64::is_finite)
+                })
+        })
 }
 
 fn probe(ui: &egui::Ui, id: &str, response: &egui::Response, value: &Value) {
@@ -705,6 +806,82 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabling_or_disconnecting_a_slider_cancels_its_deferred_gesture() {
+        for model in ["IntSliderModel", "SelectionSliderModel"] {
+            for (live, disabled) in [(false, false), (true, true)] {
+                let ctx = egui::Context::default();
+                let images = Arc::new(markdown::Images::default());
+                let context = outputs::Context {
+                    path: "/project/test.ipynb",
+                    images: &images,
+                    font_size: 16.,
+                    palette: Default::default(),
+                };
+                let mut view = View::default();
+                view.connected.insert("slider".into());
+                view.edits.insert(
+                    "slider".into(),
+                    Edit {
+                        value: json!(2),
+                        editing: true,
+                        dirty: true,
+                        ..Default::default()
+                    },
+                );
+                let output = Arc::new(json!({"data":{
+                    VIEW: {"model_id":"slider"},
+                    STATE: {"state":{"slider":{"state":{
+                        "_model_module":"@jupyter-widgets/controls", "_model_name":model,
+                        "value":0, "index":0, "min":0,"max":2,"step":1,
+                        "_options_labels":["past","present","future"],
+                        "continuous_update":false, "disabled":disabled
+                    }}}}
+                }}));
+                let mut actions = vec![];
+                let _ = ctx.run(Default::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        actions = view.show(ui, &output, live, &mut vec![], false, &context);
+                    });
+                });
+                assert!(
+                    actions.is_empty(),
+                    "A disabled or offline control submitted work"
+                );
+                assert!(!view.edits["slider"].dirty);
+                let mut enabled = (*output).clone();
+                enabled["data"][STATE]["state"]["slider"]["state"]["disabled"] = json!(false);
+                let enabled = Arc::new(enabled);
+                let _ = ctx.run(Default::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        actions = view.show(ui, &enabled, true, &mut vec![], false, &context);
+                    });
+                });
+                assert!(actions.is_empty(), "Re-enabling replayed a canceled edit");
+            }
+        }
+    }
+
+    #[test]
+    fn numeric_choices_preserve_categorical_empty_and_unselected_dropdowns() {
+        for labels in [
+            json!(["early", "late"]),
+            json!(["0", "NaN"]),
+            json!([]),
+            json!(["1"]),
+        ] {
+            assert!(!numeric_choices(
+                &json!({"index":0,"_options_labels":labels})
+            ));
+        }
+        assert!(!numeric_choices(
+            &json!({"index":null,"_options_labels":["0","1"]})
+        ));
+        assert!(numeric_choices(
+            &json!({"index":0,"_options_labels":["-2e-3","0.25","2.0"]})
+        ));
+    }
 
     #[test]
     fn edits_survive_delayed_echoes_and_deferred_slider_updates() {

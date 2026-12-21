@@ -23,13 +23,14 @@ with Markdown, including aligned headings and simple solid horizontal rules:
 ```
 
 Headings accept left/center/right alignment; rules accept solid widths from 0 to
-8px and literal colors. General CSS layouts, scripts, frames and widgets do not
-run. Linked images follow project access; external URLs are not loaded automatically.
+8px and literal colors. General CSS layouts, scripts, frames and JavaScript widgets
+do not run in Markdown. Linked images follow project access; external URLs are not
+loaded automatically.
 See [Markdown math](markdown.md#latex-equations) for equation controls.
 
-Outputs show text, errors and PNG/JPEG/GIF images. Animated GIFs play automatically
-with **Pause / Play** and **Restart** controls above the image. Unknown metadata, attachments and
-unsupported MIME bundles remain preserved in the file. **Show more outputs**
+Outputs show text, rendered Markdown, errors and PNG/JPEG/GIF images. Animated GIFs
+play automatically with **Pause / Play** and **Restart** controls above the image.
+Unknown metadata, attachments and unsupported MIME bundles remain preserved in the file. **Show more outputs**
 reveals additional records; shortened text previews do not truncate saved data.
 
 **Ctrl+S** and **Save As** use normal conflict-protected saves. Cell edits and
@@ -90,7 +91,7 @@ Execution uses the project root on its host. The interpreter,
 kernel and libraries must be installed and accessible there. Kernel channels use
 private IPC; no Jupyter HTTP server or forwarded ports are required. Remote failure
 never falls back to local execution. Interactive `input()`, external Jupyter
-servers, widgets and inline JavaScript are unsupported.
+servers and inline JavaScript are unsupported.
 
 ## Keep and reattach a kernel
 
@@ -158,6 +159,11 @@ VBox/HBox layouts, Play controls, numeric sliders and fields, choices, checkboxe
 text fields, labels and buttons. Play controls support autoplay and repeat;
 `jslink`/`jsdlink` connections keep linked controls in sync. Python observers and
 button callbacks continue working after the cell finishes, locally or over SSH.
+
+Selection sliders and numeric dropdown choices use sliders with the original
+choice labels and values. Categorical dropdowns keep their menus. Markdown
+outputs, including those inside Output widgets, use the normal notebook Markdown
+renderer rather than Python object descriptions.
 
 Install `ipywidgets` in the notebook's Python environment if needed. No widget
 package is required on the desktop when the kernel runs remotely. Saved widget
