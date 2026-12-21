@@ -104,7 +104,7 @@ Welcome lists live RODE services across all projects on this computer, or on the
 connected SSH host. The scrollable list shows chats, terminals, Slurm allocations
 (including queued requests), kernels, debuggers and model servers, with their
 status, attached views and project path. It refreshes automatically while visible;
-**Manage chats**, **Manage sessions** and **Slurm** open the existing controls.
+**Manage chats**, **Manage terminals** and **Slurm** open the existing controls.
 Viewing the list does not start or attach to services.
 
 Right-click file tabs to move them to additional editor windows. Those windows

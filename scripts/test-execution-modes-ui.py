@@ -310,7 +310,7 @@ with fixture_directory(prefix="rode-execution-ui-") as base:
                 (first, "blocked" if active else "host", first_pid),
                 (host, "host", host_pid),
             ]:
-                command("Terminal: Manage sessions")
+                command("Terminal: Manage terminals")
                 click("session-attach:" + info["id"])
                 wait_for_ui_state(
                     process,

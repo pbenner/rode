@@ -260,7 +260,7 @@ def run():
                     ),
                     "Detach did not preserve the persistent shell",
                 )
-                command("Terminal: Manage sessions")
+                command("Terminal: Manage terminals")
                 click_control("session-attach:" + first["id"])
                 terminal_ready(first)
                 shell_command("printf '%s' \"$TOKEN\" > detached.ok", "detached.ok", "preserved")
@@ -284,7 +284,7 @@ def run():
                     "exited.ready",
                     "ready\n",
                 )
-                command("Terminal: Manage sessions")
+                command("Terminal: Manage terminals")
                 expected_ids = {info["id"] for info in (first, second, third, exited)}
                 ui_state(
                     lambda state: set(state.get("session_ids") or []) == expected_ids,
@@ -318,7 +318,7 @@ def run():
                 (root / "resume").touch()
                 wait_for_marker(root / "trained.ok", "done\n", "Training stopped when RODE exited")
                 process, window = launch()
-                command("Terminal: Manage sessions")
+                command("Terminal: Manage terminals")
                 screenshot(window, "reattach-list.png")
                 click_control("session-attach:" + first["id"])
                 terminal_ready(first)
@@ -327,7 +327,7 @@ def run():
                     "printf '%s' \"$TOKEN\" > reattached.ok", "reattached.ok", "preserved"
                 )
                 other, other_window = launch()
-                command("Terminal: Manage sessions", other, other_window)
+                command("Terminal: Manage terminals", other, other_window)
                 click_control("session-attach:" + first["id"], other, other_window)
                 terminal_ready(first, 2, other, other_window)
                 shell_command("printf '%s' \"$TOKEN\" > shared.ok", "shared.ok", "preserved")

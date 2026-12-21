@@ -16,7 +16,7 @@ Switch shells through the terminal tabs. New shells receive the applied project
 environment; existing/reattached shells keep their original one. Changing a
 selector never injects activation into a running command.
 
-**Sessions** lists running shells on this host. Use Attach, Rename or End there.
+**Terminals** lists running shells on this host. Use Attach, Rename or End there.
 Exited sessions disappear automatically; their already displayed output remains
 in its tab. The same manager lists notebook/debugger runtimes separately.
 
@@ -39,11 +39,11 @@ It belongs to the session and updates across shared views. The control becomes
 available after its connection is established and waits for pending changes.
 
 **Detach session** releases only this view and requires persistence first.
-In narrow panes, it and Manage sessions are under **More**. By contrast,
+In narrow panes, it and Manage terminals are under **More**. By contrast,
 **Detach tab** / **Open in separate window** merely moves the UI; Reattach or
 closing that window docks it without ending the shell.
 
-Reopen the original host/project and choose **Sessions → Attach**. Sandboxed
+Reopen the original host/project and choose **Terminals → Attach**. Sandboxed
 sessions require their original access policy. Reattachment preserves shell PID,
 commands and environment. Several windows may share a session: keystrokes go to
 the same shell and its dimensions follow the smallest attached view.
@@ -54,7 +54,7 @@ After protecting unsaved documents, terminal lifetime follows the host's setting
 
 | Session | After its last view closes/disconnects |
 | --- | --- |
-| Persist on | Remains available through Sessions |
+| Persist on | Remains available through Terminals |
 | Persist off | Ends its shell and owned work |
 | Temporary shell | Stops with its owning window/project; cannot enable persistence |
 

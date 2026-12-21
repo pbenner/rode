@@ -350,7 +350,7 @@ with fixture_directory(prefix="rode-slurm-ui-") as base:
             ui.control("slurm-job:4242:RUNNING")
             screenshot(window, "retained-allocation.png")
             # Persistent allocation owners remain separate from interactive shell tabs.
-            command("Terminal: Manage sessions")
+            command("Terminal: Manage terminals")
             ui.layout(
                 lambda layout: (
                     not any(b["name"] == "session-attach:" + info["id"] for b in layout["buttons"])

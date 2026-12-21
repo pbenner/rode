@@ -167,7 +167,7 @@ impl EditorApp {
                     self.focus_editor(ctx);
                 }
                 if wide && ui
-                    .add(crate::keyboard::Button::new("Sessions").small().min_size(egui::vec2(0., height)))
+                    .add(crate::keyboard::Button::new("Terminals").small().min_size(egui::vec2(0., height)))
                     .on_hover_text("Reattach native terminals and runtimes")
                     .clicked()
                 {
@@ -175,7 +175,7 @@ impl EditorApp {
                 }
                 if !wide {
                     crate::keyboard::MenuButton::from_button(egui::Button::new("More").small().min_size(egui::vec2(0., height)), "Terminal actions").ui(ui, |ui| {
-                        if crate::keyboard::button(ui, "Manage sessions").clicked() {
+                        if crate::keyboard::button(ui, "Manage terminals").clicked() {
                             self.open_sessions(ctx); ui.close();
                         }
                         let detach = ui.add_enabled(ready && persistent, crate::keyboard::Button::new("Detach session"))

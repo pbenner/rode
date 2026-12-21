@@ -850,7 +850,7 @@ mod tests {
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = crate::app::EditorApp::new(&cc, Default::default());
         app.set_dialog(crate::app::Dialog::Commands);
-        for (text, matched) in [("Terminal: Manage", false), (" sessions", true)] {
+        for (text, matched) in [("Terminal: Manage", false), (" terminals", true)] {
             let _ = ctx.run(
                 egui::RawInput {
                     events: vec![egui::Event::Text(text.into())],
@@ -867,11 +867,11 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|button| { button["name"] == "command-match:Terminal: Manage sessions" }),
+                    .any(|button| { button["name"] == "command-match:Terminal: Manage terminals" }),
                 matched,
             );
         }
-        assert_eq!(app.dialog_input, "Terminal: Manage sessions");
+        assert_eq!(app.dialog_input, "Terminal: Manage terminals");
         assert!(matches!(app.dialog, crate::app::Dialog::Commands));
     }
 

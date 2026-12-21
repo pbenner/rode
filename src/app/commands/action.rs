@@ -332,9 +332,8 @@ impl Command {
             Self::PersistentTerminal => {
                 Definition::new("Terminal: New persistent terminal", Icon::Terminal)
             }
-            Self::Sessions => {
-                Definition::new("Sessions", Icon::Terminal).palette("Terminal: Manage sessions")
-            }
+            Self::Sessions => Definition::new("Manage terminals", Icon::Terminal)
+                .palette("Terminal: Manage terminals"),
             Self::TemporaryTerminal => {
                 Definition::new("Terminal: New temporary terminal", Icon::Terminal)
             }

@@ -350,7 +350,7 @@ impl EditorApp {
         let width = ui.available_width().min(776.);
         let managers = [
             ("Manage chats", Kind::Chat),
-            ("Manage sessions", Kind::Terminal),
+            ("Manage terminals", Kind::Terminal),
             ("Slurm", Kind::Slurm),
         ];
         let mut refresh = false;

@@ -1109,7 +1109,7 @@ impl EditorApp {
                     }
                     kernel::Event::Error(error) => {
                         view.render.error = error;
-                        view.detach("Kernel view ended · Reattach persistent work from Sessions");
+                        view.detach("Kernel view ended · Reattach persistent work from Terminals & runtimes");
                         Ok(false)
                     }
                     kernel::Event::Warning(warning) => {

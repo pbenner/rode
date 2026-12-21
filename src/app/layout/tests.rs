@@ -702,7 +702,7 @@ fn document_terminal_and_dialog_buttons_align_at_multiple_sizes_and_scales() {
                                 let persist = button_frame(&output, "Persist: off").0;
                                 let mut labels = vec!["New terminal"];
                                 if button_frames(&output, "More").is_empty() {
-                                    labels.extend(["Sessions", "Detach session"]);
+                                    labels.extend(["Terminals", "Detach session"]);
                                 } else {
                                     labels.push("More");
                                 }

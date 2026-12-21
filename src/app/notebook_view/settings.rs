@@ -326,7 +326,7 @@ impl EditorApp {
                                 );
                             ui_probe::button(ui, "notebook-detach", &detach);
                             if detach.clicked() {
-                                view.detach("Kernel detached · Reattach from Sessions");
+                                view.detach("Kernel detached · Reattach from Terminals & runtimes");
                             }
                         }
                     });
@@ -366,7 +366,7 @@ impl EditorApp {
     fn notebook_persistence(&mut self, ui: &mut egui::Ui, index: usize, view: &mut View) {
         let on = view.session.effective_persistent();
         let response = ui.add_enabled(!view.lifetime_pending(), crate::keyboard::Button::new(if on { "Persist kernel: on" } else { "Persist kernel: off" }).selected(on).min_size(egui::vec2(ui.available_width(), layout::control_height(ui))))
-            .on_hover_text("Keep the kernel, queued cells and outputs on the project host after closing this notebook, exiting RODE or losing SSH. Reattach from Sessions with the same project and execution mode.");
+            .on_hover_text("Keep the kernel, queued cells and outputs on the project host after closing this notebook, exiting RODE or losing SSH. Reattach from Terminals & runtimes with the same project and execution mode.");
         ui_probe::button(ui, "notebook-persistence", &response);
         if response.clicked()
             && let Err(error) = view

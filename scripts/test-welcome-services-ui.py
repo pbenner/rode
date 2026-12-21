@@ -178,7 +178,7 @@ with fixture_directory(prefix="rode-welcome-ui-") as base:
                 lambda state: any(
                     button["name"].startswith("session-attach:") for button in state["buttons"]
                 ),
-                "Manage sessions did not open the terminal inventory",
+                "Manage terminals did not open the terminal inventory",
             )
             assert all(
                 not button["enabled"]

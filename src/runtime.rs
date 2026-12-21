@@ -399,7 +399,7 @@ impl Client {
                             && !matches!(self.lifecycle, Lifecycle::Ending(_) | Lifecycle::Ended)
                         {
                             let mut message = format!(
-                                "Runtime view disconnected ({code:?}); persistent work may still be running. Reattach from Sessions."
+                                "Runtime view disconnected ({code:?}); persistent work may still be running. Reattach from Terminals & runtimes."
                             );
                             if !self.diagnostics.trim().is_empty() {
                                 message.push('\n');

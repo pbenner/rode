@@ -521,7 +521,7 @@ impl EditorApp {
         let palette = self.themes.active().palette;
         layout::heading(
             ui,
-            "Sessions",
+            "Terminals & runtimes",
             "Manage terminals, kernels, debuggers and model servers on this host",
             palette,
         );
@@ -559,7 +559,7 @@ impl EditorApp {
             if ui
                 .add_enabled(
                     !self.sessions.busy && !self.sessions.listing,
-                    crate::keyboard::Button::new("Refresh sessions"),
+                    crate::keyboard::Button::new("Refresh"),
                 )
                 .clicked()
             {

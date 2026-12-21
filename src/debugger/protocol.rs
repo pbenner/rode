@@ -354,7 +354,8 @@ impl Client {
         }
         if offline {
             self.inner.phase = Phase::Ended;
-            self.inner.status = "Debugger view disconnected · Reattach from Sessions".into();
+            self.inner.status =
+                "Debugger view disconnected · Reattach from Terminals & runtimes".into();
         }
     }
     fn restore_host_view(&mut self, view: rode_runtime_core::debugger::protocol::View) {

@@ -105,9 +105,9 @@ notebook first so discovery can identify it by path.
 
 Use **Detach kernel** to leave persistent work. Reopen the same host/project with
 the same execution mode (and sandbox policy when sandboxed), then choose
-**Reattach kernel**. **Running kernels…** / **Sessions →
-Notebook kernels & debuggers** chooses among matches. Reattachment executes no
-cells and permits one controlling window. Save any assigned cell IDs before
+**Reattach kernel**. **Running kernels…** / **Terminals →
+Kernels, debuggers & model servers** chooses among matches. Reattachment executes
+no cells and permits one controlling window. Save any assigned cell IDs before
 closing so output replay can match them later.
 
 Explicit Shut down, kernelspec/target/mode changes and JSON-source switching end this
