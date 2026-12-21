@@ -150,6 +150,9 @@ impl Store {
                         if discard {
                             let _ = fs::remove_file(&path);
                         }
+                        // A new window may scan immediately after this acknowledgement.
+                        // Release the checkpoint's ownership before publishing closure.
+                        drop(_lock);
                         let mut state = writing.pending.lock().unwrap();
                         state.closed = true;
                         writing.changed.notify_all();
@@ -373,7 +376,23 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert!(candidates[0].failure.is_some());
         store.submit(vec![entry("latest draft")]);
+        let shared = store.shared.clone();
         drop(store); // Unconfirmed exit must preserve even an already queued write.
+        // Desktop shutdown is deliberately bounded. Await the actual worker
+        // acknowledgement instead of assuming storage finishes within that bound.
+        let (state, _) = shared
+            .changed
+            .wait_timeout_while(
+                shared.pending.lock().unwrap(),
+                Duration::from_secs(5),
+                |s| !s.closed,
+            )
+            .unwrap();
+        assert!(
+            state.closed,
+            "The checkpoint worker did not finish shutdown"
+        );
+        drop(state);
         drop(candidates);
         let (next, candidates) = Store::open(root.path()).unwrap();
         assert_eq!(candidates.len(), 2);

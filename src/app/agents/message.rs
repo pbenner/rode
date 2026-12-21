@@ -128,6 +128,16 @@ impl MessageLayout {
                         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                         palette.text,
                     );
+                    if ui.clip_rect().contains_rect(rect) {
+                        let mut response = output.response.clone();
+                        response.rect = rect;
+                        crate::app::ui_probe::value(
+                            ui,
+                            "agent-math-ready",
+                            &response,
+                            &formula.source,
+                        );
+                    }
                 }
                 Artwork::Source(galley) => {
                     ui.painter().galley(rect.min, galley.clone(), palette.text);
@@ -552,6 +562,61 @@ pub(super) fn layout_with_previews(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boxed_display_math_with_blank_lines_renders_and_copies_as_one_equation() {
+        let source = include_str!("../../../tests/fixtures/flow-matching-equation.md").trim_end();
+        let source = format!("Before.\n\n{source}\n\nAfter.");
+        let ctx = egui::Context::default();
+        let (wake, ready) = std::sync::mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = wake.send(());
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        for width in [600., 200.] {
+            loop {
+                while ready.try_recv().is_ok() {}
+                let mut texture = None;
+                let painted = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 800.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let layout = layout(ui, &source, theme::Palette::default());
+                            assert_eq!(layout.formulas.len(), 1);
+                            assert_eq!(layout.copy(0..usize::MAX), source);
+                            let formula = &layout.formulas[0];
+                            if let Artwork::Formula(image) = &formula.artwork {
+                                texture = Some(image.id());
+                                assert!(formula.size.x <= ui.available_width() + 1.);
+                            }
+                            super::super::render_message(
+                                ui,
+                                &source,
+                                theme::Palette::default(),
+                                false,
+                            );
+                        });
+                    },
+                );
+                if let Some(texture) = texture {
+                    assert!(painted.shapes.iter().any(|shape| {
+                        matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture)
+                    }));
+                    break;
+                }
+                ready
+                    .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                    .expect("The boxed display equation did not render");
+                assert!(std::time::Instant::now() < deadline);
+            }
+        }
+    }
 
     #[test]
     fn inline_formula_baselines_follow_prose_without_leaving_their_text_rows() {

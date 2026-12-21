@@ -79,6 +79,53 @@ pub(super) fn prepare(source: &str, options: Options) -> Prepared {
         }
     }
     protected.sort_by_key(|range| range.start);
+    // CommonMark's inline math parser stops at paragraph boundaries. Standalone
+    // display delimiters instead enclose one TeX block, including blank lines.
+    let parsed_math = spans.len();
+    let mut opening = None;
+    let mut offset = 0;
+    let mut next_protected = 0;
+    for line in source.split_inclusive('\n') {
+        let end = offset + line.len();
+        while next_protected < protected.len() && protected[next_protected].end <= offset {
+            next_protected += 1;
+        }
+        if protected
+            .get(next_protected)
+            .is_some_and(|range| range.start < end)
+        {
+            if let Some((_, _, blocked)) = opening.as_mut() {
+                *blocked = true;
+            }
+        } else if line.trim_end().ends_with("$$") {
+            let at = offset + line.trim_end().len() - 2;
+            // Native math spans are ordered and disjoint. Their delimiters must
+            // not open a second block, especially a closing delimiter in a list.
+            let parsed = &spans[..parsed_math];
+            let next = parsed.partition_point(|(range, _)| range.end <= at);
+            if parsed
+                .get(next)
+                .is_some_and(|(range, _)| range.contains(&at))
+            {
+                offset = end;
+                continue;
+            }
+            let depth = quotes.iter().filter(|range| range.contains(&at)).count();
+            let contents = strip_quote_line(line, depth);
+            if contents.trim() == "$$" {
+                if let Some((start, quote_depth, blocked)) = opening.take() {
+                    if !blocked && quote_depth == depth {
+                        let range = start..at + 2;
+                        maths.insert(start, strip_quote_prefixes(&source[range.clone()], depth));
+                        spans.push((range, Kind::Formula(true)));
+                    }
+                } else {
+                    opening = Some((at, depth, false));
+                }
+            }
+        }
+        offset = end;
+    }
     let bytes = source.as_bytes();
     let mut i = 0;
     let mut next = 0;
@@ -199,6 +246,16 @@ pub(super) fn prepare(source: &str, options: Options) -> Prepared {
     }
 }
 
+fn strip_quote_line(mut line: &str, depth: usize) -> &str {
+    for _ in 0..depth {
+        let Some(rest) = line.trim_start_matches([' ', '\t']).strip_prefix('>') else {
+            break;
+        };
+        line = rest.strip_prefix(' ').unwrap_or(rest);
+    }
+    line
+}
+
 fn strip_quote_prefixes(source: &str, depth: usize) -> String {
     if depth == 0 {
         return source.into();
@@ -206,16 +263,12 @@ fn strip_quote_prefixes(source: &str, depth: usize) -> String {
     source
         .split_inclusive('\n')
         .enumerate()
-        .map(|(index, mut line)| {
+        .map(|(index, line)| {
             if index > 0 {
-                for _ in 0..depth {
-                    let Some(rest) = line.trim_start_matches([' ', '\t']).strip_prefix('>') else {
-                        break;
-                    };
-                    line = rest.strip_prefix(' ').unwrap_or(rest);
-                }
+                strip_quote_line(line, depth)
+            } else {
+                line
             }
-            line
         })
         .collect()
 }
@@ -223,6 +276,70 @@ fn strip_quote_prefixes(source: &str, depth: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_math_keeps_blank_lines_inside_one_formula() {
+        let source =
+            include_str!("../../../../tests/fixtures/flow-matching-equation.md").trim_end();
+        for source in [source.to_owned(), source.replace('\n', "\r\n")] {
+            for prefix in ["", "> ", "> > "] {
+                let quoted = source
+                    .split_inclusive('\n')
+                    .map(|line| format!("{prefix}{line}"))
+                    .collect::<String>();
+                let prepared = prepare(&quoted, Options::empty());
+                assert_eq!(prepared.formulas.len(), 1, "{}", prepared.text);
+                assert!(prepared.formulas[0].display);
+                assert_eq!(prepared.formulas[0].source, source);
+            }
+        }
+        let nested = "$$\n\\text{cost $5 and $6}\n\nx_i\n$$";
+        let prepared = prepare(nested, Options::empty());
+        assert_eq!(prepared.formulas.len(), 1);
+        assert_eq!(prepared.formulas[0].source, nested);
+    }
+
+    #[test]
+    fn multiline_display_delimiters_preserve_code_and_incomplete_streams() {
+        let source =
+            include_str!("../../../../tests/fixtures/flow-matching-equation.md").trim_end();
+        for end in source.char_indices().map(|(index, _)| index) {
+            let incomplete = &source[..end];
+            let prepared = prepare(incomplete, Options::empty());
+            assert!(prepared.formulas.is_empty(), "{incomplete}");
+            assert_eq!(prepared.text, incomplete);
+        }
+        for literal in [
+            format!("```latex\n{source}\n```"),
+            source.lines().map(|line| format!("    {line}\n")).collect(),
+            format!("<pre>\n{source}\n</pre>"),
+            "$$\n\n```text\nKeep this code literal.\n```\n\n$$".into(),
+            "\\$$\nx\n\ny\n\\$$".into(),
+        ] {
+            let prepared = prepare(&literal, Options::empty());
+            assert!(prepared.formulas.is_empty(), "{literal}");
+            assert_eq!(prepared.text, literal);
+            let prepared = prepare(&format!("{literal}\n\n{source}"), Options::empty());
+            assert_eq!(prepared.formulas.len(), 1, "{literal}");
+            assert_eq!(prepared.formulas[0].source, source);
+        }
+    }
+
+    #[test]
+    fn existing_equations_do_not_capture_following_display_blocks() {
+        let equation =
+            include_str!("../../../../tests/fixtures/flow-matching-equation.md").trim_end();
+        for preceding in [
+            "- $$\n  x_i^2\n  $$",
+            "> $$\n> x_i^2\n> $$",
+            "$$\nx_i^2\n$$",
+        ] {
+            let source = format!("{preceding}\n\n{equation}");
+            let prepared = prepare(&source, Options::empty());
+            assert_eq!(prepared.formulas.len(), 2, "{source}");
+            assert_eq!(prepared.formulas[1].source, equation);
+        }
+    }
 
     #[test]
     fn visualizations_preserve_json_paths_and_only_replace_complete_prose_markers() {

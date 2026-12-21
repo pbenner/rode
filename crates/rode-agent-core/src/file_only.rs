@@ -84,22 +84,19 @@ impl Jobs {
         let mut ready = vec![];
         let mut index = 0;
         while index < self.active.len() {
-            let result = match self.active[index].result.try_recv() {
-                Ok(result) => result,
-                Err(mpsc::TryRecvError::Empty) => {
-                    index += 1;
-                    continue;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Err("Native file tool worker stopped unexpectedly".into())
-                }
-            };
+            // A reply authorizes follow-up work and undo capture. The worker
+            // can still be waking the controller after sending it; wait for its
+            // exit without blocking this poll or treating success as cancellation.
+            if !self.active[index].worker.is_finished() {
+                index += 1;
+                continue;
+            }
+            let result = self.active[index]
+                .result
+                .try_recv()
+                .unwrap_or_else(|_| Err("Native file tool worker stopped unexpectedly".into()));
             let mut job = self.active.remove(index);
             ready.push((job.target.take().expect("active file operation"), result));
-            // A worker can have sent its result just before returning.
-            if !job.worker.is_finished() {
-                self.retired.push(job);
-            }
         }
         ready
     }
@@ -311,4 +308,81 @@ fn run_tool(
         }
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn file_replies_wait_for_worker_cleanup_without_blocking_poll() {
+        struct Files;
+        impl crate::Factory for Files {
+            fn start(
+                &self,
+                _: &crate::Launch,
+                _: bool,
+                _: Arc<dyn Fn() + Send + Sync>,
+            ) -> Result<crate::Session> {
+                unreachable!()
+            }
+            fn file_tool(&self, _: &str, _: &Value, _: &AtomicBool) -> Result<Value> {
+                Ok(json!({"complete":true}))
+            }
+        }
+        let (entered, ready) = mpsc::channel();
+        let (release, cleanup) = mpsc::channel();
+        let cleanup = Mutex::new(cleanup);
+        let wake = Arc::new(move || {
+            entered.send(()).unwrap();
+            cleanup
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+        });
+        let mut jobs = Jobs::default();
+        jobs.start(
+            Arc::new(Files),
+            "rode_list_files",
+            json!({}),
+            wake,
+            Target::Tool {
+                id: json!(7),
+                name: "rode_list_files".into(),
+            },
+        )
+        .unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let early = jobs.poll();
+        release.send(()).unwrap();
+        assert!(
+            early.is_empty(),
+            "A reply was delivered while its worker was still active"
+        );
+        assert!(jobs.pending());
+        let until = Instant::now() + Duration::from_secs(5);
+        let replies = loop {
+            let replies = jobs.poll();
+            if !replies.is_empty() {
+                break replies;
+            }
+            assert!(
+                Instant::now() < until,
+                "The completed file reply was not delivered"
+            );
+            std::thread::yield_now();
+        };
+        assert_eq!(replies.len(), 1);
+        assert!(
+            matches!(&replies[0].0, Target::Tool {id, name} if id == &json!(7) && name == "rode_list_files")
+        );
+        assert_eq!(replies[0].1.as_ref().unwrap(), &json!({"complete":true}));
+        assert!(!jobs.pending());
+        assert!(!jobs.stopping());
+    }
 }

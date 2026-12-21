@@ -474,6 +474,7 @@ mod tests {
             r"W Rv=R Wv \qquad\text{for every }R,v.",
             r"\frac{\alpha_i^2}{\sqrt{x}}",
             r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
+            include_str!("../../tests/fixtures/flow-matching-equation.md"),
         ] {
             let image = raster(
                 &Key {

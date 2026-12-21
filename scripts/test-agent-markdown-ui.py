@@ -25,8 +25,12 @@ from ui_harness import (
 
 source = (ROOT / "tests/fixtures/agent-markdown.md").read_text()
 expected = (ROOT / "tests/fixtures/agent-markdown.txt").read_text().removesuffix("\n")
+equation = (ROOT / "tests/fixtures/flow-matching-equation.md").read_text().rstrip()
+source = source.rstrip() + "\n\n" + equation
+expected += "\n\n" + equation
 copy_button = "agent-copy-response:" + hashlib.sha256(source.encode()).hexdigest()
 body = "agent-response:" + hashlib.sha256(source.encode()).hexdigest()
+math_artwork = "agent-math-ready:" + hashlib.sha256(equation.encode()).hexdigest()
 
 
 def run(provider, executable):
@@ -96,6 +100,10 @@ def run(provider, executable):
                         ui.control(body, after_pass=before)
                         move_pointer(*ui.control("menu-file"))
                         screenshot(ui.window, f"{provider.lower()}-markdown-640-right.png")
+                ui.scroll_to_control(math_artwork, over=body, direction="down")
+                ui.control(math_artwork)
+                move_pointer(*ui.control("menu-file"))
+                screenshot(ui.window, f"{provider.lower()}-markdown-display-math.png")
         finally:
             if not stop_fixture_agents(environment, project) and sys.exc_info()[0] is None:
                 raise AssertionError("The Markdown fixture's agent did not stop")
