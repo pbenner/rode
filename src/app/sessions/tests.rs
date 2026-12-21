@@ -475,6 +475,105 @@ fn a_failed_new_terminal_drops_queued_commands_without_an_automatic_retry() {
 }
 
 #[test]
+fn terminal_lifetime_controls_wait_for_attachment_and_pending_mutations() {
+    for width in [400., 1000.] {
+        for persistent in [false, true] {
+            for attached in [false, true] {
+                for pending in [false, true] {
+                    let directory = tempfile::tempdir().unwrap();
+                    let path = directory.path().join("terminal-state.json");
+                    let ctx = egui::Context::default();
+                    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+                    let mut app = EditorApp::new(&cc, Startup::default());
+                    let (terminal, _stream) = Terminal::fixture_native_with_persistence(
+                        &ctx,
+                        "Retained shell".into(),
+                        persistent,
+                    );
+                    if attached {
+                        terminal.fixture_acknowledge_attachment();
+                    }
+                    app.add_terminal_view(terminal, "retained".into(), "Retained shell".into());
+                    let plan = app.session_plan();
+                    app.sessions.active.as_mut().unwrap().native = Some(
+                        serde_json::from_value(serde_json::json!({
+                            "id": "retained", "name": "Retained shell", "root": plan.root,
+                            "policy": service::fingerprint(&plan), "mode": plan.label(),
+                            "alive": true, "clients": usize::from(attached), "created": 0,
+                            "exit_code": null, "persistent": persistent
+                        }))
+                        .unwrap(),
+                    );
+                    if pending {
+                        assert!(app.sessions.begin_request(&Job::Persistence));
+                        app.sessions.persistence_pending = true;
+                    }
+                    ui_probe::install_at(&ctx, path.clone());
+                    for _ in 0..2 {
+                        let _ = ctx.run(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(width, 500.),
+                                )),
+                                ..Default::default()
+                            },
+                            |ctx| {
+                                egui::CentralPanel::default()
+                                    .show(ctx, |ui| app.terminal_header(ui, ctx));
+                            },
+                        );
+                    }
+                    let snapshot: serde_json::Value =
+                        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                    let name = if persistent {
+                        "terminal-persist:on"
+                    } else {
+                        "terminal-persist:off"
+                    };
+                    let button = snapshot["buttons"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|button| button["name"] == name)
+                        .unwrap();
+                    assert_eq!(
+                        button["enabled"],
+                        attached && !pending,
+                        "Persist: width={width}, persistent={persistent}, attached={attached}, pending={pending}"
+                    );
+                    if width >= 600. {
+                        let detach = snapshot["buttons"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|button| button["name"] == "terminal-detach")
+                            .unwrap();
+                        assert_eq!(
+                            detach["enabled"],
+                            persistent && attached && !pending,
+                            "Detach: persistent={persistent}, attached={attached}, pending={pending}"
+                        );
+                    }
+                    if !attached || pending {
+                        app.toggle_terminal_persistence(&ctx);
+                        assert_eq!(
+                            app.sessions.persistence_pending, pending,
+                            "A blocked toggle submitted a request"
+                        );
+                        app.detach_terminal(&ctx);
+                        assert!(
+                            app.sessions.has_view("retained"),
+                            "A pending lifetime change lost its controlling attachment"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn quitting_waits_for_a_toggle_and_keeps_the_window_open_if_it_fails() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());

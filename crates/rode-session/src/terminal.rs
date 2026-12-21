@@ -29,7 +29,8 @@ struct State {
     info: Info,
     parser: vt100::Parser,
     viewers: HashMap<u64, Viewer>,
-    created: Instant,
+    /// Initial attachment grace, cleared when a view or allocation consumer claims it.
+    startup_deadline: Option<Instant>,
     output_stopped: bool,
 }
 pub(crate) struct Session {
@@ -215,9 +216,34 @@ impl Server {
         };
         {
             let mut state = session.state.lock().unwrap();
-            if state.info.persistent
-                || !state.viewers.is_empty()
-                || (startup_timeout && state.created.elapsed() < Duration::from_secs(30))
+            if state.info.persistent || !state.viewers.is_empty() {
+                return;
+            }
+            // Creation of terminals and runtimes holds this same registry lock,
+            // so a consumer cannot start between this check and owner shutdown.
+            // Consumer policy/root may differ: the allocation belongs to the
+            // host and is shared across projects and sandbox modes.
+            if let Some(name) = &state.info.allocation
+                && state.info.execution_target.is_none()
+                && (sessions.iter().any(|(consumer_id, consumer)| {
+                    if consumer_id == id {
+                        return false;
+                    }
+                    let info = consumer.info();
+                    info.alive
+                        && info
+                            .execution_target
+                            .as_ref()
+                            .is_some_and(|target| target.name == *name)
+                }) || self.runtimes.uses_allocation(name))
+            {
+                state.startup_deadline = None;
+                return;
+            }
+            if startup_timeout
+                && state
+                    .startup_deadline
+                    .is_some_and(|deadline| Instant::now() < deadline)
             {
                 return;
             }
@@ -440,7 +466,7 @@ impl Server {
                         info,
                         parser: vt100::Parser::new(24, 100, 1000),
                         viewers: HashMap::new(),
-                        created: Instant::now(),
+                        startup_deadline: Some(Instant::now() + Duration::from_secs(30)),
                         output_stopped: false,
                     }),
                     output_changed: Condvar::new(),

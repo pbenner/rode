@@ -238,9 +238,12 @@ cache. See [packaging](packaging.md).
 
 The Slurm panel owns allocation progress attachments for the selected host.
 Terminals, notebooks, debugging and model servers create separate compute steps in a selected
-running allocation. Ending a consumer leaves the reservation available.
-Allocation **Keep after disconnect** defaults to off and is independent of
-consumer persistence; retaining compute work requires both lifetimes to permit it.
+running allocation. Ending one consumer does not cancel other steps.
+Allocation **Keep after disconnect** defaults to off. Live terminal and runtime
+consumers retain their allocation through process cleanup, independently of this
+setting and across projects on the same host. Consumer persistence determines
+whether its work survives detachment; allocation persistence retains unused
+reservations. Completed runtime output does not retain the allocation.
 
 Allocation creation has no sandbox selector. Terminals and notebook kernels choose
 Sandboxed or Outside sandbox; debugger and model launches capture the project policy.

@@ -70,6 +70,14 @@ pub(super) fn process(
 }
 
 impl Terminal {
+    /// Complete a synthetic native handshake without starting a service worker.
+    pub(crate) fn fixture_acknowledge_attachment(&self) {
+        let Backend::Native { ready, .. } = &self.backend else {
+            panic!("Expected a native terminal fixture");
+        };
+        ready.store(true, Ordering::Release);
+    }
+
     /// Native-only controls in layout tests, without starting a host service.
     pub(crate) fn fixture_native(ctx: &egui::Context, title: String) -> (Self, Stream) {
         Self::fixture_native_with_persistence(ctx, title, false)

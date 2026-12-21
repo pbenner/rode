@@ -64,7 +64,7 @@ impl Fixture {
                     },
                     parser: vt100::Parser::new(24, 100, 1000),
                     viewers: HashMap::new(),
-                    created: Instant::now(),
+                    startup_deadline: Some(Instant::now() + Duration::from_secs(30)),
                     output_stopped: false,
                 }),
                 output_changed: Condvar::new(),

@@ -9,6 +9,23 @@ pub(crate) struct Store {
     pub(super) jobs: Arc<Mutex<HashMap<String, Arc<Job>>>>,
 }
 impl Store {
+    /// Keep a shared allocation until its last controller has reaped its
+    /// processes. Retained output from completed runtimes is not a consumer.
+    pub fn uses_allocation(&self, name: &str) -> bool {
+        self.jobs.lock().unwrap().values().any(|job| {
+            !job.completed.load(Ordering::Acquire)
+                && job
+                    .shared
+                    .lock()
+                    .unwrap()
+                    .view
+                    .info
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.name == name)
+        })
+    }
+
     /// Resolve a ready model under its original policy and retain it for one agent.
     pub fn inference(
         &self,

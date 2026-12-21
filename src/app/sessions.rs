@@ -56,7 +56,6 @@ pub(super) enum Confirm {
         name: String,
         clients: usize,
     },
-    Temporary(String),
     Release(slurm::Job),
     CancelAllocation {
         id: String,
@@ -153,6 +152,14 @@ impl EditorApp {
     /// Serialized creation/control admission owned by the terminal controller.
     pub(super) fn session_busy(&self) -> bool {
         self.sessions.busy()
+    }
+    /// Lifetime edits require a registered host attachment. In particular,
+    /// disabling persistence during reattachment could otherwise end a shell
+    /// before the new view has acquired its lease.
+    pub(super) fn terminal_lifetime_ready(&self) -> bool {
+        !self.session_busy()
+            && !self.sessions.persistence_pending
+            && self.terminal.as_ref().is_some_and(Terminal::attached)
     }
     /// Register a new window-local terminal identity and make its view active.
     pub(super) fn add_terminal_view(&mut self, terminal: Terminal, key: String, name: String) {
@@ -386,29 +393,25 @@ impl EditorApp {
     pub(super) fn remove_view(&mut self, key: &str) {
         self.sessions.remove(&mut self.terminal, key);
     }
-    /// Release an explicitly persistent attachment; temporary views require their confirmation path.
+    /// Release a connected persistent attachment after pending controls finish.
     pub(super) fn detach_terminal(&mut self, ctx: &egui::Context) {
+        if !self.terminal_lifetime_ready()
+            || !self.terminal.as_ref().is_some_and(Terminal::persistent)
+        {
+            return;
+        }
         if let Some(active) = self.sessions.active.clone() {
-            if self.terminal.as_ref().is_some_and(Terminal::persistent) {
-                self.remove_view(&active.key);
-                self.refresh_sessions(ctx);
-            } else if active.native.is_none() {
-                self.sessions.confirm = Some(Confirm::Temporary(active.key));
-                self.set_dialog(Dialog::Sessions);
-            }
+            self.remove_view(&active.key);
+            self.refresh_sessions(ctx);
         }
     }
     /// Request an in-place lifetime change only for a live capable native terminal,
     /// retaining the pending acknowledgement before close/disconnect can proceed.
     pub(super) fn toggle_terminal_persistence(&mut self, ctx: &egui::Context) {
-        if self.session_busy() {
+        if !self.terminal_lifetime_ready() {
             return;
         }
-        let Some(terminal) = self
-            .terminal
-            .as_ref()
-            .filter(|t| t.is_native() && t.is_alive())
-        else {
+        let Some(terminal) = self.terminal.as_ref() else {
             return;
         };
         let Some(info) = self
@@ -679,9 +682,6 @@ impl EditorApp {
             Confirm::End { name, clients, .. } => format!(
                 "End '{name}'? Its shell/programs will stop, affecting {clients} attached views. Release Slurm allocations separately to free their GPUs."
             ),
-            Confirm::Temporary(_) => {
-                "Close this temporary terminal? Its running commands will stop.".into()
-            }
             Confirm::CancelAllocation { name, .. } => format!(
                 "Cancel Slurm allocation '{name}'? This stops the allocation and all terminals, notebook kernels and other work using it."
             ),
@@ -735,7 +735,6 @@ impl EditorApp {
                         Job::End(id),
                         ctx,
                     ),
-                    Confirm::Temporary(id) => self.remove_view(&id),
                     Confirm::Release(job) => self.refresh_slurm(Some(job.id), ctx),
                 }
             }

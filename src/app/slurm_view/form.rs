@@ -262,7 +262,7 @@ impl EditorApp {
             self.slurm_settings_ui(ui);
         });
         let keep = crate::keyboard::checkbox(ui, &mut self.slurm.keep, "Keep after disconnect")
-            .on_hover_text("Keep this allocation after closing RODE or disconnecting. Otherwise it is released when the last RODE allocation view disconnects. Closing a terminal or kernel does not release it.");
+            .on_hover_text(ALLOCATION_LIFETIME_HELP);
         super::super::ui_probe::button(ui, "slurm-keep", &keep);
         if !self.slurm.form_error.is_empty() {
             ui.colored_label(palette.error, &self.slurm.form_error);

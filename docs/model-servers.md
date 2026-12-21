@@ -164,9 +164,10 @@ are unnecessary. A generated capability protects each server and is passed
 privately to its agent consumers, never stored in saved profiles.
 
 **Keep server after disconnect** is off by default. A server also remains alive
-while a native agent is using it. To retain inference across disconnection, keep
-its Slurm allocation alive too. Persistent servers can be found again in
+while a native agent is using it. A running server retains its Slurm allocation,
+even with the allocation's **Keep after disconnect** off. Persistent servers can be found again in
 **Model servers** or **Sessions**; attach their log from the original project and
 sandbox policy. If its log connection is lost, **Reconnect log** reattaches to the existing server.
-**Stop server** ends only the model step, leaving its allocation available.
+**Stop server** ends only the model step. Its allocation remains while an allocation
+view, another consumer or **Keep after disconnect** retains it.
 Cancelling or expiring the allocation ends its inference work as well.

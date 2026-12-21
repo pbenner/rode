@@ -126,9 +126,12 @@ Changing targets stops the old kernel after confirmation and clears its variable
 the next Run starts a fresh one.
 
 The project, helper, interpreter and libraries must be available on the compute
-node. GPU visibility comes from Slurm. **Keep after disconnect** for the allocation
-and **Persist kernel** are independent; enable both to retain allocated work.
-Stopping a kernel leaves its reservation; release it explicitly in Slurm.
+node. GPU visibility comes from Slurm. A running kernel keeps its allocation active,
+regardless of the allocation's **Keep after disconnect** setting. **Persist kernel**
+keeps that kernel and its allocation alive after disconnect. Stopping a kernel
+leaves its reservation while an allocation view or another consumer remains;
+**Keep after disconnect** also retains an unused reservation. Release it explicitly in Slurm
+when finished.
 See the [allocation workflow](slurm.md) and [GPU smoke-test notebook](../examples/slurm_gpu_smoke.ipynb).
 
 ## Image size and saving plots

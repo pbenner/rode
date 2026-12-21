@@ -23,6 +23,7 @@ struct Fixture {
     ids: Vec<(String, String)>,
     probe_backpressure: bool,
     agents: Vec<(String, String)>,
+    allocations: Vec<(String, String)>,
 }
 impl Fixture {
     fn new() -> Self {
@@ -31,6 +32,7 @@ impl Fixture {
             ids: vec![],
             probe_backpressure: false,
             agents: vec![],
+            allocations: vec![],
         }
     }
     fn runtime(&self) -> std::path::PathBuf {
@@ -180,8 +182,21 @@ impl Drop for Fixture {
                 policy: policy.clone(),
             });
         }
+        for (id, policy) in &self.allocations {
+            let _ = self.rpc(rode_session::Request::End {
+                id: id.clone(),
+                policy: policy.clone(),
+            });
+        }
         let until = Instant::now() + Duration::from_secs(9);
-        while !self.infos().is_empty() && Instant::now() < until {
+        while Instant::now() < until {
+            let runtimes_ended = self.infos().is_empty();
+            let allocations_ended = self.allocations.is_empty()
+                || matches!(self.rpc(rode_session::Request::List),
+                    Ok(rode_session::Response::Sessions(infos)) if infos.is_empty());
+            if runtimes_ended && allocations_ended {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
         let _ = self.rpc(rode_session::Request::Shutdown);
@@ -1046,6 +1061,170 @@ fn unavailable_models_fail_cleanly_on_project_and_compute_hosts_without_starting
                 );
             }
         }
+    }
+}
+
+#[test]
+fn allocations_follow_live_kernels_instead_of_retained_output_or_persistence() {
+    use rode_session::{Request, Response};
+    use std::os::unix::fs::PermissionsExt;
+
+    for keep in [false, true] {
+        let mut fixture = Fixture::new();
+        let allocation_project = fixture.root.path().join("allocation-project");
+        fs::create_dir(&allocation_project).unwrap();
+        let plan = sandbox::Plan {
+            root: allocation_project.to_string_lossy().into(),
+            ..Default::default()
+        };
+        let tools = fixture.root.path().join("tools");
+        fs::create_dir(&tools).unwrap();
+        for name in ["salloc", "srun"] {
+            let path = tools.join(name);
+            fs::write(&path, include_str!("fixtures/slurm.py")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let id = rode_session::new_id().unwrap();
+        let launch = rode::slurm::Allocation {
+            allocator: tools.join("salloc").to_string_lossy().into(),
+            ..Default::default()
+        }
+        .reserve(&id)
+        .unwrap();
+        fixture
+            .allocations
+            .push((id.clone(), sessions::fingerprint(&plan)));
+        let Response::Session(owner) = fixture
+            .rpc(Request::Create {
+                id,
+                name: "Shared notebook allocation".into(),
+                root: plan.root.clone(),
+                policy: sessions::fingerprint(&plan),
+                mode: plan.label().into(),
+                argv: launch.argv,
+                initial_input: String::new(),
+                env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+                // Hold the reservation until consumer startup is acknowledged.
+                persistent: true,
+                allocation: Some(launch.job_name.clone()),
+                execution_target: None,
+            })
+            .unwrap()
+        else {
+            panic!()
+        };
+        let state = fixture.root.path().join("slurm-state");
+        until(|| state.join("job.json").exists());
+        fs::write(state.join("grant"), "").unwrap();
+        until(|| state.join("command.pid").exists());
+        let target = rode::slurm::Target {
+            id: "4242".into(),
+            name: launch.job_name,
+            runner: tools.join("srun").to_string_lossy().into(),
+            queue: "squeue".into(),
+        };
+        let mut consumers = vec![];
+        for persistent in [false, true] {
+            // A minimal protocol peer exercises host ownership without requiring
+            // Jupyter. The simulated scheduler still runs and revokes each step.
+            let info = fixture.create_target(
+                Start::Notebook {
+                    name: "python3".into(),
+                },
+                vec![
+                    target.runner.clone(),
+                    "--jobid=4242".into(),
+                    "--overlap".into(),
+                    "--export=ALL".into(),
+                    "--nodes=1".into(),
+                    "--ntasks=1".into(),
+                    "python3".into(),
+                    "-u".into(),
+                    "-c".into(),
+                    include_str!("fixtures/notebook_bridge.py").into(),
+                ],
+                "python3",
+                persistent,
+                Some(target.clone()),
+            );
+            let view = fixture.attach(&info);
+            wait(
+                &view,
+                |u| matches!(u, Update::State(s) if !s.language.is_null()),
+            );
+            consumers.push((info, view));
+        }
+        let set_keep = |keep| {
+            fixture
+                .rpc(Request::SetPersistence {
+                    id: owner.id.clone(),
+                    policy: owner.policy.clone(),
+                    persistent: keep,
+                })
+                .unwrap();
+        };
+        let owner_alive = || {
+            let Response::Sessions(infos) = fixture.rpc(Request::List).unwrap() else {
+                panic!()
+            };
+            infos
+                .iter()
+                .any(|info| info.id == owner.id && info.alive && info.clients == 0)
+        };
+        set_keep(keep);
+        for (info, mut view) in consumers {
+            // Both foreground and persistent kernels retain their allocation.
+            // The persistent one also survives its controlling desktop leaving.
+            if info.persistent {
+                drop(view);
+                until(|| {
+                    fixture
+                        .infos()
+                        .iter()
+                        .any(|i| i.id == info.id && !i.attached)
+                });
+                view = fixture.attach(&info);
+            }
+            set_keep(keep);
+            let token = action(
+                &view,
+                Action::Persistence {
+                    persistent: info.persistent,
+                },
+            );
+            wait(
+                &view,
+                |u| matches!(u, Update::State(s) if s.info.alive && s.acknowledgements.contains(&token)),
+            );
+            assert!(
+                owner_alive(),
+                "A live kernel lost its allocation (keep={keep})"
+            );
+            assert!(state.join("job.json").exists());
+            action(&view, Action::Stop);
+            wait(&view, |u| matches!(u, Update::State(s) if !s.info.alive));
+            drop(view);
+        }
+        until(|| {
+            let infos = fixture.infos();
+            infos.len() == 1 && infos.iter().all(|i| !i.alive)
+        });
+        assert_eq!(
+            fixture.infos().len(),
+            1,
+            "Completed persistent output should remain available"
+        );
+        if keep {
+            assert!(
+                owner_alive(),
+                "Keep after disconnect must retain an unused allocation"
+            );
+            set_keep(false);
+        }
+        // Completed output must not pin the reservation. Cleanup is acknowledged
+        // by the scheduler and by removal of the native owner's registry entry.
+        until(|| state.join("ended").exists() && !state.join("job.json").exists());
+        until(|| !owner_alive());
     }
 }
 

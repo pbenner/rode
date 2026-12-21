@@ -14,7 +14,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) struct Server {
     #[cfg(target_os = "linux")]
     control_auth: control_auth::Token,
-    runtimes: runtimes::Store,
+    pub(crate) runtimes: runtimes::Store,
     tunnels: tunnels::Store,
     agents: agents::Store,
     pub(crate) sessions: Mutex<HashMap<String, Arc<Session>>>,

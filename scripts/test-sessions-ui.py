@@ -252,6 +252,18 @@ def run():
                 )
                 clients[process.pid].resize(1380, 900)
                 terminal_ready(first, refocus=True)
+                click_control("terminal-detach")
+                wait_for(
+                    lambda: any(
+                        info["id"] == first["id"] and info["persistent"] and info["clients"] == 0
+                        for info in infos()
+                    ),
+                    "Detach did not preserve the persistent shell",
+                )
+                command("Terminal: Manage sessions")
+                click_control("session-attach:" + first["id"])
+                terminal_ready(first)
+                shell_command("printf '%s' \"$TOKEN\" > detached.ok", "detached.ok", "preserved")
                 # Acknowledge the command before switching terminals, then keep
                 # it blocked until its view and desktop process have exited.
                 shell_command(

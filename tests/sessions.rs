@@ -733,7 +733,7 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
             mode: plan.label().into(),
             argv: launch.argv,
             initial_input: String::new(),
-            persistent: true,
+            persistent: false,
             env: BTreeMap::from([
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 ("SHELL".into(), shell.to_string_lossy().into()),
@@ -747,7 +747,7 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
     fixture.ids.push((id.clone(), policy.clone()));
     assert_eq!(info.allocation.as_deref(), Some(launch.job_name.as_str()));
     let owner = info.clone();
-    let _progress = fixture.attach(&owner);
+    let progress = fixture.attach(&owner);
     let state = fixture.root.path().join("slurm-state");
     wait(|| state.join("job.json").exists());
     let queue = tools.join("squeue").to_string_lossy().into_owned();
@@ -779,7 +779,7 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
             mode: plan.label().into(),
             argv: step.argv,
             initial_input: String::new(),
-            persistent: true,
+            persistent: false,
             env: BTreeMap::from([
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 ("SHELL".into(), shell.to_string_lossy().into()),
@@ -795,6 +795,15 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
     terminal_ui::wait_for_prompt(&view);
     view.send(b"printf 'ENV_%s_%s_%s_%s\\n' \"$SLURM_JOB_ID\" \"$SLURM_JOB_GPUS\" \"$SLURM_STEP_ID\" \"$CUDA_VISIBLE_DEVICES\"\n".to_vec()).unwrap();
     wait(|| view.contents().contains("ENV_4242_0,1_0_0,1"));
+    // The compute session, rather than a scheduler-log view or the owner's
+    // persistence setting, must keep its allocation available.
+    drop(progress);
+    wait(|| {
+        fixture
+            .direct_list()
+            .iter()
+            .any(|info| info.id == owner.id && info.clients == 0 && !info.persistent)
+    });
     fixture
         .rpc(&Request::Rename {
             id: id.clone(),
@@ -802,6 +811,14 @@ fn shared_allocation_waits_then_supplies_the_scheduler_environment_and_survives_
             name: "Renamed training".into(),
         })
         .unwrap();
+    fixture
+        .rpc(&Request::SetPersistence {
+            id: id.clone(),
+            policy: policy.clone(),
+            persistent: true,
+        })
+        .unwrap();
+    wait(|| view.persistent());
     drop(view);
     let Response::Sessions(infos) = fixture.rpc(&Request::List).unwrap() else {
         panic!()

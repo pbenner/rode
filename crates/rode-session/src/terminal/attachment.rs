@@ -76,6 +76,7 @@ impl Session {
             "At most 8 clients can share a terminal"
         );
         let info = state.info.clone();
+        state.startup_deadline = None;
         let bytes = snapshot(&mut state);
         let (rows, cols) = state.parser.screen().size();
         let mut size = [0; 4];

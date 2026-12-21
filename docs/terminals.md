@@ -35,7 +35,8 @@ sequences. Use the [shortcut reference](shortcuts.md) for pane commands.
 
 **Persist: on** keeps a shell after its last attached view closes. Switch it at
 any time without restarting work; wait for acknowledgement before leaving.
-It belongs to the session and updates across shared views.
+It belongs to the session and updates across shared views. The control becomes
+available after its connection is established and waits for pending changes.
 
 **Detach session** releases only this view and requires persistence first.
 In narrow panes, it and Manage sessions are under **More**. By contrast,
@@ -61,9 +62,11 @@ Closing one view does not end a session still attached elsewhere. **End** explic
 stops the shared shell for every view. Startup/persistence operations still pending
 must finish; failures remain visible and can block a waiting exit.
 
-For compute shells, the [Slurm allocation](slurm.md) has its own **Keep after
-disconnect** setting. Enable both lifetimes to retain work across disconnection.
-Ending only a shell ends its step; release resources separately in Slurm.
+For compute shells, **Persist: on** also retains their [Slurm allocation](slurm.md)
+while the shell is alive. The allocation's **Keep after disconnect** preserves an
+unused reservation; it is not required for a live persistent shell. Ending a
+shell ends its step. The allocation remains while its view, another consumer or
+**Keep after disconnect** retains it; otherwise it is released automatically.
 Persistence cannot survive node reboot, service termination, allocation expiry or
 site logout policies that kill user processes.
 

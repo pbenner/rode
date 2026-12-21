@@ -11,6 +11,8 @@ use super::*;
 use crate::{project, sessions as service, slurm};
 use anyhow::Context as _;
 
+const ALLOCATION_LIFETIME_HELP: &str = "Keep this allocation when no RODE window or workload is using it. Running terminals, kernels, debuggers and model servers keep it active regardless of this setting.";
+
 #[derive(Default)]
 pub(super) struct State {
     pub snapshot: Option<slurm::Snapshot>,
@@ -290,7 +292,7 @@ impl EditorApp {
                         crate::keyboard::checkbox(ui, &mut keep, "Keep after disconnect")
                     })
                     .inner;
-                response.clone().on_disabled_hover_text("Open the scheduler log and wait for its connection before changing this allocation's lifetime.");
+                response.clone().on_hover_text(ALLOCATION_LIFETIME_HELP).on_disabled_hover_text("Open the scheduler log and wait for its connection before changing this allocation's lifetime.");
                 ui_probe::button(ui, &format!("slurm-keep:{}", info.id), &response);
                 if response.changed() {
                     change = Some((info.id.clone(), info.policy.clone(), keep));

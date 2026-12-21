@@ -136,6 +136,7 @@ impl EditorApp {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let native = self.terminal.as_ref().is_some_and(|t| t.is_native() && t.is_alive());
+                let ready = self.terminal_lifetime_ready();
                 let persistent = self.terminal.as_ref().is_some_and(Terminal::persistent);
                 let mut persist_button = crate::keyboard::Button::new(
                     RichText::new(if persistent { "Persist: on" } else { "Persist: off" })
@@ -146,9 +147,11 @@ impl EditorApp {
                 }
                 // This row flows right to left: persistence is always the
                 // rightmost action, with a stable width in both states.
-                let response = ui.add_enabled(native && !self.session_busy(), persist_button)
+                let response = ui.add_enabled(ready, persist_button)
                     .on_hover_text("Keep running after exit. On: this terminal survives its last view closing. Off: it ends when its last view closes. Shared across attached RODE windows; changing this does not restart the shell.")
-                    .on_disabled_hover_text(if native {
+                    .on_disabled_hover_text(if native && !self.terminal.as_ref().is_some_and(Terminal::attached) {
+                        "Waiting for the terminal attachment to connect."
+                    } else if native {
                         "Waiting for the terminal service to finish the current request."
                     } else {
                         "Persistence is available for native terminals. Temporary terminals and SSH login prompts cannot be made persistent."
@@ -175,8 +178,10 @@ impl EditorApp {
                         if crate::keyboard::button(ui, "Manage sessions").clicked() {
                             self.open_sessions(ctx); ui.close();
                         }
-                        if ui.add_enabled(self.terminal.as_ref().is_some_and(Terminal::persistent), crate::keyboard::Button::new("Detach session"))
-                            .on_hover_text("Enable Persist before detaching a terminal.").clicked() {
+                        let detach = ui.add_enabled(ready && persistent, crate::keyboard::Button::new("Detach session"))
+                            .on_hover_text("Enable Persist and wait for pending changes before detaching a terminal.");
+                        super::ui_probe::button(ui, "terminal-detach", &detach);
+                        if detach.clicked() {
                             self.detach_terminal(ctx);
                             ui.close();
                         }
@@ -186,10 +191,13 @@ impl EditorApp {
                     .terminal
                     .as_ref()
                     .is_some_and(|terminal| terminal.is_native())
-                    && ui.add_enabled(persistent, crate::keyboard::Button::new("Detach session").small().min_size(egui::vec2(0., height)))
-                        .on_hover_text("Enable Persist to detach and keep this terminal running.").clicked()
                 {
-                    self.detach_terminal(ctx);
+                    let detach = ui.add_enabled(ready && persistent, crate::keyboard::Button::new("Detach session").small().min_size(egui::vec2(0., height)))
+                        .on_hover_text("Enable Persist and wait for pending changes to detach and keep this terminal running.");
+                    super::ui_probe::button(ui, "terminal-detach", &detach);
+                    if detach.clicked() {
+                        self.detach_terminal(ctx);
+                    }
                 }
                 if wide && self.terminal.as_ref().is_some_and(|t| !t.is_alive()) {
                     ui.label(
