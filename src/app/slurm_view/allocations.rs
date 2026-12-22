@@ -9,58 +9,6 @@ fn cancel_label(job: &slurm::Job) -> &'static str {
     }
 }
 
-fn allocation_total(ui: &mut egui::Ui, resource: &str, counts: impl Iterator<Item = Option<u64>>) {
-    let (total, unknown) = counts.fold((0u64, 0usize), |(total, unknown), count| match count {
-        Some(count) => (total.saturating_add(count), unknown),
-        None => (total, unknown + 1),
-    });
-    let units = if total == 1 {
-        resource.into()
-    } else {
-        format!("{resource}s")
-    };
-    ui.strong(if unknown > 0 && total == 0 {
-        format!("Allocated {resource} counts unavailable")
-    } else if unknown > 0 {
-        format!("{total} {units} confirmed allocated · {unknown} {resource} allocation counts unavailable")
-    } else {
-        format!("{total} {units} allocated")
-    });
-}
-
-/// Matching resource labels keep request/allocated semantics independent: a
-/// cluster may report allocated CPUs while omitting its allocated GPU counters.
-fn job_resources(ui: &mut egui::Ui, job: &slurm::Job) {
-    let gpu_confirmed = job.allocated() && job.gpus.is_some();
-    let gpu_count = if gpu_confirmed {
-        job.gpus
-    } else {
-        job.requested_gpus
-    };
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 20.;
-        for (resource, probe, count, allocated) in [
-            ("CPU", "cpus", job.cpus(), job.allocated()),
-            ("GPU", "gpus", gpu_count, gpu_confirmed),
-        ] {
-            let text = format!(
-                "{} {}{} {}",
-                count.map(|n| n.to_string()).unwrap_or_else(|| "?".into()),
-                resource,
-                if count == Some(1) { "" } else { "s" },
-                if allocated { "allocated" } else { "requested" }
-            );
-            let label = ui.add(egui::Label::new(RichText::new(&text).strong()).extend());
-            ui_probe::value(ui, &format!("slurm-job-{probe}:{}", job.id), &label, &text);
-            if resource == "GPU" && job.allocated() && !gpu_confirmed {
-                label.on_hover_text(
-                    "Slurm's allocated GPU count is unavailable; showing its GPU request.",
-                );
-            }
-        }
-    });
-}
-
 impl EditorApp {
     /// Share the same actions between the trailing header and compact card footer.
     fn allocation_actions_ui(
@@ -129,7 +77,7 @@ impl EditorApp {
         let names: Vec<_> = snapshot.jobs.iter().map(|job| job.name.clone()).collect();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 20.;
-            allocation_total(
+            resources::total(
                 ui,
                 "CPU",
                 snapshot
@@ -138,7 +86,7 @@ impl EditorApp {
                     .filter(|job| job.allocated())
                     .map(slurm::Job::cpus),
             );
-            allocation_total(
+            resources::total(
                 ui,
                 "GPU",
                 snapshot
@@ -226,7 +174,7 @@ impl EditorApp {
                         self.allocation_actions_ui(ui, ctx, &job, owner.as_ref());
                     }
                 });
-                job_resources(ui, &job);
+                resources::job(ui, &job, "slurm-job");
                 let mut details = vec![
                     format!("Job {}", job.id),
                     format!("{} elapsed", job.elapsed),

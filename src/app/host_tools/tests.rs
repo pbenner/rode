@@ -81,6 +81,32 @@ fn a_host_switch_drains_the_old_monitor_reply_before_admitting_the_new_host() {
 }
 
 #[test]
+fn a_host_switch_cannot_admit_an_old_scheduler_completion() {
+    let (mut app, ctx) = app();
+    app.initialize_host_tool(Panel::Monitor);
+    let previous = app.host_tools.monitor_generation;
+    app.host_tools.monitoring.set_active(true);
+    assert!(app.host_tools.monitoring.scheduler.begin());
+    app.select_monitor_host(None);
+    app.host_tools.monitoring.set_active(true);
+    assert!(!app.host_tools.monitoring.scheduler.begin());
+    app.host_tools
+        .tx
+        .send(Reply::Scheduler {
+            generation: previous,
+            result: monitoring::scheduler::Reply {
+                overview: Err("Previous host disconnected".into()),
+                allocations: Err("Previous host disconnected".into()),
+            },
+        })
+        .unwrap();
+    app.poll_host_tools(&ctx);
+    assert!(app.host_tools.monitoring.active);
+    assert!(app.host_tools.monitoring.scheduler.due(Instant::now()));
+    assert!(app.host_tools.monitoring.scheduler.begin());
+}
+
+#[test]
 fn project_transfer_authority_expires_but_explicit_host_authority_survives_project_changes() {
     let (mut app, _ctx) = app();
     app.initialize_host_tool(Panel::Transfers);

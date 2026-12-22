@@ -15,9 +15,9 @@ impl EditorApp {
         let canvas = ui.available_rect_before_wrap();
         let compact = ui.available_height() < 620.;
         let top = if compact {
-            16.
+            8.
         } else {
-            ((ui.available_height() - 500.) / 2.).max(24.)
+            ((ui.available_height() - 500.) / 2. - 8.).max(16.)
         };
         let occupied = egui::ScrollArea::vertical()
             .id_salt("welcome-page")
@@ -26,8 +26,6 @@ impl EditorApp {
                 let page_top = ui.cursor().top();
                 ui.add_space(top);
                 ui.vertical_centered(|ui| {
-                    let mark = ui.label(palette.tag("RODE"));
-                    ui.add_space(12.0);
                     let title = ui.label(
                         RichText::new("Welcome to RODE")
                             .size(if compact { 26. } else { 32. })
@@ -40,12 +38,6 @@ impl EditorApp {
                             .size(15.0)
                             .color(palette.muted),
                     );
-                    ui.add_space(12.0);
-                    let hint = ui.label(palette.tag(if self.workspace.is_some() {
-                        "Choose a file in Explorer, or open another workspace."
-                    } else {
-                        "Open a folder or connect to a remote project to begin."
-                    }));
                     ui.add_space(if compact { 20. } else { 32. });
                     let action_size = egui::vec2((ui.available_width() - 32.).clamp(0., 320.), 36.);
                     let connect = ui.add_sized(
@@ -89,10 +81,8 @@ impl EditorApp {
                         self.set_dialog(Dialog::Shortcuts);
                     }
                     let intro = [
-                        mark.rect,
                         title.rect,
                         subtitle.rect,
-                        hint.rect,
                         connect.rect,
                         folder.rect,
                         documents,
@@ -102,8 +92,8 @@ impl EditorApp {
                     .into_iter()
                     .fold(egui::Rect::NOTHING, egui::Rect::union);
                     ui.add_space(24.);
-                    // Keep the original Welcome section intact. The inventory
-                    // follows it in the page and retains its own bounded list.
+                    // Keep the service inventory below the Welcome actions;
+                    // its bounded list scrolls independently of the page.
                     // Measure from page_top so scrolling cannot resize the list.
                     let used_height = ui.cursor().top() - page_top;
                     let services_height = (canvas.height() - used_height - 16.).clamp(320., 560.);
@@ -120,6 +110,9 @@ impl EditorApp {
         gutter.min.x = (gutter.max.x - 4.).max(gutter.min.x);
         let scroll = ui.interact(gutter, ui.id().with("welcome-page-scroll"), Sense::hover());
         ui_probe::button(ui, "welcome-page-scroll", &scroll);
+        ui_probe::region(ui, "welcome-page-content", &scroll, || {
+            Some(occupied.inner_rect)
+        });
         palette.paint_welcome_artwork(ui, canvas, occupied.inner);
     }
 

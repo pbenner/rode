@@ -8,6 +8,10 @@ struct TransferHost {
     project_generation: Option<u64>,
 }
 enum Reply {
+    Scheduler {
+        generation: u64,
+        result: monitoring::scheduler::Reply,
+    },
     Monitor {
         generation: u64,
         /// Requested delay plus the measured host request time, captured before UI delivery.
@@ -63,6 +67,7 @@ impl State {
     pub fn change_monitor_host(&mut self) {
         self.monitoring.set_active(false);
         self.monitoring.reset_history();
+        self.monitoring.scheduler.reset_host();
     }
     /// Release the old request slot without admitting stale telemetry.
     pub fn discard_monitor_completion(&mut self) {
@@ -190,24 +195,58 @@ impl EditorApp {
         let ctx = ctx.clone();
         let started = Instant::now();
         std::thread::spawn(move || {
-            let request = Request::Tool {
-                request: crate::project::Request::Monitor { root: "/".into() },
-            };
-            let result = match remote {
-                Some(remote) => remote.request_in(&request, None),
-                None => files::local(&request),
-            }
-            .and_then(|reply| {
-                reply
-                    .tool
-                    .ok_or_else(|| anyhow::anyhow!("Host returned no monitor result"))
-            })
-            .map_err(|error| format!("{error:#}"));
+            let result = host_read(
+                remote.as_ref(),
+                crate::project::Request::Monitor { root: "/".into() },
+            );
             let cadence = interval.saturating_add(started.elapsed());
             let _ = tx.send(Reply::Monitor {
                 generation,
                 cadence,
                 result,
+            });
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        });
+    }
+    /// Scheduler queries share the monitor's captured host, not the current project.
+    /// They run independently of high-frequency counter collection and never attach work.
+    pub(super) fn dispatch_host_scheduler(&self, ctx: &egui::Context) {
+        let remote = self.host_tools.monitor_remote.clone();
+        let generation = self.host_tools.monitor_generation;
+        let tx = self.host_tools.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let overview = host_read(
+                remote.as_ref(),
+                crate::project::Request::SlurmOverview {
+                    root: "/".into(),
+                    queue: "squeue".into(),
+                    info: "sinfo".into(),
+                },
+            )
+            .and_then(|reply| match reply {
+                crate::project::Response::SlurmOverview(snapshot) => Ok(snapshot),
+                _ => Err("Invalid scheduler overview response".into()),
+            });
+            let allocations = host_read(
+                remote.as_ref(),
+                crate::project::Request::Slurm {
+                    root: "/".into(),
+                    queue: "squeue".into(),
+                    cancel_program: "scancel".into(),
+                    cancel: None,
+                },
+            )
+            .and_then(|reply| match reply {
+                crate::project::Response::Slurm(snapshot) => Ok(snapshot),
+                _ => Err("Invalid scheduler allocations response".into()),
+            });
+            let _ = tx.send(Reply::Scheduler {
+                generation,
+                result: monitoring::scheduler::Reply {
+                    overview,
+                    allocations,
+                },
             });
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         });
@@ -258,6 +297,19 @@ impl EditorApp {
     pub(super) fn poll_host_tools(&mut self, ctx: &egui::Context) {
         while let Ok(reply) = self.host_tools.rx.try_recv() {
             match reply {
+                Reply::Scheduler { generation, result } => {
+                    if generation == self.host_tools.monitor_generation {
+                        let active = self.host_tools.monitoring.active
+                            && self.feature(crate::extensions::Feature::Monitor);
+                        self.host_tools.monitoring.scheduler.complete(
+                            result,
+                            active,
+                            Instant::now(),
+                        );
+                    } else {
+                        self.host_tools.monitoring.scheduler.discard_completion();
+                    }
+                }
                 Reply::Monitor {
                     generation,
                     cadence,
@@ -472,6 +524,24 @@ impl EditorApp {
         });
         ui.add_space(6.);
     }
+}
+
+/// Decode the native read-only host-tool response consistently for all monitor reads.
+fn host_read(
+    remote: Option<&Remote>,
+    request: crate::project::Request,
+) -> Result<crate::project::Response, String> {
+    let request = Request::Tool { request };
+    match remote {
+        Some(remote) => remote.request_in(&request, None),
+        None => files::local(&request),
+    }
+    .and_then(|reply| {
+        reply
+            .tool
+            .ok_or_else(|| anyhow::anyhow!("Host returned no tool result"))
+    })
+    .map_err(|error| format!("{error:#}"))
 }
 
 #[cfg(test)]

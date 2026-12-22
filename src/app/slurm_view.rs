@@ -3,8 +3,9 @@
 use super::sessions::{Confirm, Job};
 mod allocations;
 mod form;
-mod overview;
+pub(super) mod overview;
 mod readiness;
+pub(super) mod resources;
 #[cfg(test)]
 mod tests;
 use super::*;

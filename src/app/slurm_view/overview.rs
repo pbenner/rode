@@ -226,117 +226,133 @@ impl EditorApp {
         ctx.request_repaint_after(Duration::from_secs(2));
     }
     pub(super) fn slurm_overview_ui(&mut self, ui: &mut egui::Ui) {
-        let palette = self.themes.active().palette;
         let overview = &self.slurm.overview;
-        let card = layout::card(ui, palette, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong("Queue overview").on_hover_text(
-                    "Jobs and capacity visible to your account. Capacity shows scheduler reservations, not live GPU utilization. Free resources alone do not predict when a request will start.",
-                );
-                if let Some(received) = overview.received {
-                    ui.small(if overview.busy {
-                        "Updating…".into()
-                    } else {
-                        format!("Updated {}s ago", received.elapsed().as_secs())
-                    });
-                }
-            });
-            if !overview.error.is_empty() {
-                let error = ui.add(
-                    egui::Label::new(
-                        RichText::new(if overview.snapshot.is_some() {
-                            format!(
-                                "Refresh failed; showing previous figures. {}",
-                                overview.error
-                            )
-                        } else {
-                            format!("Overview unavailable. {}", overview.error)
-                        })
-                        .color(palette.muted),
-                    )
-                    .wrap(),
-                );
-                ui_probe::button(ui, "slurm-overview-error", &error);
-            }
-            let Some(snapshot) = &overview.snapshot else {
-                if overview.error.is_empty() {
-                    ui.label("Loading scheduler overview…");
-                }
-                return;
-            };
-            if let Some(jobs) = &snapshot.jobs {
-                ui.horizontal_wrapped(|ui| {
-                    for (name, value, probe) in [
-                        ("running", jobs.running, "slurm-overview-running"),
-                        ("queued", jobs.queued, "slurm-overview-queued"),
-                        ("other active", jobs.other, "slurm-overview-other"),
-                    ] {
-                        if name == "other active" && value == 0 {
-                            continue;
-                        }
-                        let label = ui.strong(format!("{value} {name}"));
-                        ui_probe::value(ui, probe, &label, &value.to_string());
-                    }
+        show(
+            ui,
+            overview.snapshot.as_ref(),
+            overview.received,
+            overview.busy,
+            &overview.error,
+            self.themes.active().palette,
+            "slurm-overview",
+        );
+    }
+}
+
+/// The same scheduler figures and responsive resource meters in project tools and monitoring.
+pub(in crate::app) fn show(
+    ui: &mut egui::Ui,
+    snapshot: Option<&slurm::Overview>,
+    received: Option<Instant>,
+    busy: bool,
+    error: &str,
+    palette: theme::Palette,
+    probe: &str,
+) {
+    let card = layout::card(ui, palette, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Queue overview").on_hover_text(
+                "Jobs and capacity visible to your account. Capacity shows scheduler reservations, not live GPU utilization. Free resources alone do not predict when a request will start.",
+            );
+            if let Some(received) = received {
+                ui.small(if busy {
+                    "Updating…".into()
+                } else {
+                    format!("Updated {}s ago", received.elapsed().as_secs())
                 });
-            } else {
-                ui.label("Job counts unavailable");
-            }
-            if let Some(capacity) = &snapshot.capacity {
-                resources(ui, capacity, palette);
-            } else {
-                ui.label("Partition capacity unavailable");
-            }
-            if !snapshot.warning.is_empty() {
-                let warning = ui.add(
-                    egui::Label::new(RichText::new(&snapshot.warning).color(palette.muted)).wrap(),
-                );
-                ui_probe::button(ui, "slurm-overview-warning", &warning);
-            }
-            if !snapshot.partitions.is_empty() {
-                let header = crate::keyboard::collapsing(
-                    ui,
-                    format!("Partitions ({})", snapshot.partitions.len()),
-                    |ui| {
-                        ui.small("Partitions can share nodes and pending jobs; their figures should not be added together.");
-                        for partition in &snapshot.partitions {
-                            ui.separator();
-                            ui.horizontal_wrapped(|ui| {
-                                ui.add(
-                                    egui::Label::new(RichText::new(&partition.name).strong())
-                                        .wrap(),
-                                );
-                                if let Some(jobs) = &partition.jobs {
-                                    ui.label(format!(
-                                        "{} running · {} queued",
-                                        jobs.running, jobs.queued
-                                    ));
-                                }
-                            });
-                            if let Some(capacity) = &partition.capacity {
-                                resources(ui, capacity, palette);
-                            }
-                        }
-                    },
-                );
-                ui_probe::button(ui, "slurm-overview-partitions", &header.header_response);
-                if header.fully_open() {
-                    ui_probe::button(
-                        ui,
-                        "slurm-overview-partitions-open",
-                        &header.header_response,
-                    );
-                } else if header.fully_closed() {
-                    ui_probe::button(
-                        ui,
-                        "slurm-overview-partitions-closed",
-                        &header.header_response,
-                    );
-                }
             }
         });
-        ui_probe::button(ui, "slurm-overview", &card.response);
-        ui.add_space(8.);
-    }
+        if !error.is_empty() {
+            let error = ui.add(
+                egui::Label::new(
+                    RichText::new(if snapshot.is_some() {
+                        format!("Refresh failed; showing previous figures. {}", error)
+                    } else {
+                        format!("Overview unavailable. {}", error)
+                    })
+                    .color(palette.muted),
+                )
+                .wrap(),
+            );
+            ui_probe::button(ui, &format!("{probe}-error"), &error);
+        }
+        let Some(snapshot) = snapshot else {
+            if error.is_empty() {
+                ui.label("Loading scheduler overview…");
+            }
+            return;
+        };
+        if let Some(jobs) = &snapshot.jobs {
+            ui.horizontal_wrapped(|ui| {
+                for (name, value, field) in [
+                    ("running", jobs.running, "running"),
+                    ("queued", jobs.queued, "queued"),
+                    ("other active", jobs.other, "other"),
+                ] {
+                    if name == "other active" && value == 0 {
+                        continue;
+                    }
+                    let label = ui.strong(format!("{value} {name}"));
+                    ui_probe::value(ui, &format!("{probe}-{field}"), &label, &value.to_string());
+                }
+            });
+        } else {
+            ui.label("Job counts unavailable");
+        }
+        if let Some(capacity) = &snapshot.capacity {
+            resources(ui, capacity, palette);
+        } else {
+            ui.label("Partition capacity unavailable");
+        }
+        if !snapshot.warning.is_empty() {
+            let warning = ui.add(
+                egui::Label::new(RichText::new(&snapshot.warning).color(palette.muted)).wrap(),
+            );
+            ui_probe::button(ui, &format!("{probe}-warning"), &warning);
+        }
+        if !snapshot.partitions.is_empty() {
+            let header = crate::keyboard::collapsing(
+                ui,
+                format!("Partitions ({})", snapshot.partitions.len()),
+                |ui| {
+                    ui.small("Partitions can share nodes and pending jobs; their figures should not be added together.");
+                    for partition in &snapshot.partitions {
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(&partition.name).strong()).wrap(),
+                            );
+                            if let Some(jobs) = &partition.jobs {
+                                ui.label(format!(
+                                    "{} running · {} queued",
+                                    jobs.running, jobs.queued
+                                ));
+                            }
+                        });
+                        if let Some(capacity) = &partition.capacity {
+                            resources(ui, capacity, palette);
+                        }
+                    }
+                },
+            );
+            ui_probe::button(ui, &format!("{probe}-partitions"), &header.header_response);
+            if header.fully_open() {
+                ui_probe::button(
+                    ui,
+                    &format!("{probe}-partitions-open"),
+                    &header.header_response,
+                );
+            } else if header.fully_closed() {
+                ui_probe::button(
+                    ui,
+                    &format!("{probe}-partitions-closed"),
+                    &header.header_response,
+                );
+            }
+        }
+    });
+    ui_probe::button(ui, probe, &card.response);
+    ui.add_space(8.);
 }
 
 #[cfg(test)]

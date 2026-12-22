@@ -73,7 +73,12 @@ def check_layout(ui, width, height, *, empty=False):
     ui.control("welcome-services-ready")
     controls = {button["name"]: button["rect"] for button in ui.layout()["buttons"]}
     services = controls["welcome-services-panel"]
-    assert abs((services[0] + services[2]) / 2 - center) <= 2, "Keep the list centered"
+    # The shorter page may lose its scrollbar after a resize. Compare geometry
+    # from this same frame rather than the earlier title's cached center.
+    page = controls["welcome-page-content"]
+    assert abs((services[0] + services[2]) - (page[0] + page[2])) <= 4, (
+        "Keep the list centered in the visible page"
+    )
     for name in ("welcome-services-refresh", "welcome-services-chat", "welcome-services-slurm"):
         assert name in controls, f"{width}×{height}: {name} was pushed offscreen"
     refresh = controls["welcome-services-refresh"]

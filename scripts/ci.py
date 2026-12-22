@@ -81,6 +81,7 @@ CONTEXT_ENV = (
     "RODE_GIT_REPOSITORY_UI_CASE",
     "RODE_GIT_AUTH_UI_REMOTE",
     "RODE_EXECUTION_UI_REMOTE",
+    "RODE_MONITOR_UI_REMOTE",
     "RODE_SSH_RUN_TRANSPORT",
     "RODE_SSH_TEST_FILTER",
     "RODE_SSH_TEST_NO_PYTHON",
@@ -146,6 +147,7 @@ SUITES = {
         ([sys.executable, "scripts/test-readiness-ui.py"], {}, 90),
         ui("project", RODE_PROJECT_UI_CASE="failure"),
         ui("welcome-services"),
+        ui("monitor-slurm"),
         ([sys.executable, "scripts/test-ui.py"], {}, 180),
         ui("workspace"),
         ui("navigation"),
@@ -222,6 +224,7 @@ SUITES = {
         ),
     ],
     "remote-smoke": [
+        ui("monitor-slurm", RODE_MONITOR_UI_REMOTE="1"),
         ui("agent-visualizations", RODE_AGENT_VISUALIZATIONS_REMOTE="1"),
         ui("agent-images", RODE_AGENT_IMAGES_REMOTE="1"),
         ui("agent-undo", RODE_AGENT_UNDO_REMOTE="1"),

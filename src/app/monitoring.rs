@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 
 mod curves;
 mod dashboard;
+pub(in crate::app) mod scheduler;
 mod timeline;
 pub(in crate::app) use timeline::View as ChartView;
 
@@ -22,6 +23,13 @@ pub(super) const DEFAULT_INTERVAL: Duration = Duration::from_secs(1);
 const HISTORY_LIMIT: usize = (Duration::from_secs(timeline::MAX_SECONDS).as_millis()
     / MIN_INTERVAL.as_millis()) as usize
     + 3;
+
+#[derive(Default, PartialEq, Eq)]
+enum View {
+    #[default]
+    Host,
+    Slurm,
+}
 
 /// Clamp old/user-edited preferences before creating a duration. Nonfinite
 /// values must never reach `Duration::from_secs_f64` or poison rate calculations.
@@ -41,6 +49,8 @@ pub(super) fn sampling_interval(seconds: f64) -> Duration {
 pub(super) struct State {
     /// Transient user intent, independent of panel visibility and never restored on startup.
     pub(super) active: bool,
+    view: View,
+    pub(in crate::app) scheduler: scheduler::State,
     pub(super) monitor: Option<project::Monitor>,
     pub(super) monitor_busy: bool,
     /// Last request completion for scheduling, including failures; not the rate baseline.
@@ -92,10 +102,12 @@ impl State {
             return;
         }
         self.active = active;
+        self.scheduler.suspend();
         self.discard_pending |= self.monitor_busy;
         self.rate_baseline = false;
         self.stopped_at = (!active).then(Instant::now);
         if active {
+            self.scheduler.refresh();
             self.monitor_last = None;
             self.monitor_error.clear();
         }
@@ -261,6 +273,11 @@ impl EditorApp {
                 self.host_tools.monitoring.monitor_busy = true;
                 self.dispatch_host_monitor(ctx, interval);
             }
+            if self.host_tools.monitoring.scheduler.due(Instant::now())
+                && self.host_tools.monitoring.scheduler.begin()
+            {
+                self.dispatch_host_scheduler(ctx);
+            }
             ctx.request_repaint_after(interval);
         }
     }
@@ -299,13 +316,31 @@ impl EditorApp {
     /// collection is scheduled separately and does not depend on visibility.
     pub(in crate::app) fn monitor_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.themes.active().palette;
+        ui.horizontal_wrapped(|ui| {
+            for (view, label, probe) in [
+                (View::Host, "Host statistics", "monitor-view-host"),
+                (View::Slurm, "Slurm", "monitor-view-slurm"),
+            ] {
+                let tab = crate::keyboard::selectable_value(
+                    ui,
+                    &mut self.host_tools.monitoring.view,
+                    view,
+                    label,
+                );
+                ui_probe::button(ui, probe, &tab);
+            }
+        });
         layout::header(
             ui,
-            "Host overview",
+            if self.host_tools.monitoring.view == View::Host {
+                "Host overview"
+            } else {
+                "Slurm queue & resources"
+            },
             if self.host_tools.monitoring.active {
                 "Running · collection continues while this panel is hidden"
             } else {
-                "Stopped · start monitoring to collect host readings"
+                "Stopped · start monitoring to collect readings"
             },
             palette,
             |ui| {
@@ -340,6 +375,9 @@ impl EditorApp {
                     },
                     &toggle,
                 );
+                if state.view == View::Slurm {
+                    return;
+                }
                 let reset = ui
                     .add_enabled(
                         !state.history.is_empty() || !state.monitor_error.is_empty(),
@@ -359,6 +397,15 @@ impl EditorApp {
                 }
             },
         );
+        if self.host_tools.monitoring.view == View::Slurm {
+            let ready = self.monitor_host_ready();
+            let active = self.host_tools.monitoring.active;
+            self.host_tools
+                .monitoring
+                .scheduler
+                .show(ui, active, ready, palette);
+            return;
+        }
         let mut view = self.areas.prefs.monitor_chart;
         view.controls(ui);
         if view != self.areas.prefs.monitor_chart {
