@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -39,12 +40,40 @@ with fixture_directory(prefix="rode-monitor-slurm-") as base, ExitStack() as cle
     state.mkdir()
     job = dict(id="4242", state="RUNNING", name="training", args=["--gpus=1"])
     (state / "job.json").write_text(json.dumps(job))
+    driver = f"""import json, os, sys
+from pathlib import Path
+state = Path({str(state)!r})
+program = Path(sys.argv[0]).name.removesuffix(".py")
+if program == "nvidia-smi":
+    if any(arg.startswith("--query-gpu=") for arg in sys.argv):
+        print("0,GPU-a,00000000:03:00.0,NVIDIA fixture A,50,1024,81920,40,120")
+        print("1,GPU-b,00000000:04:00.0,NVIDIA fixture B,60,2048,81920,45,130")
+    elif "-x" in sys.argv:
+        print('<nvidia_smi_log><gpu id="0000:03:00.0"><uuid>GPU-a</uuid><minor_number>3</minor_number></gpu><gpu id="0000:04:00.0"><uuid>GPU-b</uuid><minor_number>0</minor_number></gpu></nvidia_smi_log>')
+    else:
+        print("GPU-a,{os.getpid()},fixture-worker,256")
+        print("GPU-b,4000000000,unreadable-worker,512")
+elif program == "slurmd":
+    assert sys.argv[1:] == ["-G"], sys.argv
+    print("slurmd: Gres Name=gpu Type=fixture Count=1 Index=3 File=/dev/nvidia3")
+    print("slurmd: Gres Name=gpu Type=fixture Count=1 Index=0 File=/dev/nvidia0")
+else:
+    assert sys.argv[1:] == ["--local", "--details", "show", "job", "4242"], sys.argv
+    job = json.loads((state / "job.json").read_text())
+    print(f"JobId=4242 UserId=person({{os.geteuid()}}) JobState={{job['state']}} NodeList={socket.gethostname()}")
+    print(" Nodes={socket.gethostname()} CPU_IDs=0-3 GRES=gpu:fixture:1(IDX:0)")
+"""
+    for program in ("scontrol", "slurmd", "nvidia-smi"):
+        if remote:
+            assert not (tools / program).exists(), "Keep other SSH fixture tools intact"
+            cleanup.callback((tools / program).unlink, missing_ok=True)
+        write_python_launcher(tools / program, driver)
     editor_tools = tools
     if remote:
         # A local fallback must fail even when the SSH fixture lives on this machine.
         editor_tools = root / "editor-tools"
         editor_tools.mkdir()
-        for program in ("squeue", "sinfo"):
+        for program in ("squeue", "sinfo", "scontrol", "slurmd", "nvidia-smi"):
             write_python_launcher(
                 editor_tools / program,
                 "raise SystemExit('Scheduler query ran on the editor host instead of SSH')\n",
@@ -65,6 +94,17 @@ with fixture_directory(prefix="rode-monitor-slurm-") as base, ExitStack() as cle
             ui.scroll_to_control(name, over="pane-Tools", direction="up")
             ui.click(name)
 
+        def gpu_processes():
+            value("monitor-gpu-process-count", "2")
+            ui.scroll_to_control(f"monitor-gpu-process:GPU-a:{os.getpid()}", over="pane-Tools")
+            ui.control(f"monitor-gpu-process:GPU-a:{os.getpid()}")
+            ui.click("monitor-gpu-only-mine")
+            ui.value("monitor-gpu-process-count", "1")
+            ui.click("monitor-gpu-only-mine")
+            ui.value("monitor-gpu-process-count", "2")
+            ui.scroll_to_control("monitor-gpu-process:GPU-b:4000000000", over="pane-Tools")
+            screenshot(ui.window, "gpu-processes.png")
+
         ui.command("System: Monitor")
         ui.click("monitor-view-slurm")
         ui.control("monitor-slurm-refresh", enabled=False)
@@ -75,6 +115,12 @@ with fixture_directory(prefix="rode-monitor-slurm-") as base, ExitStack() as cle
         ui.value("monitor-slurm-job-cpus:4242", "4 CPUs allocated")
         ui.value("monitor-slurm-job-gpus:4242", "1 GPU allocated")
         screenshot(ui.window, "queue-and-allocations.png")
+        gpu_processes()
+        top_control("monitor-view-host")
+        value("monitor-gpu-owned:GPU-a", "Your job 4242 · 1 GPU process")
+        screenshot(ui.window, "owned-gpu.png")
+        top_control("monitor-view-slurm")
+        ui.scroll_to_control("monitor-slurm-overview-partitions", over="pane-Tools")
         ui.click("monitor-slurm-overview-partitions")
         ui.control("monitor-slurm-overview-partitions-open")
         ui.click("monitor-slurm-overview-partitions")
@@ -82,6 +128,9 @@ with fixture_directory(prefix="rode-monitor-slurm-") as base, ExitStack() as cle
         ui.resize(800, 700)
         ui.control("monitor-slurm-job:4242")
         screenshot(ui.window, "narrow.png")
+        ui.scroll_to_control("monitor-gpu-process:GPU-b:4000000000", over="pane-Tools")
+        screenshot(ui.window, "narrow-processes.png")
+        ui.scroll_to_control("monitor-slurm-refresh", over="pane-Tools", direction="up")
 
         # A failed scheduler refresh must retain the successful figures and live host reads.
         (state / "queue-error").touch()

@@ -3,6 +3,7 @@ use super::*;
 
 fn reply() -> Reply {
     Reply {
+        reservations: Ok(Default::default()),
         overview: Ok(slurm::Overview {
             jobs: Some(slurm::JobCounts { running: 4, queued: 12, other: 0 }),
             capacity: Some(slurm::Capacity {
@@ -31,6 +32,7 @@ fn scheduler_has_an_independent_cadence_and_keeps_partial_successes() {
     assert!(state.begin());
     state.complete(
         Reply {
+            reservations: Err("scontrol unavailable".into()),
             overview: Err("sinfo unavailable".into()),
             allocations: Ok(Default::default()),
         },
@@ -50,8 +52,12 @@ fn scheduler_has_an_independent_cadence_and_keeps_partial_successes() {
     );
     assert_eq!(state.overview_received, Some(now));
     assert!(!state.overview_error.is_empty());
+    assert_eq!(state.reservations_error, "scontrol unavailable");
+    assert!(state.reservations.is_none());
     assert!(state.allocations.as_ref().unwrap().jobs.is_empty());
     assert!(!state.due(now + INTERVAL + Duration::from_secs(1)));
+    state.complete(reply(), true, now + INTERVAL * 2);
+    assert!(state.reservations_error.is_empty());
 }
 
 #[test]
@@ -93,7 +99,9 @@ fn scheduler_view_distinguishes_requests_and_allocations_and_fits_narrow_windows
                         .insert(egui::TextStyle::Body, egui::FontId::proportional(size));
                 });
                 let mut state = State::default();
-                state.complete(reply(), true, Instant::now());
+                let mut snapshot = reply();
+                snapshot.reservations = Err("Driver query failed".into());
+                state.complete(snapshot, true, Instant::now());
                 let render = |state: &mut State| {
                     ctx.run(
                         egui::RawInput {
@@ -128,6 +136,7 @@ fn scheduler_view_distinguishes_requests_and_allocations_and_fits_narrow_windows
                     })
                     .collect();
                 for expected in [
+                    "GPU reservation mapping unavailable. Driver query failed",
                     "4 running",
                     "12 queued",
                     "8 CPUs allocated",

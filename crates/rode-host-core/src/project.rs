@@ -133,6 +133,18 @@ pub enum Request<S = serde_json::Value> {
         /// Filesystem path used for disk-capacity statistics.
         root: String,
     },
+    /// Read GPU process metadata on this host without starting any Slurm work.
+    GpuProcesses {
+        /// Working directory for the installed driver tool.
+        root: String,
+    },
+    /// Resolve owned allocations to this node's configured GPU device files.
+    GpuReservations {
+        /// Working directory for installed scheduler tools.
+        root: String,
+        /// Exact allocation identifiers; ownership is rechecked on the host.
+        jobs: Vec<String>,
+    },
     /// Discover available Python environments and inspect the selected interpreter.
     Environments {
         /// Project directory used for conventional environment discovery.
@@ -194,6 +206,10 @@ pub enum Response<S = serde_json::Value> {
     GitAuthenticated(git_auth::Reply),
     /// Host utilization/capacity sample.
     Monitor(Monitor),
+    /// Processes using GPUs on the selected host, with best-effort ownership metadata.
+    GpuProcesses(crate::gpu::Activity),
+    /// Verified local device mappings for owned Slurm allocations.
+    GpuReservations(crate::gpu::Reservations),
     /// Python environment discovery and interpreter information.
     Environments(Environments),
     /// Formatted buffer text and diagnostics.
@@ -228,6 +244,15 @@ pub struct Cpu {
 pub struct Gpu {
     /// GPU index/name label.
     pub name: String,
+    /// Stable driver UUID or PCI identity; independent of CUDA's job-local ordinal.
+    #[serde(default)]
+    pub id: String,
+    /// Normalized PCI identity when the driver exposes one.
+    #[serde(default)]
+    pub pci: String,
+    /// Host device files which refer to this GPU (not shared control devices).
+    #[serde(default)]
+    pub devices: Vec<String>,
     /// GPU utilization percentage.
     pub usage: Option<f32>,
     /// Used device memory in bytes.
@@ -238,6 +263,12 @@ pub struct Gpu {
     pub temperature: Option<f32>,
     /// Power draw in watts.
     pub power: Option<f32>,
+}
+impl Gpu {
+    /// Match a stable driver or PCI identity, never a display index or model name.
+    pub fn matches(&self, id: &str) -> bool {
+        !id.is_empty() && (self.id == id || self.pci == id)
+    }
 }
 /// One bounded `ps` row; values remain display text from the host tool.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -483,6 +514,12 @@ pub fn local<S, R>(request: &Request<S>) -> Result<Response<R>> {
             oid,
         )?)),
         Request::Monitor { root } => Ok(Response::Monitor(monitor(root)?)),
+        Request::GpuProcesses { root } => Ok(Response::GpuProcesses(crate::gpu::processes(
+            &crate::files::expand_home(root),
+        ))),
+        Request::GpuReservations { root, jobs } => Ok(Response::GpuReservations(
+            crate::gpu::reservations(&crate::files::expand_home(root), jobs)?,
+        )),
         Request::Environments { root, selected } => {
             Ok(Response::Environments(environments(root, selected)?))
         }
@@ -910,7 +947,7 @@ fn monitor(root: &str) -> Result<Monitor> {
         }
     }
     let mut nvidia = Command::new("nvidia-smi");
-    nvidia.args(["--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw", "--format=csv,noheader,nounits"]);
+    nvidia.args(["--query-gpu=index,uuid,pci.bus_id,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw", "--format=csv,noheader,nounits"]);
     match run(nvidia, vec![], Duration::from_secs(3)) {
         Ok(output) if output.success() => result.gpus = parse_nvidia(&output.stdout),
         Ok(output) => result.gpu_note = output.stderr.trim().chars().take(256).collect(),
@@ -942,8 +979,24 @@ fn monitor(root: &str) -> Result<Monitor> {
                         .find_map(|d| number(d.path().join("temp1_input")))
                 })
                 .map(|n| n as f32 / 1000.0);
+            let pci = crate::gpu::pci_id(
+                &fs::canonicalize(&device)
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .unwrap_or_default(),
+            )
+            .unwrap_or_default();
             result.gpus.push(Gpu {
                 name: format!("{brand} {name}"),
+                id: pci.clone(),
+                pci,
+                devices: fs::read_dir(device.join("drm"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| format!("/dev/dri/{}", entry.file_name().to_string_lossy()))
+                    .take(16)
+                    .collect(),
                 usage: number(device.join("gpu_busy_percent")).map(|n| n as f32),
                 memory_used: number(device.join("mem_info_vram_used")),
                 memory_total: number(device.join("mem_info_vram_total")),
@@ -978,19 +1031,28 @@ fn monitor(root: &str) -> Result<Monitor> {
 pub fn parse_nvidia(output: &str) -> Vec<Gpu> {
     output
         .lines()
+        .take(256)
         .filter_map(|line| {
-            let parts: Vec<_> = line.split(',').map(str::trim).collect();
-            if parts.len() != 7 {
+            let parts = crate::gpu::csv(line)?;
+            if parts.len() != 9 {
                 return None;
             }
             let num = |i: usize| parts[i].parse::<f32>().ok();
+            let pci = crate::gpu::pci_id(&parts[2]).unwrap_or_default();
             Some(Gpu {
-                name: format!("GPU {} · {}", parts[0], parts[1].trim_matches('"')),
-                usage: num(2),
-                memory_used: num(3).map(|n| (n as f64 * 1048576.0) as u64),
-                memory_total: num(4).map(|n| (n as f64 * 1048576.0) as u64),
-                temperature: num(5),
-                power: num(6),
+                name: format!("GPU {} · {}", parts[0], parts[3].trim_matches('"')),
+                id: if parts[1].starts_with("GPU-") || parts[1].starts_with("MIG-") {
+                    parts[1].clone()
+                } else {
+                    pci.clone()
+                },
+                pci,
+                devices: vec![],
+                usage: num(4),
+                memory_used: num(5).map(|n| (n as f64 * 1048576.0) as u64),
+                memory_total: num(6).map(|n| (n as f64 * 1048576.0) as u64),
+                temperature: num(7),
+                power: num(8),
             })
         })
         .collect()

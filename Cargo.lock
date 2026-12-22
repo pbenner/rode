@@ -5076,6 +5076,7 @@ dependencies = [
  "rode-extension-api",
  "rode-host-protocol",
  "rode-runtime-core",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "sha2 0.10.9",

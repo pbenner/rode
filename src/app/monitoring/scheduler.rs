@@ -9,22 +9,54 @@ pub(in crate::app) const INTERVAL: Duration = Duration::from_secs(30);
 pub(in crate::app) struct Reply {
     pub overview: Result<slurm::Overview, String>,
     pub allocations: Result<slurm::Snapshot, String>,
+    pub reservations: Result<crate::gpu::Reservations, String>,
 }
 
 #[derive(Default)]
 pub(in crate::app) struct State {
     overview: Option<slurm::Overview>,
     allocations: Option<slurm::Snapshot>,
+    reservations: Option<crate::gpu::Reservations>,
+    reservations_received: Option<Instant>,
     overview_received: Option<Instant>,
     allocations_received: Option<Instant>,
     overview_error: String,
     allocations_error: String,
+    reservations_error: String,
     last: Option<Instant>,
     busy: bool,
     discard_pending: bool,
 }
 
 impl State {
+    pub(super) fn gpu_jobs(&self, gpu: &project::Gpu) -> Vec<String> {
+        if self
+            .reservations_received
+            .is_none_or(|received| received.elapsed() > INTERVAL * 2)
+        {
+            return vec![];
+        }
+        self.reservations
+            .as_ref()
+            .into_iter()
+            .flat_map(|r| &r.jobs)
+            .filter(|job| {
+                let identity = if gpu.id.starts_with("GPU-")
+                    && job.identities.iter().any(|id| id.starts_with("GPU-"))
+                {
+                    job.identities.contains(&gpu.id)
+                } else {
+                    job.identities.iter().any(|id| gpu.matches(id))
+                };
+                identity
+                    || job
+                        .devices
+                        .iter()
+                        .any(|device| gpu.devices.contains(device))
+            })
+            .map(|job| job.job.clone())
+            .collect()
+    }
     pub(in crate::app) fn due(&self, now: Instant) -> bool {
         !self.busy
             && self
@@ -70,6 +102,19 @@ impl State {
         }
         // Back off after failures as well as successes, independently of host telemetry.
         self.last = Some(now);
+        // Reservation highlights must not survive a failed/ambiguous ownership check.
+        match reply.reservations {
+            Ok(snapshot) => {
+                self.reservations = Some(snapshot);
+                self.reservations_received = Some(now);
+                self.reservations_error.clear();
+            }
+            Err(error) => {
+                self.reservations = None;
+                self.reservations_received = None;
+                self.reservations_error = error.chars().take(1024).collect();
+            }
+        }
         match reply.overview {
             Ok(snapshot) => {
                 self.overview = Some(snapshot);
@@ -112,6 +157,21 @@ impl State {
             return;
         }
         ui.add_space(8.);
+        if !self.reservations_error.is_empty() && self.allocations_error.is_empty() {
+            let error = ui.add(
+                egui::Label::new(palette.tag(format!(
+                    "GPU reservation mapping unavailable. {}",
+                    self.reservations_error
+                )))
+                .wrap(),
+            );
+            ui_probe::button(ui, "monitor-gpu-reservations-error", &error);
+        }
+        if let Some(reservations) = &self.reservations
+            && !reservations.note.is_empty()
+        {
+            ui.add(egui::Label::new(palette.tag(&reservations.note)).wrap());
+        }
         overview::show(
             ui,
             self.overview.as_ref(),

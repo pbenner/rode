@@ -1046,18 +1046,31 @@ fn native_policy_denies_symlink_escape_and_cannot_be_changed_by_the_client() {
                     .is_err()
             );
         }
-        assert!(
-            gateway
-                .run(
-                    &plan,
-                    FileRequest::Tool {
-                        request: project::Request::Monitor {
-                            root: root.to_string_lossy().into()
-                        }
-                    }
-                )
-                .is_err()
-        );
+        for request in [
+            project::Request::Monitor {
+                root: root.to_string_lossy().into(),
+            },
+            project::Request::GpuProcesses {
+                root: root.to_string_lossy().into(),
+            },
+            project::Request::GpuReservations {
+                root: root.to_string_lossy().into(),
+                jobs: vec![],
+            },
+            project::Request::SlurmOverview {
+                root: root.to_string_lossy().into(),
+                queue: String::new(),
+                info: String::new(),
+            },
+            project::Request::Slurm {
+                root: root.to_string_lossy().into(),
+                queue: String::new(),
+                cancel_program: String::new(),
+                cancel: None,
+            },
+        ] {
+            assert!(gateway.run(&plan, FileRequest::Tool { request }).is_err());
+        }
         gateway
             .run(
                 &plan,

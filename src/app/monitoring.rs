@@ -7,6 +7,7 @@ use layout::bytes;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+pub(in crate::app) mod activity;
 mod curves;
 mod dashboard;
 pub(in crate::app) mod scheduler;
@@ -51,6 +52,7 @@ pub(super) struct State {
     pub(super) active: bool,
     view: View,
     pub(in crate::app) scheduler: scheduler::State,
+    pub(in crate::app) activity: activity::State,
     pub(super) monitor: Option<project::Monitor>,
     pub(super) monitor_busy: bool,
     /// Last request completion for scheduling, including failures; not the rate baseline.
@@ -86,15 +88,29 @@ pub(super) struct Reading {
     gpus: Vec<GpuReading>,
 }
 
-/// One device-order sample identified by its name; duplicate model names remain
-/// independent through their device index.
+/// One GPU sample identified by its stable driver identity when available.
 struct GpuReading {
+    id: String,
     name: String,
     usage: Option<f32>,
     memory: Option<f32>,
 }
 
 impl State {
+    fn gpu_badge(&self, gpu: &project::Gpu) -> String {
+        let jobs = self.scheduler.gpu_jobs(gpu);
+        let processes = self.activity.mine_on(gpu);
+        match (jobs.is_empty(), processes) {
+            (false, 0) => format!("Your reservation · Job {}", jobs.join(", ")),
+            (false, n) => format!(
+                "Your job {} · {n} GPU process{}",
+                jobs.join(", "),
+                if n == 1 { "" } else { "es" }
+            ),
+            (true, 0) => String::new(),
+            (true, n) => format!("Your GPU processes · {n}"),
+        }
+    }
     /// Start/stop scheduling without releasing an outstanding request's busy guard.
     /// A quick Stop/Start must drain and discard that old reply before collecting again.
     pub(super) fn set_active(&mut self, active: bool) {
@@ -103,11 +119,13 @@ impl State {
         }
         self.active = active;
         self.scheduler.suspend();
+        self.activity.suspend();
         self.discard_pending |= self.monitor_busy;
         self.rate_baseline = false;
         self.stopped_at = (!active).then(Instant::now);
         if active {
             self.scheduler.refresh();
+            self.activity.refresh();
             self.monitor_last = None;
             self.monitor_error.clear();
         }
@@ -181,6 +199,7 @@ impl State {
                 .gpus
                 .iter()
                 .map(|gpu| GpuReading {
+                    id: gpu.id.clone(),
                     name: gpu.name.clone(),
                     usage: gpu.usage.and_then(valid_percentage),
                     memory: gpu
@@ -278,7 +297,25 @@ impl EditorApp {
             {
                 self.dispatch_host_scheduler(ctx);
             }
-            ctx.request_repaint_after(interval);
+            if self.host_tools.monitoring.activity.due(Instant::now())
+                && self.host_tools.monitoring.activity.begin()
+            {
+                self.dispatch_host_gpu(ctx);
+            }
+            let now = Instant::now();
+            let host_delay = if self.host_tools.monitoring.monitor_busy {
+                interval
+            } else {
+                self.host_tools
+                    .monitoring
+                    .monitor_last
+                    .map_or(Duration::ZERO, |last| {
+                        interval.saturating_sub(now.saturating_duration_since(last))
+                    })
+            };
+            ctx.request_repaint_after(
+                host_delay.min(self.host_tools.monitoring.activity.wake_after(now)),
+            );
         }
     }
 
@@ -404,6 +441,11 @@ impl EditorApp {
                 .monitoring
                 .scheduler
                 .show(ui, active, ready, palette);
+            let state = &mut self.host_tools.monitoring;
+            ui.add_space(8.);
+            state
+                .activity
+                .show(ui, state.monitor.as_ref(), active, palette);
             return;
         }
         let mut view = self.areas.prefs.monitor_chart;

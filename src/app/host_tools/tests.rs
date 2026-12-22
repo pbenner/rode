@@ -95,6 +95,7 @@ fn a_host_switch_cannot_admit_an_old_scheduler_completion() {
         .send(Reply::Scheduler {
             generation: previous,
             result: monitoring::scheduler::Reply {
+                reservations: Err("Previous host disconnected".into()),
                 overview: Err("Previous host disconnected".into()),
                 allocations: Err("Previous host disconnected".into()),
             },
@@ -104,6 +105,38 @@ fn a_host_switch_cannot_admit_an_old_scheduler_completion() {
     assert!(app.host_tools.monitoring.active);
     assert!(app.host_tools.monitoring.scheduler.due(Instant::now()));
     assert!(app.host_tools.monitoring.scheduler.begin());
+}
+
+#[test]
+fn a_host_switch_cannot_admit_an_old_gpu_process_completion() {
+    let (mut app, ctx) = app();
+    app.initialize_host_tool(Panel::Monitor);
+    let previous = app.host_tools.monitor_generation;
+    app.host_tools.monitoring.set_active(true);
+    assert!(app.host_tools.monitoring.activity.begin());
+    app.select_monitor_host(None);
+    app.host_tools.monitoring.set_active(true);
+    assert!(!app.host_tools.monitoring.activity.begin());
+    app.host_tools
+        .tx
+        .send(Reply::Gpu {
+            generation: previous,
+            result: Ok(Default::default()),
+        })
+        .unwrap();
+    app.poll_host_tools(&ctx);
+    assert!(app.host_tools.monitoring.active);
+    assert!(app.host_tools.monitoring.activity.due(Instant::now()));
+    assert!(app.host_tools.monitoring.activity.begin());
+    app.host_tools
+        .tx
+        .send(Reply::Gpu {
+            generation: app.host_tools.monitor_generation,
+            result: Ok(Default::default()),
+        })
+        .unwrap();
+    app.poll_host_tools(&ctx);
+    assert!(!app.host_tools.monitoring.activity.due(Instant::now()));
 }
 
 #[test]

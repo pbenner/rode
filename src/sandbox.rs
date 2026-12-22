@@ -132,6 +132,7 @@ impl PlanExt for Plan {
             && matches!(request,
             crate::files::Request::Tool { request } if !matches!(request,
                 crate::project::Request::Mise { .. } | crate::project::Request::Monitor { .. }
+                | crate::project::Request::GpuProcesses { .. } | crate::project::Request::GpuReservations { .. }
                 | crate::project::Request::Sessions { .. }))
     }
 }

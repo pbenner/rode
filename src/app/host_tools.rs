@@ -8,6 +8,10 @@ struct TransferHost {
     project_generation: Option<u64>,
 }
 enum Reply {
+    Gpu {
+        generation: u64,
+        result: Result<crate::gpu::Activity, String>,
+    },
     Scheduler {
         generation: u64,
         result: monitoring::scheduler::Reply,
@@ -68,6 +72,7 @@ impl State {
         self.monitoring.set_active(false);
         self.monitoring.reset_history();
         self.monitoring.scheduler.reset_host();
+        self.monitoring.activity.reset_host();
     }
     /// Release the old request slot without admitting stale telemetry.
     pub fn discard_monitor_completion(&mut self) {
@@ -241,13 +246,56 @@ impl EditorApp {
                 crate::project::Response::Slurm(snapshot) => Ok(snapshot),
                 _ => Err("Invalid scheduler allocations response".into()),
             });
+            let reservations = match &allocations {
+                Ok(snapshot) => {
+                    let jobs = snapshot
+                        .jobs
+                        .iter()
+                        .filter(|job| {
+                            job.allocated() && job.gpus.or(job.requested_gpus).unwrap_or(1) > 0
+                        })
+                        .map(|job| job.id.clone())
+                        .collect();
+                    host_read(
+                        remote.as_ref(),
+                        crate::project::Request::GpuReservations {
+                            root: "/".into(),
+                            jobs,
+                        },
+                    )
+                    .and_then(|reply| match reply {
+                        crate::project::Response::GpuReservations(snapshot) => Ok(snapshot),
+                        _ => Err("Invalid GPU reservation response".into()),
+                    })
+                }
+                Err(error) => Err(error.clone()),
+            };
             let _ = tx.send(Reply::Scheduler {
                 generation,
                 result: monitoring::scheduler::Reply {
                     overview,
                     allocations,
+                    reservations,
                 },
             });
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        });
+    }
+    pub(super) fn dispatch_host_gpu(&self, ctx: &egui::Context) {
+        let remote = self.host_tools.monitor_remote.clone();
+        let generation = self.host_tools.monitor_generation;
+        let tx = self.host_tools.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = host_read(
+                remote.as_ref(),
+                crate::project::Request::GpuProcesses { root: "/".into() },
+            )
+            .and_then(|reply| match reply {
+                crate::project::Response::GpuProcesses(snapshot) => Ok(snapshot),
+                _ => Err("Invalid GPU activity response".into()),
+            });
+            let _ = tx.send(Reply::Gpu { generation, result });
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         });
     }
@@ -297,6 +345,19 @@ impl EditorApp {
     pub(super) fn poll_host_tools(&mut self, ctx: &egui::Context) {
         while let Ok(reply) = self.host_tools.rx.try_recv() {
             match reply {
+                Reply::Gpu { generation, result } => {
+                    if generation == self.host_tools.monitor_generation {
+                        let active = self.host_tools.monitoring.active
+                            && self.feature(crate::extensions::Feature::Monitor);
+                        self.host_tools.monitoring.activity.complete(
+                            result,
+                            active,
+                            Instant::now(),
+                        );
+                    } else {
+                        self.host_tools.monitoring.activity.discard_completion();
+                    }
+                }
                 Reply::Scheduler { generation, result } => {
                     if generation == self.host_tools.monitor_generation {
                         let active = self.host_tools.monitoring.active

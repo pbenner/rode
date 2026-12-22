@@ -154,13 +154,7 @@ pub fn worker() -> Result<()> {
     let mut input = std::io::BufReader::new(std::io::stdin());
     let request: FileRequest = framing::read_json_line(&mut input)?;
     ensure!(
-        !matches!(
-            request,
-            FileRequest::Prepare { .. }
-                | FileRequest::Tool {
-                    request: project::Request::Sessions { .. } | project::Request::Monitor { .. }
-                }
-        ),
+        !matches!(request, FileRequest::Prepare { .. }) && !host_tool(&request),
         "Host administration is unavailable in a project worker"
     );
     std::thread::spawn(move || {
@@ -170,6 +164,21 @@ pub fn worker() -> Result<()> {
     let response = local(&request, &rode_host_core::command::CANCELLED)?;
     serde_json::to_writer(std::io::stdout().lock(), &response)?;
     Ok(())
+}
+
+/// Keep all host-only tools outside prepared project contexts and their workers.
+fn host_tool(request: &FileRequest) -> bool {
+    matches!(
+        request,
+        FileRequest::Tool {
+            request: project::Request::Sessions { .. }
+                | project::Request::Monitor { .. }
+                | project::Request::GpuProcesses { .. }
+                | project::Request::GpuReservations { .. }
+                | project::Request::Slurm { .. }
+                | project::Request::SlurmOverview { .. }
+        }
+    )
 }
 
 struct Gateway {
@@ -236,16 +245,7 @@ impl Gateway {
                 // The unscoped interface is deliberately narrow: browsing before opening a
                 // project, explicit host telemetry, and persistent-service administration.
                 ensure!(
-                    matches!(
-                        &request,
-                        FileRequest::List { .. }
-                            | FileRequest::Tool {
-                                request: project::Request::Sessions { .. }
-                                    | project::Request::Monitor { .. }
-                                    | project::Request::Slurm { .. }
-                                    | project::Request::SlurmOverview { .. }
-                            }
-                    ),
+                    matches!(&request, FileRequest::List { .. }) || host_tool(&request),
                     "This operation requires a prepared project context"
                 );
                 Ok(Response::Completed {
@@ -257,16 +257,7 @@ impl Gateway {
                 request,
             } => {
                 ensure!(
-                    !matches!(
-                        &request,
-                        FileRequest::Prepare { .. }
-                            | FileRequest::Tool {
-                                request: project::Request::Sessions { .. }
-                                    | project::Request::Monitor { .. }
-                                    | project::Request::Slurm { .. }
-                                    | project::Request::SlurmOverview { .. }
-                            }
-                    ),
+                    !matches!(&request, FileRequest::Prepare { .. }) && !host_tool(&request),
                     "Use the explicit host administration operation"
                 );
                 let mut plan = (*self.context(&context)?).clone();

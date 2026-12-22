@@ -43,6 +43,29 @@ your jobs, including those started outside RODE, with CPU, GPU and memory
 resources, nodes or waiting reasons, and elapsed/remaining time. Queued requests
 are distinguished from allocated resources.
 
+GPU cards have an accent border and a **Your reservation** / **Your job** marker
+when Slurm's local device mapping can be verified. **Your GPU processes** marks
+devices with processes owned by your account, including work outside Slurm.
+Charts always show the whole device's utilization; shared GPUs may include other
+users' activity. RODE matches device files and stable GPU identities, rather than
+assuming a job's GPU 0 is host GPU 0. If the mapping is unavailable, no reservation
+highlight is guessed.
+
+**GPU processes** shows visible compute/DRM clients with GPU, PID, owner, Slurm
+job (when readable), GPU memory and process name. Your rows are highlighted;
+**Only my processes** filters the list. Process data refreshes independently every
+two seconds. NVIDIA uses the driver's compute-process report; AMD/Intel use
+readable Linux DRM client metadata. Missing memory or ownership data stays
+unavailable. The list does not invent per-process GPU utilization from the device
+total, and some drivers, MIG configurations and process permissions restrict
+visibility.
+
+Device highlights and process lists apply to the selected host. Connect to the
+compute node to inspect work running there; RODE does not launch monitoring steps
+in other allocation nodes automatically. Slurm's configured device-file order is
+queried with read-only `scontrol --details show job` and `slurmd -G`; inaccessible
+configuration or shared/MIG device mappings are reported as unavailable.
+
 Scheduler reads start with **Start monitoring**, refresh every 30 seconds, and
 continue while the panel is hidden. **Refresh scheduler** updates them immediately.
 The host-stat sampling slider does not change this cadence. **Stop monitoring**

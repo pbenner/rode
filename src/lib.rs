@@ -46,6 +46,8 @@ pub mod pdf;
 pub mod persistence;
 pub mod process;
 pub mod project;
+/// Shared read-only GPU process and scheduler attribution data.
+pub use rode_host_core::gpu;
 pub mod runtime;
 pub mod sandbox;
 pub mod sessions;

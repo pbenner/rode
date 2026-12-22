@@ -67,6 +67,7 @@ pub(super) fn show(
     let times = history.iter().map(|reading| reading.at).collect();
     let continuity = history.iter().map(|reading| reading.continuous).collect();
     let dashboard = Dashboard {
+        state,
         history,
         sample,
         latest,
@@ -119,6 +120,7 @@ pub(super) fn show(
 
 /// Borrowed current sample/history and shared chart styling for a single render pass.
 struct Dashboard<'a> {
+    state: &'a State,
     history: Vec<&'a Reading>,
     sample: &'a project::Monitor,
     latest: &'a Reading,
@@ -133,7 +135,11 @@ impl Dashboard<'_> {
     fn metric(&self, ui: &mut egui::Ui, metric: Metric) -> bool {
         let palette = self.palette;
         let secondary = secondary_color(palette);
-        card(ui, palette, |ui| {
+        let badge = match metric {
+            Metric::Gpu(index) => self.state.gpu_badge(&self.sample.gpus[index]),
+            _ => String::new(),
+        };
+        let frame = card(ui, palette, |ui| {
             let (title, value, curves) = match metric {
                 Metric::Cpu => (
                     "CPU",
@@ -166,7 +172,13 @@ impl Dashboard<'_> {
                     let readings: Vec<_> = self
                         .history
                         .iter()
-                        .map(|r| r.gpus.get(index).filter(|g| g.name == gpu.name))
+                        .map(|r| {
+                            if gpu.id.is_empty() {
+                                r.gpus.get(index).filter(|g| g.name == gpu.name)
+                            } else {
+                                r.gpus.iter().find(|g| g.id == gpu.id)
+                            }
+                        })
                         .collect();
                     (
                         gpu.name.as_str(),
@@ -209,16 +221,33 @@ impl Dashboard<'_> {
                 |ui| {
                     ui.set_min_height(42.);
                     ui.spacing_mut().item_spacing.y = 4.;
-                    self.details(ui, metric);
+                    self.details(ui, metric, &badge);
                 },
             );
             visible_plot
-        })
-        .inner
+        });
+        if !badge.is_empty() {
+            ui.painter().rect_stroke(
+                frame.response.rect,
+                8,
+                egui::Stroke::new(1.5_f32, palette.accent),
+                egui::StrokeKind::Inside,
+            );
+            if let Metric::Gpu(index) = metric {
+                ui_probe::value(
+                    ui,
+                    &format!("monitor-gpu-owned:{}", self.sample.gpus[index].id),
+                    &frame.response,
+                    &badge,
+                );
+            }
+            frame.response.on_hover_text("This GPU is reserved by your job or has processes owned by your account. Plots show whole-device activity; shared GPUs can include other users' work.");
+        }
+        frame.inner
     }
 
     /// Render compact current-resource summaries, retaining complete values in hover text.
-    fn details(&self, ui: &mut egui::Ui, metric: Metric) {
+    fn details(&self, ui: &mut egui::Ui, metric: Metric, badge: &str) {
         let detail = |ui: &mut egui::Ui, text: String| {
             ui.add(
                 egui::Label::new(RichText::new(&text).size(12.).color(self.palette.muted))
@@ -275,7 +304,17 @@ impl Dashboard<'_> {
                     .power
                     .filter(|v| v.is_finite())
                     .map_or_else(|| "Power unavailable".into(), |v| format!("{v:.1} W"));
-                detail(ui, format!("{temperature} · {power}"));
+                if badge.is_empty() {
+                    detail(ui, format!("{temperature} · {power}"));
+                } else {
+                    ui.add(
+                        egui::Label::new(RichText::new(badge).size(12.).color(self.palette.accent))
+                            .truncate(),
+                    )
+                    .on_hover_text(format!(
+                        "{badge}\n{temperature} · {power}\nCharts show whole-device activity."
+                    ));
+                }
             }
         }
     }

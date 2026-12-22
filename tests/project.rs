@@ -486,10 +486,12 @@ fn ruff_formats_and_checks_buffer_without_writing_disk_on_both_backends() {
 #[test]
 fn gpu_parser_preserves_unknown_readings_and_monitor_has_real_host_counters() {
     let gpus = project::parse_nvidia(
-        "0, NVIDIA A100, 73, 100, 40000, 53, 180.25\n1, NVIDIA MIG, N/A, 0, 10000, N/A, [Not Supported]\n",
+        "0, GPU-a, 00000000:03:00.0, NVIDIA A100, 73, 100, 40000, 53, 180.25\n1, GPU-b, 00000000:04:00.0, NVIDIA MIG, N/A, 0, 10000, N/A, [Not Supported]\n",
     );
     assert_eq!(gpus.len(), 2);
     assert_eq!(gpus[0].usage, Some(73.));
+    assert_eq!(gpus[0].pci, "pci:0000:03:00.0");
+    assert_eq!(gpus[0].id, "GPU-a");
     assert_eq!(gpus[0].memory_used, Some(100 * 1024 * 1024));
     assert_eq!(gpus[1].usage, None);
     assert_eq!(gpus[1].power, None);
