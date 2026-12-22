@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Read, path::Path};
 
+mod accounts;
 mod processes;
 mod reservations;
 pub use processes::collect as processes;
@@ -17,7 +18,7 @@ pub struct Process {
     pub pid: u32,
     /// Real user ID when visible in /proc.
     pub uid: Option<u32>,
-    /// Local account name, or a numeric UID if directory services are needed.
+    /// Account name resolved on this host, or a numeric UID when lookup is unavailable.
     pub user: String,
     /// Whether the process's real UID is this helper's effective UID.
     pub own: bool,

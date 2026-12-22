@@ -55,10 +55,12 @@ highlight is guessed.
 job (when readable), GPU memory and process name. Your rows are highlighted;
 **Only my processes** filters the list. Process data refreshes independently every
 two seconds. NVIDIA uses the driver's compute-process report; AMD/Intel use
-readable Linux DRM client metadata. Missing memory or ownership data stays
-unavailable. The list does not invent per-process GPU utilization from the device
-total, and some drivers, MIG configurations and process permissions restrict
-visibility.
+readable Linux DRM client metadata. Owner names come from the selected host's
+account service, including LDAP/Active Directory accounts. Lookups are cached and
+bounded; a numeric UID remains visible when its name cannot be resolved.
+Missing memory or ownership data stays unavailable. The list does not invent
+per-process GPU utilization from the device total, and some drivers, MIG
+configurations and process permissions restrict visibility.
 
 Device highlights and process lists apply to the selected host. Connect to the
 compute node to inspect work running there; RODE does not launch monitoring steps

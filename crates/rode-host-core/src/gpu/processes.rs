@@ -30,9 +30,8 @@ pub fn collect(root: &Path) -> Activity {
         }
         Err(_) => false,
     };
-    let accounts = accounts();
     for process in &mut result.processes {
-        enrich(process, Path::new("/proc"), &accounts);
+        enrich(process, Path::new("/proc"));
     }
     let drm_available = fs::read_dir("/sys/class/drm")
         .into_iter()
@@ -43,8 +42,9 @@ pub fn collect(root: &Path) -> Activity {
             read(entry.path().join("device/vendor")).is_some_and(|vendor| vendor.trim() != "0x10de")
         });
     if drm_available {
-        drm(Path::new("/proc"), &accounts, &mut result, 8192);
+        drm(Path::new("/proc"), &mut result, 8192);
     }
+    accounts::resolve(&mut result.processes, root);
     if !nvidia && result.processes.is_empty() {
         note(
             &mut result.note,
@@ -93,20 +93,6 @@ pub(super) fn parse_nvidia(text: &str, notes: &mut String) -> Vec<Process> {
     rows
 }
 
-fn accounts() -> BTreeMap<u32, String> {
-    read("/etc/passwd")
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let fields: Vec<_> = line.split(':').collect();
-            Some((
-                fields.get(2)?.parse().ok()?,
-                fields.first()?.chars().take(64).collect(),
-            ))
-        })
-        .collect()
-}
-
 pub(super) fn job(cgroup: &str) -> Option<String> {
     cgroup
         .lines()
@@ -124,7 +110,7 @@ pub(super) fn job(cgroup: &str) -> Option<String> {
         })
 }
 
-fn enrich(process: &mut Process, proc: &Path, accounts: &BTreeMap<u32, String>) {
+fn enrich(process: &mut Process, proc: &Path) {
     let path = proc.join(process.pid.to_string());
     let status = read(path.join("status")).unwrap_or_default();
     process.uid = status.lines().find_map(|line| {
@@ -135,15 +121,6 @@ fn enrich(process: &mut Process, proc: &Path, accounts: &BTreeMap<u32, String>) 
             .ok()
     });
     process.own = process.uid == Some(unsafe { libc::geteuid() });
-    process.user = process
-        .uid
-        .map(|uid| {
-            accounts
-                .get(&uid)
-                .cloned()
-                .unwrap_or_else(|| uid.to_string())
-        })
-        .unwrap_or_else(|| "Unknown".into());
     process.job = read(path.join("cgroup")).and_then(|text| job(&text));
     process.name = read(path.join("comm"))
         .map(|name| name.trim().chars().take(256).collect())
@@ -159,12 +136,7 @@ fn enrich(process: &mut Process, proc: &Path, accounts: &BTreeMap<u32, String>) 
         });
 }
 
-pub(super) fn drm(
-    proc: &Path,
-    accounts: &BTreeMap<u32, String>,
-    result: &mut Activity,
-    file_budget: usize,
-) {
+pub(super) fn drm(proc: &Path, result: &mut Activity, file_budget: usize) {
     let Ok(dirs) = fs::read_dir(proc) else {
         return;
     };
@@ -233,7 +205,7 @@ pub(super) fn drm(
                 memory,
                 ..Default::default()
             };
-            enrich(&mut process, proc, accounts);
+            enrich(&mut process, proc);
             result.processes.push(process);
         }
         if exhausted {

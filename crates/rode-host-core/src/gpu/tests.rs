@@ -68,7 +68,7 @@ fn drm_clients_are_deduplicated_and_enriched_without_reading_environments() {
     fs::write(pid.join("cgroup"), "0::/slurm/job_42/step_0").unwrap();
     fs::write(pid.join("comm"), "worker\n").unwrap();
     let mut activity = Activity::default();
-    processes::drm(root.path(), &Default::default(), &mut activity, 8192);
+    processes::drm(root.path(), &mut activity, 8192);
     assert_eq!(activity.processes.len(), 1);
     assert!(activity.processes[0].own);
     assert_eq!(activity.processes[0].job.as_deref(), Some("42"));
@@ -76,7 +76,7 @@ fn drm_clients_are_deduplicated_and_enriched_without_reading_environments() {
     assert_eq!(activity.processes[0].gpu, "pci:0000:03:00.0");
 
     let mut limited = Activity::default();
-    processes::drm(root.path(), &Default::default(), &mut limited, 1);
+    processes::drm(root.path(), &mut limited, 1);
     assert_eq!(
         limited.processes.len(),
         1,
