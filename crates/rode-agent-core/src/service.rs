@@ -188,6 +188,9 @@ pub struct ChatView {
     /// Attachment capabilities observed on this live backend connection.
     #[serde(default)]
     pub attachment_limits: crate::attachment::Advertised,
+    /// Credential-free account state; older helpers leave it unknown.
+    #[serde(default)]
+    pub account: crate::account::Status,
     /// Reversible file edits for the last completed prompt, owned by the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<crate::undo::View>,

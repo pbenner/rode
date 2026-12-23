@@ -62,6 +62,8 @@ impl Chat {
         self.file_factory = self.config.native_tools().then(|| launch.factory.clone());
         self.file_wake = self.config.native_tools().then(|| wake.clone());
         self.root = launch.plan.root.clone();
+        self.observe_account(crate::account::Status::Unknown);
+        self.auth_status_supported = false;
         self.controller_offline = launch
             .plan
             .controller_network_disabled(launch.config.network);

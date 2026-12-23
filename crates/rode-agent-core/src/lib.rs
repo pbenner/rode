@@ -5,6 +5,7 @@
 //! preparation and transport are injected; this crate has no GUI, SSH, filesystem
 //! helper, credential manager or model-server dependency.
 #![warn(missing_docs)]
+pub mod account;
 pub mod attachment;
 pub mod controls;
 pub mod file_only;
@@ -537,7 +538,7 @@ pub trait Factory: Send + Sync {
             "This host does not support confined agent file tools. Start a new chat with an updated RODE helper."
         )
     }
-    /// Start only after Send or explicit History. History does not require a model.
+    /// Open a conversation or read-only metadata transport. Metadata requires no model turn.
     fn start(
         &self,
         launch: &Launch,

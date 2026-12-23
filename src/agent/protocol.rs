@@ -33,6 +33,10 @@ impl std::ops::Deref for Chat {
     }
 }
 impl Chat {
+    /// Consume only new live account observations, independently of transcript changes.
+    pub(crate) fn take_account_status(&mut self) -> Option<rode_agent_core::account::Status> {
+        self.inner.take_account_status()
+    }
     /// Edit only the answer drafts of the current form. The renderer receives a
     /// disposable copy: request identity, delivery state and permission choices
     /// remain owned by the controller, even if the form edits other fields.

@@ -120,7 +120,10 @@ with fixture_directory(prefix="rode-agent-files-ui-") as base:
             control("Access: Edit project files only")
             screenshot(window, "file-only-permissions.png")
             key("Escape")
-            assert not (root / "file-agent-rpc.jsonl").exists(), "Selecting access started an agent"
+            assert all(
+                call.get("method") in ("initialize", "initialized", "account/read", "model/list")
+                for call in read_json_lines(root / "file-agent-rpc.jsonl")
+            ), "Selecting access started a conversation"
             ui.click("agent-composer")
             ui.fill("agent-composer", "Edit project files without commands.")
             key("Return")

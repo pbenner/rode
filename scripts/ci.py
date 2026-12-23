@@ -169,6 +169,7 @@ SUITES = {
     "agents": [
         ui("agent"),
         ui("agent-auth"),
+        ui("agent-account"),
         ui("agent-markdown"),
         ui("agent-images"),
         ui("agent-visualizations"),

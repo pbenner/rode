@@ -223,26 +223,140 @@ fn browser_buttons(ui: &mut egui::Ui, url: &str) {
     });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoticeAction {
+    Settings,
+    Check,
+}
+
+/// Prefer explicit metadata and new live observations; local inference has no cloud account.
+pub(super) fn status(agents: &Agents) -> agent::account::Status {
+    use agent::account::Status;
+    if agents.config.provider.is_local() {
+        return Status::NotRequired;
+    }
+    let metadata = agents
+        .catalog
+        .as_ref()
+        .filter(|catalog| catalog.matches(&agents.config));
+    if let Some(metadata) = metadata {
+        metadata.account_status()
+    } else if agents.chat.controls_match(&agents.config) {
+        agents.chat.account_status()
+    } else {
+        Status::Unknown
+    }
+}
+
+/// A persistent account notice outside the transcript, using the existing login settings.
+pub(super) fn notice(
+    ui: &mut egui::Ui,
+    palette: theme::Palette,
+    provider: Provider,
+    status: agent::account::Status,
+    error: Option<&str>,
+    enabled: bool,
+    checking: bool,
+) -> Option<NoticeAction> {
+    use agent::account::Status;
+    let mut action = None;
+    let frame = layout::settings_frame(palette).show(ui, |ui| {
+        let required = status == Status::Required;
+        let title = if !required { "Account status is unknown.".into() }
+            else if provider == Provider::Acp { "This agent requires sign-in on this host.".into() }
+            else {format!("{} is not signed in on this host.", provider.label())};
+        ui.colored_label(if required {palette.error} else {palette.muted}, title);
+        let detail = match (provider, required) {
+            (Provider::Codex, true) => "Sign in with ChatGPT or an OpenAI API key in Chat settings.",
+            (Provider::Claude, true) => "Sign in to Claude Code in Chat settings, or configure its provider credentials on this host.",
+            (Provider::Acp, true) => "Use the agent's sign-in command on this project host, then check again.",
+            _ => "The agent has not confirmed whether sign-in is required. You can try sending a message or check again after signing in.",
+        };
+        ui.add(egui::Label::new(detail).wrap());
+        if let Some(error) = error.filter(|_| !required) {
+            ui.add(egui::Label::new(egui::RichText::new(error).small()).wrap().selectable(true));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let settings =
+                ui.add_enabled(enabled, crate::keyboard::Button::new("Account settings"));
+            ui_probe::button(ui, "agent-account-settings", &settings);
+            if settings.clicked() {
+                action = Some(NoticeAction::Settings);
+            }
+            let check = ui.add_enabled(
+                enabled && !checking,
+                crate::keyboard::Button::new(if checking {
+                    "Checking…"
+                } else {
+                    "Check again"
+                }),
+            );
+            ui_probe::button(ui, "agent-account-recheck", &check);
+            if check.clicked() {
+                action = Some(NoticeAction::Check);
+            }
+        });
+    });
+    ui_probe::button(
+        ui,
+        if status == Status::Required {
+            "agent-sign-in-required"
+        } else {
+            "agent-account-unknown"
+        },
+        &frame.response,
+    );
+    action
+}
+
 /// Account choices live in settings, independently of conversation state.
+#[derive(Default)]
+pub(super) struct SettingsAction {
+    pub sign_in: Option<Choice>,
+    pub check: bool,
+}
+
 pub(super) fn settings(
     ui: &mut egui::Ui,
     provider: Provider,
+    status: agent::account::Status,
     enabled: bool,
     remote: bool,
-) -> Option<Choice> {
+    checking: bool,
+) -> SettingsAction {
+    if provider.is_local() {
+        return SettingsAction::default();
+    }
+    let mut action = SettingsAction::default();
+    ui.separator();
+    ui.label("Account");
+    ui.horizontal_wrapped(|ui| {
+        let label = ui.label(status.label());
+        ui_probe::button(ui, &format!("agent-account-status-{status:?}"), &label);
+        let check = ui.add_enabled(
+            enabled && !checking,
+            crate::keyboard::Button::new(if checking {
+                "Checking…"
+            } else {
+                "Check account"
+            }),
+        );
+        ui_probe::button(ui, "agent-account-check", &check);
+        action.check = check.clicked();
+    });
     let label = match provider {
         Provider::Codex => "Sign in with ChatGPT",
         Provider::Claude => "Sign in to Claude Code",
-        _ => return None,
+        _ => {
+            ui.add(egui::Label::new("Authentication is managed by this agent. Use its sign-in command on this project host, then choose Check again in Chat.").wrap());
+            return action;
+        }
     };
-    let mut action = None;
-    ui.separator();
-    ui.label("Account");
     ui.horizontal_wrapped(|ui| {
         let button = ui.add_enabled(enabled, crate::keyboard::Button::new(label));
         ui_probe::button(ui, "agent-sign-in", &button);
         if button.clicked() {
-            action = Some(if remote && provider == Provider::Codex {
+            action.sign_in = Some(if remote && provider == Provider::Codex {
                 Choice::DeviceCode
             } else {
                 Choice::Browser
@@ -252,14 +366,14 @@ pub(super) fn settings(
             let device = ui.add_enabled(enabled, crate::keyboard::Button::new("Use device code"));
             ui_probe::button(ui, "agent-sign-in-device", &device);
             if device.clicked() {
-                action = Some(Choice::DeviceCode);
+                action.sign_in = Some(Choice::DeviceCode);
             }
         }
         if provider == Provider::Codex {
             let key = ui.add_enabled(enabled, crate::keyboard::Button::new("Use OpenAI API key"));
             ui_probe::button(ui, "agent-sign-in-api-key", &key);
             if key.clicked() {
-                action = Some(Choice::ApiKey);
+                action.sign_in = Some(Choice::ApiKey);
             }
         }
     });
@@ -279,6 +393,79 @@ pub(super) fn settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_notice_actions_wrap_and_respect_disabled_and_loading_states() {
+        for width in [300., 720.] {
+            for checking in [false, true] {
+                let ctx = egui::Context::default();
+                let frame = |events, enabled| {
+                    let mut action = None;
+                    let output = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 400.),
+                            )),
+                            events,
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                action = notice(
+                                    ui,
+                                    theme::Palette::default(),
+                                    Provider::Codex,
+                                    agent::account::Status::Required,
+                                    None,
+                                    enabled,
+                                    checking,
+                                );
+                            });
+                        },
+                    );
+                    (output, action)
+                };
+                frame(vec![], true);
+                for (label, expected) in [
+                    ("Account settings", Some(NoticeAction::Settings)),
+                    (
+                        if checking {
+                            "Checking…"
+                        } else {
+                            "Check again"
+                        },
+                        (!checking).then_some(NoticeAction::Check),
+                    ),
+                ] {
+                    let rect = layout::tests::button_frame(&frame(vec![], true).0, label).0;
+                    assert!(rect.left() >= 0. && rect.right() <= width);
+                    let pos = rect.center();
+                    for enabled in [false, true] {
+                        frame(vec![], enabled);
+                        let mut action = None;
+                        for pressed in [true, false] {
+                            action = frame(
+                                vec![
+                                    egui::Event::PointerMoved(pos),
+                                    egui::Event::PointerButton {
+                                        pos,
+                                        button: egui::PointerButton::Primary,
+                                        pressed,
+                                        modifiers: egui::Modifiers::NONE,
+                                    },
+                                ],
+                                enabled,
+                            )
+                            .1
+                            .or(action);
+                        }
+                        assert_eq!(action, if enabled { expected } else { None });
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn api_key_form_is_private_and_reset_discards_its_editor_state() {
@@ -531,7 +718,15 @@ mod tests {
                     },
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
-                            action = settings(ui, provider, enabled, remote);
+                            action = settings(
+                                ui,
+                                provider,
+                                agent::account::Status::Unknown,
+                                enabled,
+                                remote,
+                                false,
+                            )
+                            .sign_in;
                         });
                     },
                 );

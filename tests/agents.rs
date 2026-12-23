@@ -316,7 +316,13 @@ fn codex_models_and_reasoning_load_without_starting_a_conversation() {
             .collect();
         assert_eq!(
             methods,
-            ["initialize", "initialized", "model/list", "model/list"]
+            [
+                "initialize",
+                "initialized",
+                "account/read",
+                "model/list",
+                "model/list"
+            ]
         );
         let mut config = launch.config.clone();
         config.model = "fixture-deep".into();
@@ -324,6 +330,178 @@ fn codex_models_and_reasoning_load_without_starting_a_conversation() {
         assert!(catalog.matches(&config));
         config.codex = "/different/agent".into();
         assert!(!catalog.matches(&config));
+    }
+}
+
+#[test]
+fn model_catalog_checks_sign_in_and_preserves_choices_after_sign_out() {
+    use std::sync::mpsc;
+    let (_temp, root, program) = fixture();
+    let options = root.join("history-fixture.json");
+    fs::write(&options, json!({"auth_mode":null}).to_string()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = tx.send(());
+    });
+    let finish = |catalog: &mut rode::agent::controls::Catalog| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while catalog.busy() {
+            catalog.poll();
+            if catalog.busy() {
+                rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .expect("No progress from model discovery");
+            }
+        }
+    };
+    let mut catalog = rode::agent::controls::discover(
+        launch(&root, &program, Provider::Codex, false),
+        wake.clone(),
+    );
+    finish(&mut catalog);
+    assert!(
+        catalog
+            .error
+            .as_ref()
+            .is_some_and(|error| error.contains("not signed in"))
+    );
+    assert!(!catalog.has_snapshot());
+    assert_eq!(
+        catalog.account_status(),
+        rode::agent::account::Status::Required
+    );
+    assert!(catalog.models.is_empty());
+    assert!(!log(&root).iter().any(|call| call["method"] == "model/list"));
+    fs::write(&options, "{}").unwrap();
+    catalog.refresh(wake.clone());
+    finish(&mut catalog);
+    assert!(catalog.error.is_none(), "{:?}", catalog.error);
+    assert_eq!(catalog.models.len(), 2);
+    assert_eq!(
+        catalog.account_status(),
+        rode::agent::account::Status::SignedIn
+    );
+    fs::write(&options, json!({"auth_mode":null}).to_string()).unwrap();
+    catalog.refresh(wake.clone());
+    finish(&mut catalog);
+    assert!(
+        catalog
+            .error
+            .as_ref()
+            .is_some_and(|error| error.contains("not signed in"))
+    );
+    assert_eq!(
+        catalog.models.len(),
+        2,
+        "Sign-out keeps the last successful choices"
+    );
+    assert_eq!(
+        catalog.account_status(),
+        rode::agent::account::Status::Required
+    );
+    for fallback in [
+        json!({"auth_mode":null,"requires_auth":false}),
+        json!({"account_read_supported":false}),
+    ] {
+        fs::write(&options, fallback.to_string()).unwrap();
+        catalog.refresh(wake.clone());
+        finish(&mut catalog);
+        assert!(catalog.error.is_none(), "{:?}", catalog.error);
+        assert_eq!(catalog.models.len(), 2);
+        assert_eq!(
+            catalog.account_status(),
+            if fallback["account_read_supported"] == false {
+                rode::agent::account::Status::Unknown
+            } else {
+                rode::agent::account::Status::NotRequired
+            }
+        );
+    }
+    assert!(log(&root).iter().all(|call| matches!(
+        call["method"].as_str(),
+        Some("initialize" | "initialized" | "account/read" | "model/list")
+    )));
+}
+
+#[test]
+fn acp_accounts_use_only_advertised_read_only_status_without_creating_sessions() {
+    use rode::agent::account::Status;
+    use std::sync::mpsc;
+    for provider in [Provider::Claude, Provider::Acp] {
+        let (_temp, root, program) = fixture();
+        let (tx, rx) = mpsc::channel();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.send(());
+        });
+        let mut catalog = None;
+        for (options, expected, requested) in [
+            (
+                json!({"auth_state":"unauthenticated"}),
+                Status::Required,
+                true,
+            ),
+            (
+                json!({"auth_state":"authenticated"}),
+                Status::SignedIn,
+                true,
+            ),
+            (
+                json!({"auth_state":"not_required"}),
+                Status::NotRequired,
+                true,
+            ),
+            (json!({"auth_state":"unknown"}), Status::Unknown, true),
+            (json!({"auth_state":"future-state"}), Status::Unknown, true),
+            (
+                json!({"auth_status_supported":false}),
+                Status::Unknown,
+                false,
+            ),
+            (json!({"auth_status_error":-32601}), Status::Unknown, true),
+            (json!({"auth_status_error":-32603}), Status::Unknown, true),
+        ] {
+            fs::write(root.join("history-fixture.json"), options.to_string()).unwrap();
+            let before = if catalog.is_some() {
+                log(&root).len()
+            } else {
+                0
+            };
+            let current: &mut rode::agent::controls::Catalog = catalog.get_or_insert_with(|| {
+                rode::agent::controls::discover(
+                    launch(&root, &program, provider, false),
+                    wake.clone(),
+                )
+            });
+            if before > 0 {
+                current.refresh(wake.clone());
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while current.busy() {
+                current.poll();
+                if current.busy() {
+                    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .expect("No progress from account discovery");
+                }
+            }
+            assert_eq!(current.account_status(), expected);
+            assert_eq!(
+                current.error.is_some(),
+                options["auth_status_error"] == -32603
+            );
+            assert!(!current.has_snapshot() && current.models.is_empty());
+            let calls = log(&root);
+            let methods: Vec<_> = calls[before..]
+                .iter()
+                .map(|call| call["method"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                methods,
+                if requested {
+                    vec!["initialize", "auth/status"]
+                } else {
+                    vec!["initialize"]
+                }
+            );
+        }
     }
 }
 
@@ -476,7 +654,7 @@ fn model_catalog_refresh_case(isolated: bool, backend: sandbox::Backend) {
     );
     assert!(calls.iter().all(|call| matches!(
         call["method"].as_str(),
-        Some("initialize" | "initialized" | "model/list")
+        Some("initialize" | "initialized" | "account/read" | "model/list")
     )));
     assert!(catalog.matches(&launch.config));
     assert_eq!(
@@ -514,7 +692,7 @@ fn model_catalog_refresh_rejects_missing_or_relative_backend_homes() {
         }
         assert!(catalog.error.is_none(), "{:?}", catalog.error);
         assert_eq!(catalog.models.len(), 2);
-        catalog.refresh(wake);
+        catalog.refresh(wake.clone());
         assert!(!catalog.busy());
         assert!(
             catalog
@@ -530,6 +708,31 @@ fn model_catalog_refresh_rejects_missing_or_relative_backend_homes() {
                 .count(),
             1
         );
+        fs::write(
+            root.join("history-fixture.json"),
+            json!({"codex_home":home,"auth_mode":null}).to_string(),
+        )
+        .unwrap();
+        catalog.check_account(wake);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while catalog.busy() {
+            catalog.poll();
+            if catalog.busy() {
+                rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            catalog.account_status(),
+            rode::agent::account::Status::Required
+        );
+        assert!(
+            catalog
+                .error
+                .as_ref()
+                .is_some_and(|error| error.contains("not signed in"))
+        );
+        assert_eq!(catalog.models.len(), 2);
     }
 }
 
@@ -587,9 +790,33 @@ fn model_catalog_refresh_keeps_the_existing_choices_when_the_sandbox_denies_cach
         finish(&mut catalog);
         assert!(catalog.error.is_none(), "{:?}", catalog.error);
         assert_eq!(catalog.models.len(), 2);
-        catalog.refresh(wake);
+        catalog.refresh(wake.clone());
         finish(&mut catalog);
         assert!(catalog.error.is_some(), "Cache refresh escaped {backend:?}");
+        assert_eq!(catalog.models.len(), 2);
+        assert_eq!(fs::read_to_string(&cache).unwrap(), cached);
+        catalog.check_account(wake.clone());
+        finish(&mut catalog);
+        assert!(
+            catalog.error.is_none(),
+            "Account checks must not expire the read-only cache: {:?}",
+            catalog.error
+        );
+        assert_eq!(
+            catalog.account_status(),
+            rode::agent::account::Status::SignedIn
+        );
+        fs::write(
+            root.join("history-fixture.json"),
+            json!({"auth_mode":null}).to_string(),
+        )
+        .unwrap();
+        catalog.check_account(wake);
+        finish(&mut catalog);
+        assert_eq!(
+            catalog.account_status(),
+            rode::agent::account::Status::Required
+        );
         assert_eq!(catalog.models.len(), 2);
         assert_eq!(fs::read_to_string(&cache).unwrap(), cached);
     }
@@ -611,7 +838,7 @@ fn model_discovery_errors_finish_without_submitting_a_prompt() {
     assert!(catalog.models.is_empty());
     assert!(log(&root).iter().all(|call| matches!(
         call["method"].as_str(),
-        Some("initialize" | "initialized" | "model/list")
+        Some("initialize" | "initialized" | "account/read" | "model/list")
     )));
     launch.config.codex = "invalid\0program".into();
     let mut catalog = rode::agent::controls::discover(launch, Arc::new(|| {}));

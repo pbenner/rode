@@ -78,6 +78,13 @@ def rpc(root):
     return read_json_lines(root / "agent-rpc.jsonl")
 
 
+def assert_metadata_only(root):
+    assert all(
+        call.get("method") in ("initialize", "initialized", "account/read", "model/list")
+        for call in rpc(root)
+    ), "Checking the account started a conversation"
+
+
 def agent_preferences(path):
     """Read the fixture's one workspace profile from the shared RON string map."""
     match = re.search(r'"agent_preferences"\s*:\s*("(?:\\.|[^"\\])*")', path.read_text())
@@ -459,7 +466,7 @@ def long_composer(root, window, process, state_path, prompt):
         (root / "composed.txt").read_text(), prompt + " visible-tail", "long-composer-save"
     )
     assert (root / "prompt.txt").read_text() == prompt
-    assert not (root / "agent-rpc.jsonl").exists(), "Composing or resizing started an agent"
+    assert_metadata_only(root)
     show_tools()
     click_button(window, process, ARTIFACTS / "chat.log", state_path, "agent-composer")
     control("agent-composer", focused=True)
@@ -482,6 +489,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
         + "\nFINAL_LINE"
     )
     (root / "prompt.txt").write_text(prompt)
+    (root / "history-fixture.json").write_text(json.dumps({"auth_mode": None}))
     shutil.copy2(ROOT / "tests/fixtures/agent.py", root / "agent.py")
     (root / "agent.py").chmod(0o755)
     environment = fixture_environment(base)
@@ -495,7 +503,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             window = window_for(process)
             key("a", ("Control_L", "Shift_L"))
             control("agent-composer")
-            assert not (root / "agent-rpc.jsonl").exists(), "Opening chat started a process"
+            assert_metadata_only(root)
             click_control("agent-settings")
             replace_control("agent-codex-executable", "./agent.py")
             wait_for(
@@ -506,24 +514,37 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
                 "Agent executable preference was not saved immediately",
             )
             close_settings("agent-codex-executable")
-            # Tone choices alone must not start an agent.
+            # Tone choices must not start a conversation.
             select_personality(preferences, "jackson_lamb", capture=True)
             select_personality(preferences, "panne")
-            assert not (root / "agent-rpc.jsonl").exists()
+            assert_metadata_only(root)
             # Default before the first turn leaves the task unmodified.
             select_personality(preferences, "default")
             long_composer(root, window, process, base / "ui-state.json", prompt)
             # Discover and select models/efforts before the first prompt. The
             # temporary catalog connection must never create a conversation.
+            # Missing sign-in is visible before opening the model menu, with
+            # direct access to the existing account settings and a recheck.
+            control("agent-sign-in-required")
+            click_control("agent-account-settings")
+            control("agent-sign-in")
+            close_settings("agent-codex-executable")
             open_controls("agent-model-menu")
+            control("agent-model-discovery-error")
+            assert not any(m.get("method") == "model/list" for m in rpc(root)), (
+                "A signed-out agent advertised fallback models"
+            )
+            (root / "history-fixture.json").unlink()
+            key("Escape")
+            click_control("agent-account-recheck")
             wait_for(
                 lambda: sum(m.get("method") == "model/list" for m in rpc(root)) == 2,
                 "A new chat did not load the complete model catalog",
             )
+            absent("agent-sign-in-required")
+            open_controls("agent-model-menu")
             screenshot(window, "new-chat-model-controls.png")
-            assert all(
-                m.get("method") in ("initialize", "initialized", "model/list") for m in rpc(root)
-            )
+            assert_metadata_only(root)
             control("agent-model-choices", hovered=True)
             click_control("agent-model-choice-fixture-deep")
             wait_for(
@@ -548,6 +569,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             info = subprocess.check_output(["xwininfo", "-id", hex(window)], text=True)
             if "[Sandbox]" in info:
                 assert not scope["private_visible"]
+            initializations_before_style = sum(m.get("method") == "initialize" for m in rpc(root))
             select_personality(preferences, "panne")
             send(root, "second")
             styled = next(m for m in reversed(rpc(root)) if m.get("method") == "turn/start")
@@ -556,7 +578,10 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             tone = styled["params"]["additionalContext"]["rode_response_personality"]
             assert tone["kind"] == "application"
             assert 'name="panne"' in tone["value"]
-            assert sum(m.get("method") == "initialize" for m in rpc(root)) == 2
+            assert (
+                sum(m.get("method") == "initialize" for m in rpc(root))
+                == initializations_before_style
+            ), "Changing personality restarted the agent"
             # Recall is local editing. Assert each transition through the real
             # clipboard instead of assuming several X11 keys rendered separately.
             focus_composer()
@@ -644,7 +669,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             for setting in ("model", "reasoning_effort"):
                 assert after_selection.get(setting) == before_selection.get(setting)
             assert all(
-                call.get("method") in ("initialize", "initialized", "model/list")
+                call.get("method") in ("initialize", "initialized", "account/read", "model/list")
                 for call in rpc(root)[before_refresh:]
             ), "Refreshing models changed the conversation"
             screenshot(window, "refreshed-model-controls.png")
@@ -768,7 +793,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             resize(1380, 900)
             close_window(window, process)
             # A native restart restores executable settings, but not the conversation.
-            before = sum(m.get("method") == "initialize" for m in rpc(root))
+            before = sum(m.get("method") == "thread/start" for m in rpc(root))
             process = subprocess.Popen(
                 [str(BINARY), "--sandbox", str(root)], env=environment, stdout=log, stderr=log
             )
@@ -778,7 +803,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             send(root, "restored")
             selected_turn = next(m for m in reversed(rpc(root)) if m.get("method") == "turn/start")
             assert selected_turn["params"]["effort"] == "high"
-            assert sum(m.get("method") == "initialize" for m in rpc(root)) == before + 1
+            assert sum(m.get("method") == "thread/start" for m in rpc(root)) == before + 1
             assert "keep my unsaved change" not in preferences.read_text()
             select_provider(preferences, "local")
             replace_control("agent-local-model", "fixture-local-model")

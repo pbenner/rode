@@ -215,6 +215,9 @@ pub struct Chat {
     pub models: Vec<controls::Model>,
     /// Capability-driven ACP controls and their acknowledged backend values.
     pub controls: Vec<controls::Control>,
+    account: crate::account::Status,
+    account_changed: bool,
+    auth_status_supported: bool,
     session: Option<Session>,
     config: Config,
     root: String,
@@ -268,6 +271,7 @@ impl Chat {
             last_turn_succeeded: self.last_turn_succeeded,
             models: self.models.clone(),
             controls: self.controls.clone(),
+            account: self.account_status(),
             connected: self.connected(),
             stopping: self.stopping(),
             config: self.config.clone(),
@@ -307,6 +311,7 @@ impl Chat {
         self.models = view.models;
         self.controls = view.controls;
         self.config = view.config;
+        self.observe_account(view.account);
         self.conversation = view.conversation;
         self.recovery = view.recoverable.then(|| self.conversation.clone());
         self.changed = true;
@@ -344,6 +349,8 @@ impl Chat {
         self.messages = restored.messages;
         self.input_history = restored.input_history;
         self.controls = restored.controls;
+        self.auth_status_supported = restored.auth_status_supported;
+        self.observe_account(restored.account);
         self.attachment_limits = restored.attachment_limits;
         self.next_id = restored.next_id;
         self.session = Some(restored.session);
@@ -395,6 +402,28 @@ impl Chat {
     /// Whether cached capabilities belong to the currently selected executable/provider.
     pub fn controls_match(&self, config: &Config) -> bool {
         self.config.same_process(config)
+    }
+
+    /// The latest live backend observation; self-hosted routes need no cloud sign-in.
+    pub fn account_status(&self) -> crate::account::Status {
+        if self.config.provider.is_local() {
+            crate::account::Status::NotRequired
+        } else {
+            self.account
+        }
+    }
+
+    /// Consume a changed live observation once, without replaying stale snapshots.
+    pub fn take_account_status(&mut self) -> Option<crate::account::Status> {
+        std::mem::take(&mut self.account_changed).then(|| self.account_status())
+    }
+
+    fn observe_account(&mut self, status: crate::account::Status) {
+        if self.account != status {
+            self.account = status;
+            self.account_changed = true;
+            self.changed = true;
+        }
     }
 
     fn advertised_attachments(&self, config: &Config) -> attachment::Advertised {
@@ -692,6 +721,7 @@ impl Chat {
         self.models.clear();
         self.attachment_limits = Default::default();
         self.controls.clear();
+        self.auth_status_supported = false;
         self.model_pages.clear();
         self.response_style_context = false;
         self.file_factory = None;

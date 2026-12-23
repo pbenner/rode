@@ -86,6 +86,8 @@ pub struct Restored {
     pub(crate) input_history: super::input_history::History,
     pub(crate) controls: Vec<controls::Control>,
     pub(crate) attachment_limits: super::attachment::Advertised,
+    pub(crate) account: crate::account::Status,
+    pub(crate) auth_status_supported: bool,
     pub(crate) next_id: u64,
     pub(crate) limited: bool,
 }
@@ -135,6 +137,8 @@ pub struct Browser {
     input_history: super::input_history::History,
     replay_controls: Vec<controls::Control>,
     attachment_limits: super::attachment::Advertised,
+    account: crate::account::Status,
+    auth_status_supported: bool,
     replay_serial: u64,
     limited: bool,
     deadline: Instant,
@@ -188,6 +192,8 @@ impl Browser {
             input_history: Default::default(),
             replay_controls: vec![],
             attachment_limits: Default::default(),
+            account: Default::default(),
+            auth_status_supported: false,
             replay_serial: 0,
             limited: false,
             deadline: Instant::now() + Duration::from_secs(420),
@@ -383,6 +389,10 @@ impl Browser {
     }
     fn receive(&mut self, value: Value) -> Result<()> {
         if let Some(method) = value["method"].as_str() {
+            if method == "auth/status_update" && self.auth_status_supported {
+                self.account = crate::account::Status::acp(&value["params"]);
+                return Ok(());
+            }
             if method == "thread/deleted" {
                 self.deleted_notification(&value["params"]);
             }
@@ -462,6 +472,7 @@ impl Browser {
                         "Agent does not support ACP v1"
                     );
                     self.can_resume = result["agentCapabilities"]["loadSession"] == true;
+                    self.auth_status_supported = crate::account::acp_supported(result);
                     self.attachment_limits = super::attachment::Advertised::acp_initialize(result);
                     self.can_delete =
                         result["agentCapabilities"]["sessionCapabilities"]["delete"].is_object();
@@ -703,6 +714,8 @@ impl Browser {
             input_history: std::mem::take(&mut self.input_history),
             controls,
             attachment_limits: self.attachment_limits,
+            account: self.account,
+            auth_status_supported: self.auth_status_supported,
             next_id: self.next_id,
             limited: self.limited,
         });

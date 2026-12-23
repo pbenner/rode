@@ -112,6 +112,13 @@ with fixture_directory(prefix="rode-workspace-ui-") as base:
             def calls():
                 return read_json_lines(project / "agent-rpc.jsonl")
 
+            def same_conversation():
+                assert [
+                    call["method"]
+                    for call in calls()
+                    if call.get("method") in ("thread/start", "thread/resume")
+                ] == ["thread/start"], "Moving the chat restarted its conversation"
+
             def state_for(target):
                 return (
                     state_path
@@ -234,7 +241,7 @@ with fixture_directory(prefix="rode-workspace-ui-") as base:
             send("after docking", window)
             ui.control("notice-dismiss")
             ui.dismiss_notice()
-            assert sum(call.get("method") == "initialize" for call in calls()) == 1
+            same_conversation()
             assert sum(call.get("method") == "turn/start" for call in calls()) == 4
             activate("workspace-detach")
             child = wait(tools_window, "Could not detach the queued chat")
@@ -354,7 +361,7 @@ with fixture_directory(prefix="rode-workspace-ui-") as base:
             chat_window = wait(lambda: tool_window("Chat"), "No independent Chat window")
             send("independent chat tab", chat_window)
             assert tool_window("Terminal") == terminal_window
-            assert sum(call.get("method") == "initialize" for call in calls()) == 1
+            same_conversation()
             screenshot(chat_window, "independent-chat-tab.png")
             # Both windows now show Tools panes. Only the native input owner
             # may draw the active outline, even though the pane kind matches.
@@ -422,7 +429,7 @@ with fixture_directory(prefix="rode-workspace-ui-") as base:
                 lambda: tool_window("Chat") is None, "Tab did not reattach to its detached sidebar"
             )
             send("reattached to sidebar window", child)
-            assert sum(call.get("method") == "initialize" for call in calls()) == 1
+            same_conversation()
             activate("workspace-detach-tab:Chat", child)
             wait(lambda: tool_window("Chat"), "Could not reopen the independent Chat tab")
             close_window(window, process)

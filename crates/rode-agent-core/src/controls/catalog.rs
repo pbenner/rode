@@ -1,5 +1,6 @@
-//! Short-lived model discovery using the captured project-host transport.
+//! Short-lived account/model discovery using the captured project-host transport.
 use super::{Model, ModelPages};
+use crate::account::Status;
 use crate::{Config, Event, Launch, Provider, Session};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -8,7 +9,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Model metadata loaded independently of a conversation, without a model turn.
+#[derive(Clone, Copy)]
+enum Call {
+    Initialize,
+    Account,
+    AuthStatus,
+    Models,
+}
+
+/// Account/model metadata loaded independently of a conversation or model turn.
 pub struct Catalog {
     /// Bounded visible models and their supported reasoning efforts.
     pub models: Vec<Model>,
@@ -18,14 +27,14 @@ pub struct Catalog {
     controller_offline: bool,
     session: Option<Session>,
     deadline: Instant,
-    initialized: bool,
     next_id: u64,
-    pending: Option<u64>,
+    pending: Option<(u64, Call)>,
     pages: ModelPages,
     loading: Vec<Model>,
     snapshot: bool,
     diagnostics: String,
     home: Option<String>,
+    account: Status,
 }
 
 impl Catalog {
@@ -46,8 +55,8 @@ impl Catalog {
         let timeout = if launch.remote { 420 } else { 60 };
         let result = (|| -> Result<_> {
             ensure!(
-                launch.config.provider == Provider::Codex,
-                "Only Codex advertises this model catalog"
+                !launch.config.provider.is_local(),
+                "Model-server connections do not use cloud account discovery"
             );
             launch.config.arguments(false)?;
             Session::catalog(launch.clone(), refresh_home, wake)
@@ -66,7 +75,6 @@ impl Catalog {
             controller_offline,
             session,
             deadline: Instant::now() + Duration::from_secs(timeout),
-            initialized: false,
             next_id: 0,
             pending: None,
             pages: ModelPages::default(),
@@ -74,6 +82,7 @@ impl Catalog {
             snapshot: false,
             diagnostics: String::new(),
             home: refresh_home.map(str::to_owned),
+            account: Status::Unknown,
         }
     }
 
@@ -87,22 +96,52 @@ impl Catalog {
         self.snapshot
     }
 
+    /// Account status reported by this backend, without inspecting credentials.
+    pub fn account_status(&self) -> Status {
+        self.account
+    }
+
+    /// Apply a new observation from this same backend's live connection.
+    pub fn observe_account(&mut self, status: Status) {
+        self.account = status;
+    }
+
     /// Reload on the original host and policy without changing any conversation.
     /// Keep the last complete catalog until every new page has arrived.
     pub fn refresh(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.reload(true, wake);
+    }
+
+    /// Recheck account metadata without expiring Codex's model cache.
+    pub fn check_account(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.reload(false, wake);
+    }
+
+    fn reload(&mut self, expire_models: bool, wake: Arc<dyn Fn() + Send + Sync>) {
         if self.busy() {
             return;
         }
-        if self.snapshot && self.home.is_none() {
+        if expire_models
+            && self.launch.config.provider == Provider::Codex
+            && self.snapshot
+            && self.home.is_none()
+        {
             self.error = Some("This agent did not report its Codex home directory. Update the Codex executable to refresh its model cache.".into());
             return;
         }
         let home = self.home.clone();
         let models = std::mem::take(&mut self.models);
         let snapshot = self.snapshot;
-        *self = Self::open_inner(self.launch.clone(), home.as_deref(), wake);
+        let account = self.account;
+        *self = Self::open_inner(
+            self.launch.clone(),
+            if expire_models { home.as_deref() } else { None },
+            wake,
+        );
+        self.home = home;
         self.models = models;
         self.snapshot = snapshot;
+        self.account = account;
     }
 
     /// Whether a connection or model-list response is still pending.
@@ -125,6 +164,7 @@ impl Catalog {
                             self.launch.config.provider,
                             crate::initialization::Role::Catalog,
                         ),
+                        Call::Initialize,
                     )
                 }
                 Event::Message(value) => self.receive(value),
@@ -135,7 +175,7 @@ impl Catalog {
                 }
                 Event::Error(error) => Err(anyhow::anyhow!(error)),
                 Event::Exited(code) => Err(anyhow::anyhow!(
-                    "Model discovery exited before completing ({code:?}){}",
+                    "Agent metadata discovery exited before completing ({code:?}){}",
                     if self.diagnostics.is_empty() {
                         String::new()
                     } else {
@@ -148,11 +188,14 @@ impl Catalog {
             }
         }
         if self.busy() && Instant::now() >= self.deadline {
-            self.fail("Model discovery timed out. Check the agent executable and authentication on this host.");
+            self.fail("Agent metadata discovery timed out. Check the agent executable and authentication on this host.");
         }
     }
 
     fn fail(&mut self, error: &str) {
+        if self.launch.config.provider.is_acp() {
+            self.account = Status::Unknown;
+        }
         self.error = Some(crate::protocol::clip(
             &crate::network::explain_error(
                 self.launch.config.provider,
@@ -166,34 +209,66 @@ impl Catalog {
         self.loading.clear();
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Result<()> {
+    fn call(&mut self, method: &str, params: Value, call: Call) -> Result<()> {
         let id = self.next_id;
         self.next_id += 1;
         self.session
             .as_ref()
             .unwrap()
-            .send(&json!({"id":id,"method":method,"params":params}))?;
-        self.pending = Some(id);
+            .send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))?;
+        self.pending = Some((id, call));
         Ok(())
+    }
+
+    fn request_models(&mut self) -> Result<()> {
+        self.call(
+            "model/list",
+            json!({"limit":32,"includeHidden":false}),
+            Call::Models,
+        )
     }
 
     fn receive(&mut self, value: Value) -> Result<()> {
         if value.get("method").is_some()
             || self.pending.is_none()
-            || value["id"].as_u64() != self.pending
+            || value["id"].as_u64() != self.pending.map(|(id, _)| id)
         {
             return Ok(());
         }
-        self.pending = None;
+        let (_, call) = self.pending.take().unwrap();
         if let Some(error) = value.get("error") {
+            // Older compatible peers may not expose account metadata. They
+            // can still advertise their models without a conversation.
+            if matches!(call, Call::Account) && error["code"] == -32601 {
+                self.account = Status::Unknown;
+                return self.request_models();
+            }
+            if matches!(call, Call::AuthStatus) && error["code"] == -32601 {
+                self.account = Status::Unknown;
+                self.session = None;
+                return Ok(());
+            }
             anyhow::bail!(
                 "{}",
                 error["message"]
                     .as_str()
-                    .unwrap_or("The agent could not provide a model catalog")
+                    .unwrap_or("The agent could not provide metadata")
             );
         }
-        if !self.initialized {
+        if matches!(call, Call::Initialize) {
+            if self.launch.config.provider.is_acp() {
+                let result = &value["result"];
+                ensure!(
+                    result["protocolVersion"] == 1,
+                    "Agent does not support ACP v1."
+                );
+                if crate::account::acp_supported(result) {
+                    return self.call("auth/status", json!({}), Call::AuthStatus);
+                }
+                self.account = Status::Unknown;
+                self.session = None;
+                return Ok(());
+            }
             self.home = value["result"]["codexHome"]
                 .as_str()
                 .filter(|home| {
@@ -202,12 +277,25 @@ impl Catalog {
                         && std::path::Path::new(home).is_absolute()
                 })
                 .map(str::to_owned);
-            self.initialized = true;
             self.session
                 .as_ref()
                 .unwrap()
                 .send(&json!({"method":"initialized","params":{}}))?;
-            return self.call("model/list", json!({"limit":32,"includeHidden":false}));
+            return self.call("account/read", json!({"refreshToken":false}), Call::Account);
+        }
+        if matches!(call, Call::Account) {
+            let result = &value["result"];
+            self.account = Status::codex(result);
+            ensure!(
+                self.account != Status::Required,
+                "Codex is not signed in on this host. Open Chat settings to sign in, then refresh models."
+            );
+            return self.request_models();
+        }
+        if matches!(call, Call::AuthStatus) {
+            self.account = Status::acp(&value["result"]);
+            self.session = None;
+            return Ok(());
         }
         let result = &value["result"];
         ensure!(
@@ -218,6 +306,7 @@ impl Catalog {
             self.call(
                 "model/list",
                 json!({"limit":32,"includeHidden":false,"cursor":cursor}),
+                Call::Models,
             )?;
         } else {
             self.models = std::mem::take(&mut self.loading);

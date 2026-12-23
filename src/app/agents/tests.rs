@@ -597,11 +597,7 @@ fn chat_header_actions_fit_inside_the_visible_panel() {
                 ctx.set_zoom_factor(scale);
                 app.agents.config.provider = Provider::Claude;
                 app.agents.config.personality = personality;
-                let status_text = if app.agents.chat.status.is_empty() {
-                    "Ready to start".to_owned()
-                } else {
-                    app.agents.chat.status.clone()
-                };
+                let status_text = agent::account::Status::Unknown.label();
                 let mut render = || {
                     ctx.run(
                         egui::RawInput {
@@ -642,7 +638,7 @@ fn chat_header_actions_fit_inside_the_visible_panel() {
                     );
                     let history = button_bounds("History");
                     let running = button_bounds("Running");
-                    let status = layout::tests::text_bounds(&output, &status_text);
+                    let status = layout::tests::text_bounds(&output, status_text);
                     assert!(
                         (history.center().y - running.center().y).abs() <= 1.
                             && (status.center().y - running.center().y).abs() <= 1.,
@@ -849,6 +845,14 @@ fn copy_response_copies_displayed_content_without_code_fences() {
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = EditorApp::new(&cc, Startup::default());
         app.agents.config.provider = Provider::Acp;
+        app.agents
+            .chat
+            .fixture_mut()
+            .apply_view(rode_agent_core::service::ChatView {
+                config: app.agents.config.clone(),
+                account: agent::account::Status::SignedIn,
+                ..Default::default()
+            });
         app.agents
             .chat
             .fixture_mut()

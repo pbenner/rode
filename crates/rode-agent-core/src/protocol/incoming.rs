@@ -13,6 +13,10 @@ impl Chat {
                 return self.request(method, id.clone(), params);
             }
             if self.config.provider.is_acp() {
+                if method == "auth/status_update" && self.auth_status_supported {
+                    self.observe_account(crate::account::Status::acp(params));
+                    return Ok(());
+                }
                 // session/load may replay saved messages before its response.
                 // Recovery retains our transcript; only accept live updates once
                 // the returned conversation ID has been validated and adopted.
@@ -37,6 +41,9 @@ impl Chat {
             return Ok(());
         };
         if let Some(error) = value.get("error") {
+            if self.config.provider.is_acp() && error["code"] == -32000 {
+                self.observe_account(crate::account::Status::Required);
+            }
             if let Call::Answer { id, turn, .. } = call {
                 self.answer_failed(
                     &id,
@@ -88,6 +95,7 @@ impl Chat {
                         "Agent does not support ACP v1."
                     );
                     self.attachment_limits = attachment::Advertised::acp_initialize(result);
+                    self.auth_status_supported = crate::account::acp_supported(result);
                     if let Some(id) = self.resume_id().map(str::to_owned) {
                         ensure!(
                             result["agentCapabilities"]["loadSession"].as_bool() == Some(true),
@@ -566,5 +574,83 @@ impl Chat {
             "Ready"
         }
         .into();
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+    use crate::account::Status;
+
+    #[test]
+    fn advertised_live_status_survives_view_transfer_and_does_not_repeat_old_observations() {
+        let mut chat = Chat {
+            config: Config {
+                provider: Provider::Acp,
+                ..Default::default()
+            },
+            auth_status_supported: true,
+            ..Default::default()
+        };
+        chat.receive(json!({"method":"auth/status_update","params":{"state":"authenticated","accounts":[{"email":"private@example.invalid"}]}})).unwrap();
+        assert_eq!(chat.account_status(), Status::SignedIn);
+        let view = chat.view();
+        assert!(
+            !serde_json::to_string(&view)
+                .unwrap()
+                .contains("private@example.invalid")
+        );
+        let mut desktop = Chat::default();
+        desktop.apply_view(view.clone());
+        assert_eq!(desktop.take_account_status(), Some(Status::SignedIn));
+        desktop.apply_view(view);
+        assert_eq!(desktop.take_account_status(), None);
+
+        chat.receive(json!({"method":"auth/status_update","params":{"state":"unknown"}}))
+            .unwrap();
+        desktop.apply_view(chat.view());
+        assert_eq!(desktop.take_account_status(), Some(Status::Unknown));
+
+        chat.calls.insert(1, Call::Turn);
+        assert!(
+            chat.receive(
+                json!({"id":1,"error":{"code":-32000,"message":"Authentication required"}})
+            )
+            .is_err()
+        );
+        chat.fail("Authentication required");
+        desktop.apply_view(chat.view());
+        assert_eq!(desktop.take_account_status(), Some(Status::Required));
+        assert!(desktop.recoverable());
+
+        let mut old = serde_json::to_value(chat.view()).unwrap();
+        old.as_object_mut().unwrap().remove("account");
+        let view: crate::service::ChatView = serde_json::from_value(old).unwrap();
+        assert_eq!(view.account, Status::Unknown);
+    }
+
+    #[test]
+    fn unsupported_agents_and_local_routes_do_not_inherit_cloud_account_requirements() {
+        for provider in [Provider::Acp, Provider::ClaudeLocal] {
+            let mut chat = Chat {
+                config: Config {
+                    provider,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            chat.receive(
+                json!({"method":"auth/status_update","params":{"state":"unauthenticated"}}),
+            )
+            .unwrap();
+            assert_eq!(
+                chat.account_status(),
+                if provider.is_local() {
+                    Status::NotRequired
+                } else {
+                    Status::Unknown
+                }
+            );
+        }
     }
 }

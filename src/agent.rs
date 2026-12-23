@@ -9,6 +9,7 @@ pub mod response_style;
 use crate::{sandbox, ssh};
 use anyhow::Result;
 pub use personality::Personality;
+pub use rode_agent_core::account;
 pub use rode_agent_core::network::Network;
 pub use rode_agent_core::prompt_history;
 pub use rode_agent_core::service::Persistence;

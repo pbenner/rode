@@ -391,6 +391,15 @@ impl Agents {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
         }
+        if let Some(status) = self.chat.take_account_status()
+            && self.chat.controls_match(&self.config)
+            && let Some(catalog) = self
+                .catalog
+                .as_mut()
+                .filter(|catalog| catalog.matches(&self.config))
+        {
+            catalog.observe_account(status);
+        }
         if let Some(error) = self.chat.take_persistence_error() {
             effects.failures.push(error);
         }

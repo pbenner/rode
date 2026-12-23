@@ -56,6 +56,8 @@ for line in sys.stdin:
     method = request.get("method")
     if method == "initialize":
         result(request, {"userAgent": "file-only-fixture"})
+    elif method == "account/read":
+        result(request, {"account": None, "requiresOpenaiAuth": False})
     elif method == "config/read":
         features = {}
         for argument in sys.argv:

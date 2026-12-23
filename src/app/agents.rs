@@ -4,7 +4,8 @@
 //! from the host/project execution configuration; changing it cannot relaunch
 //! a controller or change the agent's retained conversation.
 //!
-//! A submitted message or explicit History starts a process. Workspace/settings/feature changes stop the
+//! Chat checks provider account/model metadata without starting a conversation.
+//! A submitted message or explicit History starts a conversation process. Workspace/settings/feature changes stop the
 //! old process; approvals remain bounded by the enclosing sandbox. Replies may refresh clean
 //! disk-backed documents but never overwrite dirty buffers.
 use super::*;
@@ -473,8 +474,8 @@ impl EditorApp {
         if actions.attach {
             self.set_dialog(Dialog::AgentAttachLocal);
         }
-        if actions.discover_models {
-            self.agents.discover_models(&environment, ctx);
+        if let Some(metadata) = actions.metadata {
+            self.agents.discover_metadata(&environment, metadata, ctx);
         }
         if actions.send {
             self.send_agent(ctx);

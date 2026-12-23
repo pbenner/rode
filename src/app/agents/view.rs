@@ -16,6 +16,12 @@ pub(super) struct Facts<'a> {
 }
 
 /// Explicit user intents applied in the same order as the original UI commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Metadata {
+    Account,
+    Models,
+}
+
 #[derive(Default)]
 pub(super) struct Actions {
     pub images: Vec<(u64, String)>,
@@ -25,7 +31,7 @@ pub(super) struct Actions {
     pub undo: bool,
     pub save: bool,
     pub attach: bool,
-    pub discover_models: bool,
+    pub metadata: Option<Metadata>,
     pub send: bool,
     pub history: history::Action,
     pub refresh_documents: bool,
@@ -107,6 +113,11 @@ impl Agents {
                 }
                 self.authentication.ui(ui, palette);
             });
+            if !self.authentication.open {
+                // Recheck the same host after login, including a login performed
+                // externally while the embedded login view was open.
+                self.catalog = None;
+            }
             return Some(Actions::default());
         }
         // Hover/focus frames extend beyond widget bounds. Keep that paint space
@@ -148,7 +159,6 @@ impl Agents {
             .layout(ui, layout.content, !hide_composer, !modal);
         let mut manage_models = false;
         let mut send = false;
-        let mut discover_models = false;
         let mut attach = false;
         let mut stop = false;
         let mut new_chat = false;
@@ -196,6 +206,24 @@ impl Agents {
         } else {
             Some(true)
         };
+        // Reuse account/model metadata discovery once when Chat opens.
+        // This starts no conversation and avoids a second account-probe worker.
+        let discover_metadata = !agents.config.provider.is_local()
+            && agents.catalog.is_none()
+            && !(agents.chat.controls_match(&agents.config)
+                && matches!(
+                    agents.chat.account_status(),
+                    agent::account::Status::SignedIn | agent::account::Status::NotRequired
+                ))
+            && !agents.settings
+            && runtime_available == Some(true)
+            && !offline
+            && !modal
+            && !installing
+            && !agents.authentication.pending()
+            && !agents.chat.busy
+            && !agents.chat.stopping();
+        let mut metadata = discover_metadata.then_some(Metadata::Account);
         let before = agents.config.clone();
         ui.scope_builder(egui::UiBuilder::new().max_rect(content),|ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(content.expand(paint_margin)));
@@ -231,7 +259,12 @@ impl Agents {
                 let running_button = ui.add_enabled(!offline, crate::keyboard::Button::new("Running")).on_hover_text("Reattach or stop background agent sessions on this host");
                 ui_probe::button(ui, "agent-running", &running_button);
                 if running_button.clicked() { running = true; }
-                let status = ui.add(egui::Label::new(RichText::new(if agents.chat.status.is_empty() {"Ready to start"} else {&agents.chat.status}).size(12.).color(if offline {palette.error}else{palette.accent})).truncate());
+                let account = authentication::status(agents);
+                let account_label = if account == agent::account::Status::Required {Some(account.label())}
+                    else if account == agent::account::Status::Unknown && !agents.chat.busy {
+                        Some(if agents.catalog.as_ref().is_some_and(agent::controls::Catalog::busy) {"Checking account…"} else {account.label()})
+                    } else {None};
+                let status = ui.add(egui::Label::new(RichText::new(account_label.unwrap_or(if agents.chat.status.is_empty() {"Ready to start"} else {&agents.chat.status})).size(12.).color(if offline || account == agent::account::Status::Required {palette.error}else{palette.accent})).truncate());
                 ui_probe::button(ui, "agent-status", &status);
             });
             ui.add(egui::Label::new(palette.tag(&root)).truncate()).on_hover_text(&root);
@@ -304,16 +337,31 @@ impl Agents {
                         }
                     });
                     if runtime_available == Some(true) {
-                        sign_in = authentication::settings(ui, agents.config.provider,
+                        let account_settings = authentication::settings(ui, agents.config.provider,
+                            authentication::status(agents),
                             !offline && !modal && !installing && !agents.chat.busy
                                 && !agents.chat.stopping() && !agents.chat.queue_pending()
                                 && agents.queue.next().is_none() && !agents.queue.waiting_for_reply()
-                                && !agents.authentication.pending(), remote.is_some());
+                                && !agents.authentication.pending(), remote.is_some(), agents.catalog.as_ref().is_some_and(agent::controls::Catalog::busy));
+                        sign_in = account_settings.sign_in;
+                        if account_settings.check { metadata = Some(Metadata::Account); }
                     }
                     ui.label(RichText::new("Agent settings are saved for this project; display preferences apply to all projects. Model and Access controls are below. Executable/provider changes start a new conversation. Use the agent's login or environment for credentials.").small().color(palette.muted));
                 });
                 });
                 ui_probe::button(ui, "agent-settings-panel", &settings.response);
+            }
+            let account = authentication::status(agents);
+            if !agents.config.provider.is_local()
+                && (account == agent::account::Status::Required
+                    || account == agent::account::Status::Unknown && agents.catalog.as_ref().is_some_and(|catalog| !catalog.busy())) {
+                match authentication::notice(ui, palette, agents.config.provider, account,
+                    agents.catalog.as_ref().and_then(|catalog| catalog.error.as_deref()),
+                    !offline && !modal && !installing && !agents.authentication.pending(), agents.catalog.as_ref().is_some_and(agent::controls::Catalog::busy)) {
+                    Some(authentication::NoticeAction::Settings) => agents.settings = true,
+                    Some(authentication::NoticeAction::Check) => metadata = Some(Metadata::Account),
+                    None => {}
+                }
             }
             if let Some(status) = agents.chat.response_style_status(agents.config.personality) {
                 let mismatch = matches!(status, agent::response_style::Status::Mismatch { .. });
@@ -379,10 +427,9 @@ impl Agents {
                     ui.label(RichText::new("Work on this project with an agent").strong());
                     ui.add(egui::Label::new("Ask a question, request a change, or investigate an issue. The agent works in the folder above.").wrap());
                     if agents.config.provider == Provider::Local { ui.add(egui::Label::new("Select a ready model server above, or enter a compatible Responses endpoint and model ID.").wrap()); }
-                    else if agents.config.provider == Provider::Codex { ui.add(egui::Label::new("Sign-in options are in Settings if needed.").wrap()); }
                     else if agents.config.provider == Provider::ClaudeLocal { ui.add(egui::Label::new("Select a ready model server above. Claude Code provides the tools; the selected server runs inference.").wrap()); }
                     else if agents.config.provider == Provider::Claude { ui.add(egui::Label::new("Sign-in options are in Settings if needed. Model, effort and permission choices come from Claude.").wrap()); }
-                    else { ui.add(egui::Label::new("Install and authenticate your agent on this host before sending a message.").wrap()); }
+                    else if agents.config.provider == Provider::Acp { ui.add(egui::Label::new("Install and authenticate your agent on this host before sending a message.").wrap()); }
                 }
                 transcript::show(ui, &agents.chat.messages, agents.chat.busy, agents.show_completed_tools, palette, (&mut agents.images, &mut agents.visualizations));
             });
@@ -472,7 +519,9 @@ impl Agents {
                 footer::Group::Persistence => background::persistence(ui, &mut agents.chat, palette, !offline && !modal),
                 footer::Group::Controls => {
                     ui.add_enabled_ui(!agents.chat.busy && !offline, |ui| {
-                        discover_models = controls::buttons(ui, &mut agents.config, &agents.chat, agents.catalog.as_ref(), read_only, isolated);
+                        if controls::buttons(ui, &mut agents.config, &agents.chat, agents.catalog.as_ref(), read_only, isolated) {
+                            metadata = Some(Metadata::Models);
+                        }
                     });
                 }
                 footer::Group::Actions => {
@@ -543,6 +592,8 @@ impl Agents {
         }
         if agents.config != before {
             if !before.same_process(&agents.config) {
+                agents.catalog = None;
+                metadata = None;
                 agents.runtime.reset();
                 agents.authentication.reset();
                 agents.release_chat();
@@ -611,7 +662,7 @@ impl Agents {
             undo: undo_last,
             save,
             attach,
-            discover_models,
+            metadata,
             send,
             history: history_action,
             refresh_documents: refresh,
@@ -669,18 +720,25 @@ impl Agents {
         }
     }
 
-    /// Explicit model discovery uses captured execution authority and no project mutation.
-    pub(super) fn discover_models(
+    /// Account/model discovery uses captured execution authority and no conversation turn.
+    pub(super) fn discover_metadata(
         &mut self,
         environment: &controller::Environment,
+        request: Metadata,
         ctx: &egui::Context,
     ) {
+        // A requested check supersedes previously observed live status. Only a
+        // new backend update may override the result, not a replayed snapshot.
+        self.chat.take_account_status();
         let context = ctx.clone();
         let wake = Arc::new(move || context.request_repaint());
         if let Some(catalog) = &mut self.catalog
             && catalog.matches(&self.config)
         {
-            catalog.refresh(wake);
+            match request {
+                Metadata::Account => catalog.check_account(wake),
+                Metadata::Models => catalog.refresh(wake),
+            }
         } else {
             self.catalog = Some(agent::controls::discover(self.launch(environment), wake));
         }

@@ -215,6 +215,8 @@ try:
             if warning := history_options().get("startup_stderr"):
                 print(warning, file=sys.stderr, flush=True)
             acp = "protocolVersion" in params
+            if acp:
+                assert request.get("jsonrpc") == "2.0", "ACP requests require JSON-RPC framing"
             response(
                 request,
                 {
@@ -232,7 +234,13 @@ try:
                             ),
                         ),
                         "promptCapabilities": {"image": "--image-input" in sys.argv},
+                        **(
+                            {"auth": {"status": {}}}
+                            if history_options().get("auth_status_supported", True)
+                            else {}
+                        ),
                     },
+                    "authMethods": [{"id": "fixture-login", "name": "Fixture sign-in"}],
                 }
                 if acp
                 else {
@@ -245,6 +253,38 @@ try:
                             ).resolve()
                         ),
                     ),
+                },
+            )
+            if acp and history_options().get("auth_status_supported", True):
+                notify(
+                    "auth/status_update",
+                    {"state": history_options().get("auth_state", "authenticated")},
+                )
+        elif method == "auth/status":
+            options = history_options()
+            if options.get("auth_status_error"):
+                emit(
+                    {
+                        "id": request["id"],
+                        "error": {
+                            "code": options["auth_status_error"],
+                            "message": "Account check failed",
+                        },
+                    }
+                )
+            else:
+                response(request, {"state": options.get("auth_state", "authenticated")})
+        elif method == "account/read":
+            options = history_options()
+            if not options.get("account_read_supported", True):
+                emit({"id": request["id"], "error": {"code": -32601, "message": "Unknown method"}})
+                continue
+            mode = options.get("auth_mode", "chatgpt")
+            response(
+                request,
+                {
+                    "account": {"type": mode} if mode else None,
+                    "requiresOpenaiAuth": options.get("requires_auth", True),
                 },
             )
         elif method in ("thread/start", "session/new"):
@@ -570,6 +610,14 @@ try:
                 option_values[name] = params["value"]
             response(request, {"configOptions": controls()})
         elif method in ("turn/start", "session/prompt"):
+            if acp and history_options().get("auth_state") == "unauthenticated":
+                emit(
+                    {
+                        "id": request["id"],
+                        "error": {"code": -32000, "message": "Authentication required"},
+                    }
+                )
+                continue
             counter += 1
             waiting = request
             content = params.get("prompt", params.get("input"))

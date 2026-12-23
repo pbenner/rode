@@ -19,13 +19,22 @@ with fixture_directory(prefix="rode-agent-auth-") as base:
     write_python_launcher(
         program,
         """import hashlib, json, pathlib, sys
-pathlib.Path('login-argv.json').write_text(json.dumps(sys.argv[1:]))
+login = False
 for line in sys.stdin:
     request = json.loads(line)
-    with pathlib.Path('login-methods').open('a') as log:
+    if request['method'] == 'initialize':
+        login = request['params']['clientInfo']['name'] == 'rode_login'
+        if login:
+            pathlib.Path('login-argv.json').write_text(json.dumps(sys.argv[1:]))
+    with pathlib.Path('login-methods' if login else 'account-methods').open('a') as log:
         log.write(request['method'] + '\\n')
     if request['method'] == 'initialize':
         print(json.dumps({'id': request['id'], 'result': {}}), flush=True)
+    elif request['method'] == 'account/read':
+        account = {'type': 'apiKey'} if pathlib.Path('login-digest').exists() else None
+        print(json.dumps({'id': request['id'], 'result': {'account': account, 'requiresOpenaiAuth': True}}), flush=True)
+    elif request['method'] == 'model/list':
+        print(json.dumps({'id': request['id'], 'result': {'data': [], 'nextCursor': None}}), flush=True)
     elif request['method'] == 'account/login/start':
         assert request['params']['type'] == 'apiKey'
         key = request['params']['apiKey']
@@ -77,6 +86,27 @@ for line in sys.stdin:
         ui.click("agent-settings")
         ui.absent("agent-sign-in")
         ui.absent("agent-sign-in-api-key")
+        ui.wait(
+            lambda: (
+                (project / "account-methods").exists()
+                and "model/list" in (project / "account-methods").read_text().splitlines()
+            ),
+            "Chat did not recheck the account after login",
+        )
+        ui.absent("agent-sign-in-required")
+        checks_before = (project / "account-methods").read_text().splitlines().count("account/read")
+        ui.click("agent-settings")
+        ui.scroll_to_control("agent-account-check", over="agent-settings-panel")
+        ui.click("agent-account-check")
+        ui.wait(
+            lambda: (
+                (project / "account-methods").read_text().splitlines().count("account/read")
+                > checks_before
+            ),
+            "Checking the account incorrectly required a model-cache home",
+        )
+        ui.control("agent-account-status-SignedIn")
+        ui.click("agent-settings")
         assert (project / "login-methods").read_text().splitlines() == [
             "initialize",
             "initialized",

@@ -66,6 +66,13 @@ connections use the model ID served by the selected endpoint. Claude and other
 ACP agents supply their own available controls. A listed model does not guarantee
 account access to it.
 
+Chat checks account metadata without starting a conversation. Codex reports its
+account directly; Claude Code and other ACP agents use their advertised account
+status capability. Missing sign-in shows **Account settings** and **Check again**.
+Unsupported or unavailable checks show **Account status unknown**, and sending
+remains possible. **Settings → Account → Check account** retries the check. Local
+model-server connections skip cloud sign-in checks.
+
 | Codex access | Effect |
 | --- | --- |
 | Read only | Disallows tool escalation and project writes |
