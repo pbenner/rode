@@ -55,7 +55,12 @@ the newest restores your draft.
 **Persist**. Stop the active turn before changing them. Settings are saved per
 host/project; the current chat shows the host's acknowledged choices.
 
-Codex's Model menu lists advertised models and reasoning efforts. Model-server
+Codex's Model menu groups advertised models and reasoning efforts in matching
+submenus. The Model submenu also accepts a custom ID. **Refresh models**
+queries the agent again without changing the conversation or current selection.
+Previous choices stay available while loading and after a failed refresh. The
+list reflects what the installed agent advertises; some agents need an update
+before they can advertise newly released models. Model-server
 connections use the model ID served by the selected endpoint. Claude and other
 ACP agents supply their own available controls. A listed model does not guarantee
 account access to it.

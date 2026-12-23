@@ -328,6 +328,75 @@ fn codex_models_and_reasoning_load_without_starting_a_conversation() {
 }
 
 #[test]
+fn model_catalog_refresh_replaces_choices_without_creating_a_conversation() {
+    use std::sync::mpsc;
+    fn finish(catalog: &mut rode::agent::controls::Catalog, wake: &mpsc::Receiver<()>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while catalog.busy() {
+            catalog.poll();
+            if catalog.busy() {
+                wake.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .expect("No progress from model discovery");
+            }
+        }
+    }
+    let (_temp, root, program) = fixture();
+    let launch = launch(&root, &program, Provider::Codex, false);
+    let (tx, rx) = mpsc::channel();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = tx.send(());
+    });
+    let mut catalog = rode::agent::controls::discover(launch.clone(), wake.clone());
+    finish(&mut catalog, &rx);
+    assert!(catalog.has_snapshot());
+    assert_eq!(catalog.models.len(), 2);
+    fs::write(root.join("model-catalog.json"), json!([
+        {"model":"new-model", "displayName":"New model", "supportedReasoningEfforts":[{"reasoningEffort":"new-effort"}]}
+    ]).to_string()).unwrap();
+    catalog.refresh(wake.clone());
+    assert!(catalog.busy() && catalog.has_snapshot());
+    assert_eq!(
+        catalog.models.len(),
+        2,
+        "Keep the previous choices while loading"
+    );
+    catalog.refresh(wake.clone()); // Duplicate clicks cannot start a second request.
+    finish(&mut catalog, &rx);
+    assert!(catalog.error.is_none());
+    assert_eq!(catalog.models.len(), 1);
+    assert_eq!(catalog.models[0].value.id, "new-model");
+    assert_eq!(catalog.models[0].efforts[0].id, "new-effort");
+    fs::write(root.join("model-catalog-error"), "").unwrap();
+    catalog.refresh(wake.clone());
+    finish(&mut catalog, &rx);
+    assert!(catalog.error.is_some());
+    assert!(catalog.has_snapshot());
+    assert_eq!(catalog.models[0].value.id, "new-model");
+    fs::remove_file(root.join("model-catalog-error")).unwrap();
+    fs::write(root.join("model-catalog.json"), "[]").unwrap();
+    catalog.refresh(wake);
+    finish(&mut catalog, &rx);
+    assert!(catalog.error.is_none() && catalog.has_snapshot());
+    assert!(
+        catalog.models.is_empty(),
+        "A valid empty response replaces the old choices"
+    );
+    let calls = log(&root);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call["method"] == "initialize")
+            .count(),
+        4
+    );
+    assert!(calls.iter().all(|call| matches!(
+        call["method"].as_str(),
+        Some("initialize" | "initialized" | "model/list")
+    )));
+    assert!(catalog.matches(&launch.config));
+}
+
+#[test]
 fn model_discovery_errors_finish_without_submitting_a_prompt() {
     let (_temp, root, program) = fixture();
     fs::write(root.join("model-catalog-error"), "").unwrap();

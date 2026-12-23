@@ -481,6 +481,15 @@ try:
                     {"id": request["id"], "error": {"code": -32601, "message": "No model catalog"}}
                 )
                 continue
+            if (root / "model-catalog.json").exists():
+                response(
+                    request,
+                    {
+                        "data": json.loads((root / "model-catalog.json").read_text()),
+                        "nextCursor": None,
+                    },
+                )
+                continue
             models = (
                 []
                 if params.get("cursor")

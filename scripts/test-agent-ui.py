@@ -524,6 +524,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             assert all(
                 m.get("method") in ("initialize", "initialized", "model/list") for m in rpc(root)
             )
+            control("agent-model-choices", hovered=True)
             click_control("agent-model-choice-fixture-deep")
             wait_for(
                 lambda: agent_preferences(preferences).get("model") == "fixture-deep",
@@ -612,11 +613,56 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             screenshot(window, "conversation-carbon.png")
             open_controls("agent-model-menu")
             screenshot(window, "codex-model-controls.png")
+            # A completed catalog must be refreshable even when the live chat
+            # still advertises its older model list. Refresh sends no model turn.
+            before_refresh = len(rpc(root))
+            before_selection = agent_preferences(preferences)
+            (root / "model-catalog.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "model": "fixture-deep",
+                            "displayName": "Fixture Deep",
+                            "supportedReasoningEfforts": [
+                                {"reasoningEffort": "low"},
+                                {"reasoningEffort": "high"},
+                            ],
+                        },
+                        {
+                            "model": "fixture-new",
+                            "displayName": "Fixture New " + "long-model-name " * 20,
+                            "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                        },
+                    ]
+                )
+            )
+            click_control("agent-model-refresh")
+            open_controls("agent-model-menu")
+            control("agent-model-choices", hovered=True)
+            control("agent-model-choice-fixture-new")
+            after_selection = agent_preferences(preferences)
+            for setting in ("model", "reasoning_effort"):
+                assert after_selection.get(setting) == before_selection.get(setting)
+            assert all(
+                call.get("method") in ("initialize", "initialized", "model/list")
+                for call in rpc(root)[before_refresh:]
+            ), "Refreshing models changed the conversation"
+            screenshot(window, "refreshed-model-controls.png")
+            click_control("agent-model-choice-fixture-new")
+            wait_for(
+                lambda: agent_preferences(preferences).get("model") == "fixture-new",
+                "A newly advertised model could not be selected",
+            )
+            resize(620, 560)
+            open_controls("agent-model-menu")
+            screenshot(window, "narrow-model-menu.png")
+            control("agent-model-choices", hovered=True)
             click_control("agent-model-choice-fixture-deep")
             wait_for(
                 lambda: agent_preferences(preferences).get("model") == "fixture-deep",
                 "Selected model was not persisted",
             )
+            resize(1380, 900)
             key("Escape")
             calls_before_effort = len(rpc(root))
             for effort in ("high", "low", "high"):

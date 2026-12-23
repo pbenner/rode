@@ -127,12 +127,12 @@ pub(super) fn buttons(
     isolated: bool,
 ) -> bool {
     let catalog = catalog.filter(|catalog| catalog.matches(config));
-    let models = if chat.controls_match(config) && !chat.models.is_empty() {
+    let models = if let Some(catalog) = catalog.filter(|catalog| catalog.has_snapshot()) {
+        catalog.models.as_slice()
+    } else if chat.controls_match(config) && !chat.models.is_empty() {
         chat.models.as_slice()
     } else {
-        catalog
-            .map(|catalog| catalog.models.as_slice())
-            .unwrap_or_default()
+        &[]
     };
     let mut discover = false;
     let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.).max(MIN_BUTTON_WIDTH);
@@ -167,73 +167,16 @@ pub(super) fn buttons(
                 ui.label("The selected model server determines the model and context size.");
             } else {
                 let old = config.model().to_owned();
-                let value = if config.provider == Provider::Local {
-                    &mut config.local_model
-                } else {
-                    &mut config.model
-                };
-                ui.label(if config.provider == Provider::Local {
-                    "Installed model ID"
-                } else {
-                    "Model ID (blank uses the agent default)"
-                });
-                ui.add(crate::keyboard::named(
-                    "Model ID",
-                    crate::text_edit::TextEdit::singleline(value)
-                        .desired_width(f32::INFINITY)
-                        .char_limit(256),
-                ));
                 if config.provider == Provider::Codex {
-                    if !models.is_empty() {
-                        egui::ScrollArea::vertical()
-                            .id_salt("codex-model-picker")
-                            .max_height(180.)
-                            .show(ui, |ui| {
-                                for model in models {
-                                    let response = crate::keyboard::selectable_label(
-                                        ui,
-                                        config.model == model.value.id,
-                                        &model.value.name,
-                                    )
-                                    .on_hover_text(&model.value.description);
-                                    crate::app::ui_probe::button(
-                                        ui,
-                                        &format!("agent-model-choice-{}", model.value.id),
-                                        &response,
-                                    );
-                                    if response.clicked() {
-                                        config.model.clone_from(&model.value.id);
-                                    }
-                                }
-                            });
-                    } else {
-                        match catalog {
-                            None => {
-                                discover = true;
-                                ui.small("Loading model choices…");
-                            }
-                            Some(catalog) if catalog.busy() => {
-                                ui.small("Loading model choices…");
-                            }
-                            Some(catalog) if catalog.error.is_none() => {
-                                ui.small(
-                                    "This agent did not advertise model choices. Enter a custom ID.",
-                                );
-                            }
-                            Some(_) => {}
-                        }
-                    }
-                    if let Some(catalog) = catalog
-                        && !catalog.busy()
-                        && (catalog.error.is_some() || catalog.models.is_empty())
-                    {
-                        if let Some(error) = &catalog.error {
-                            ui.small(error);
-                        }
-                        discover =
-                            crate::keyboard::small_button(ui, "Retry model discovery").clicked();
-                    }
+                    discover |= codex_models(ui, config, models, catalog);
                 } else {
+                    ui.label("Installed model ID");
+                    ui.add(crate::keyboard::named(
+                        "Model ID",
+                        crate::text_edit::TextEdit::singleline(&mut config.local_model)
+                            .desired_width(f32::INFINITY)
+                            .char_limit(256),
+                    ));
                     ui.small("Enter a model installed on the configured local server.");
                 }
                 if old != config.model() {
@@ -241,7 +184,6 @@ pub(super) fn buttons(
                 }
             }
             ui.separator();
-            ui.label("Reasoning effort");
             let advertised = config.provider == Provider::Codex
                 && models.iter().any(|m| {
                     (m.value.id == config.model() || (config.model().is_empty() && m.default))
@@ -253,41 +195,47 @@ pub(super) fn buttons(
                 } else {
                     config.reasoning_effort.clone()
                 };
-                choices(ui, "agent-reasoning-menu", selected, |ui| {
-                    crate::keyboard::selectable_value(
-                        ui,
-                        &mut config.reasoning_effort,
-                        String::new(),
-                        "Default",
-                    );
-                    let model = models
-                        .iter()
-                        .find(|m| m.value.id == config.model())
-                        .or_else(|| {
-                            config
-                                .model()
-                                .is_empty()
-                                .then(|| models.iter().find(|m| m.default))
-                                .flatten()
-                        });
-                    if let Some(model) = model {
-                        for effort in &model.efforts {
-                            let response = crate::keyboard::selectable_value(
-                                ui,
-                                &mut config.reasoning_effort,
-                                effort.id.clone(),
-                                &effort.name,
-                            )
-                            .on_hover_text(&effort.description);
-                            crate::app::ui_probe::button(
-                                ui,
-                                &format!("agent-reasoning-{}", effort.id),
-                                &response,
-                            );
+                choices(
+                    ui,
+                    "agent-reasoning-menu",
+                    format!("Reasoning effort: {selected}"),
+                    |ui| {
+                        crate::keyboard::selectable_value(
+                            ui,
+                            &mut config.reasoning_effort,
+                            String::new(),
+                            "Default",
+                        );
+                        let model = models
+                            .iter()
+                            .find(|m| m.value.id == config.model())
+                            .or_else(|| {
+                                config
+                                    .model()
+                                    .is_empty()
+                                    .then(|| models.iter().find(|m| m.default))
+                                    .flatten()
+                            });
+                        if let Some(model) = model {
+                            for effort in &model.efforts {
+                                let response = crate::keyboard::selectable_value(
+                                    ui,
+                                    &mut config.reasoning_effort,
+                                    effort.id.clone(),
+                                    &effort.name,
+                                )
+                                .on_hover_text(&effort.description);
+                                crate::app::ui_probe::button(
+                                    ui,
+                                    &format!("agent-reasoning-{}", effort.id),
+                                    &response,
+                                );
+                            }
                         }
-                    }
-                });
+                    },
+                );
             } else {
+                ui.label("Reasoning effort");
                 let effort = ui.add(crate::keyboard::named(
                     "Reasoning effort",
                     crate::text_edit::TextEdit::singleline(&mut config.reasoning_effort)
@@ -299,6 +247,20 @@ pub(super) fn buttons(
                 ui.small(
                     "Effort IDs depend on the model. Advertised choices appear when available.",
                 );
+            }
+        }
+        if config.provider == Provider::Codex {
+            ui.separator();
+            let busy = catalog.is_some_and(Catalog::busy);
+            let refresh = ui.add_enabled(
+                !busy,
+                crate::keyboard::Button::new(if busy { "Refreshing models…" } else { "Refresh models" }),
+            ).on_hover_text("Ask the configured agent for its current model choices. Keeps this conversation and your model settings unchanged.");
+            crate::app::ui_probe::button(ui, "agent-model-refresh", &refresh);
+            discover |= refresh.clicked();
+            if let Some(error) = catalog.and_then(|catalog| catalog.error.as_ref()) {
+                let error = ui.add(egui::Label::new(egui::RichText::new(error).small()).wrap());
+                crate::app::ui_probe::button(ui, "agent-model-discovery-error", &error);
             }
         }
         ui.separator();
@@ -380,6 +342,73 @@ pub(super) fn buttons(
         ui.small("Changes apply before the next message.");
     });
     discover
+}
+
+/// Keep the model list and custom ID together, using the same native submenu
+/// as reasoning and ACP controls. Initial discovery starts with the parent menu.
+fn codex_models(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    models: &[crate::agent::controls::Model],
+    catalog: Option<&Catalog>,
+) -> bool {
+    let selected = if config.model.is_empty() {
+        "Default".to_owned()
+    } else {
+        models
+            .iter()
+            .find(|model| model.value.id == config.model)
+            .map_or_else(|| config.model.clone(), |model| model.value.name.clone())
+    };
+    choices(
+        ui,
+        "agent-model-choices",
+        format!("Model: {selected}"),
+        |ui| {
+            ui.label("Custom model ID");
+            let custom = ui.add(crate::keyboard::named(
+                "Model ID",
+                crate::text_edit::TextEdit::singleline(&mut config.model)
+                    .hint_text("Blank uses the agent default")
+                    .desired_width(f32::INFINITY)
+                    .char_limit(256),
+            ));
+            crate::app::ui_probe::button(ui, "agent-model-custom", &custom);
+            ui.separator();
+            let default =
+                crate::keyboard::selectable_value(ui, &mut config.model, String::new(), "Default");
+            crate::app::ui_probe::button(ui, "agent-model-choice-default", &default);
+            for model in models {
+                let response = crate::keyboard::selectable_value(
+                    ui,
+                    &mut config.model,
+                    model.value.id.clone(),
+                    &model.value.name,
+                )
+                .on_hover_text(format!("{}\n{}", model.value.id, model.value.description).trim());
+                crate::app::ui_probe::button(
+                    ui,
+                    &format!("agent-model-choice-{}", model.value.id),
+                    &response,
+                );
+            }
+            if models.is_empty() {
+                match catalog {
+                    None => {
+                        ui.small("Loading model choices…");
+                    }
+                    Some(catalog) if catalog.busy() => {
+                        ui.small("Loading model choices…");
+                    }
+                    Some(catalog) if catalog.error.is_none() => {
+                        ui.small("This agent did not advertise model choices. Enter a custom ID.");
+                    }
+                    Some(_) => {}
+                }
+            }
+        },
+    );
+    catalog.is_none() && models.is_empty()
 }
 
 /// Show the actual enforced access without rewriting saved normal-mode choices.
@@ -474,12 +503,17 @@ fn menu(ui: &mut egui::Ui, name: &str, label: &str, width: f32, add: impl FnOnce
 /// Keep large backend-defined lists scrollable without replacing their parent
 /// popup. A bounded initial width leaves room for the editor on small displays.
 fn choices(ui: &mut egui::Ui, name: &str, label: String, add: impl FnOnce(&mut egui::Ui)) {
-    let response = egui::containers::menu::SubMenuButton::new(label)
-        .ui(ui, |ui| {
-            ui.set_width(200.);
-            egui::ScrollArea::vertical().max_height(230.).show(ui, add);
-        })
-        .0;
+    let response = egui::containers::menu::SubMenuButton::from_button(
+        egui::Button::new(label.clone())
+            .truncate()
+            .right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW),
+    )
+    .ui(ui, |ui| {
+        ui.set_width(200.);
+        egui::ScrollArea::vertical().max_height(230.).show(ui, add);
+    })
+    .0
+    .on_hover_text(label);
     crate::app::ui_probe::button(ui, name, &response);
 }
 
@@ -666,7 +700,17 @@ mod tests {
                 }
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("Missing control: {label}"))
+            .unwrap_or_else(|| {
+                let labels: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) => Some(text.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                panic!("Missing control {label}: {labels:?}")
+            })
     }
 
     fn click(
@@ -855,13 +899,26 @@ mod tests {
             let output = frame(&ctx, &mut config, &chat, size, vec![]);
             let pos = position(&output, "Model: default");
             let output = click(&ctx, &mut config, &chat, size, pos);
+            let pos = position(&output, "Model: Default");
+            let output = if hover_open {
+                frame(
+                    &ctx,
+                    &mut config,
+                    &chat,
+                    size,
+                    vec![egui::Event::PointerMoved(pos)],
+                );
+                frame(&ctx, &mut config, &chat, size, vec![])
+            } else {
+                click(&ctx, &mut config, &chat, size, pos)
+            };
             let pos = position(&output, "Model 1");
             click(&ctx, &mut config, &chat, size, pos);
             assert_eq!(config.model, "model-1");
             let output = frame(&ctx, &mut config, &chat, size, vec![]);
             let pos = position(&output, "Model: model-1");
             let output = click(&ctx, &mut config, &chat, size, pos);
-            let pos = position(&output, "Default");
+            let pos = position(&output, "Reasoning effort: Default");
             let output = if hover_open {
                 // Native fixtures open submenus by hovering and click only the
                 // actual choice after a subsequent layout pass.

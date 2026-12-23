@@ -676,10 +676,14 @@ impl Agents {
         ctx: &egui::Context,
     ) {
         let context = ctx.clone();
-        self.catalog = Some(agent::controls::discover(
-            self.launch(environment),
-            Arc::new(move || context.request_repaint()),
-        ));
+        let wake = Arc::new(move || context.request_repaint());
+        if let Some(catalog) = &mut self.catalog
+            && catalog.matches(&self.config)
+        {
+            catalog.refresh(wake);
+        } else {
+            self.catalog = Some(agent::controls::discover(self.launch(environment), wake));
+        }
     }
 
     /// Reconnect the current agent view while keeping drafts and queued work with its owner.

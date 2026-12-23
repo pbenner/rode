@@ -14,7 +14,7 @@ pub struct Catalog {
     pub models: Vec<Model>,
     /// Discovery failure, retained so drawing the menu does not retry indefinitely.
     pub error: Option<String>,
-    config: Config,
+    launch: Launch,
     controller_offline: bool,
     session: Option<Session>,
     deadline: Instant,
@@ -22,13 +22,14 @@ pub struct Catalog {
     next_id: u64,
     pending: Option<u64>,
     pages: ModelPages,
+    loading: Vec<Model>,
+    snapshot: bool,
 }
 
 impl Catalog {
     /// Initialize a metadata-only connection on the selected host and sandbox.
     /// Never creates, resumes or submits a conversation.
     pub fn open(launch: Launch, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let config = launch.config.clone();
         let controller_offline = launch
             .plan
             .controller_network_disabled(launch.config.network);
@@ -39,7 +40,7 @@ impl Catalog {
                 "Only Codex advertises this model catalog"
             );
             launch.config.arguments(false)?;
-            Session::history(launch, wake)
+            Session::history(launch.clone(), wake)
         })();
         let (session, error) = match result {
             Ok(session) => (Some(session), None),
@@ -51,7 +52,7 @@ impl Catalog {
         Self {
             models: vec![],
             error,
-            config,
+            launch,
             controller_offline,
             session,
             deadline: Instant::now() + Duration::from_secs(timeout),
@@ -59,12 +60,32 @@ impl Catalog {
             next_id: 0,
             pending: None,
             pages: ModelPages::default(),
+            loading: vec![],
+            snapshot: false,
         }
     }
 
     /// Whether discovery belongs to the currently selected provider/executable.
     pub fn matches(&self, config: &Config) -> bool {
-        self.config.same_process(config)
+        self.launch.config.same_process(config)
+    }
+
+    /// Whether a complete catalog is available, including a successful empty list.
+    pub fn has_snapshot(&self) -> bool {
+        self.snapshot
+    }
+
+    /// Reload on the original host and policy without changing any conversation.
+    /// Keep the last complete catalog until every new page has arrived.
+    pub fn refresh(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        if self.busy() {
+            return;
+        }
+        let models = std::mem::take(&mut self.models);
+        let snapshot = self.snapshot;
+        *self = Self::open(self.launch.clone(), wake);
+        self.models = models;
+        self.snapshot = snapshot;
     }
 
     /// Whether a connection or model-list response is still pending.
@@ -84,7 +105,7 @@ impl Catalog {
                     self.call(
                         "initialize",
                         crate::initialization::parameters(
-                            self.config.provider,
+                            self.launch.config.provider,
                             crate::initialization::Role::Catalog,
                         ),
                     )
@@ -108,7 +129,7 @@ impl Catalog {
     fn fail(&mut self, error: &str) {
         self.error = Some(crate::protocol::clip(
             &crate::network::explain_error(
-                self.config.provider,
+                self.launch.config.provider,
                 self.controller_offline,
                 error,
                 2048,
@@ -116,6 +137,7 @@ impl Catalog {
             2048,
         ));
         self.session = None;
+        self.loading.clear();
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<()> {
@@ -154,12 +176,18 @@ impl Catalog {
             return self.call("model/list", json!({"limit":32,"includeHidden":false}));
         }
         let result = &value["result"];
-        if let Some(cursor) = self.pages.append(&mut self.models, result) {
+        ensure!(
+            result["data"].is_array(),
+            "The agent returned an invalid model catalog"
+        );
+        if let Some(cursor) = self.pages.append(&mut self.loading, result) {
             self.call(
                 "model/list",
                 json!({"limit":32,"includeHidden":false,"cursor":cursor}),
             )?;
         } else {
+            self.models = std::mem::take(&mut self.loading);
+            self.snapshot = true;
             self.session = None;
         }
         Ok(())
