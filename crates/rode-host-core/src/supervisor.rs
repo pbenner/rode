@@ -85,6 +85,16 @@ pub fn serve() -> Result<()> {
     );
     let root = crate::files::expand_home(&spec.root).canonicalize()?;
     let python = crate::project::python_path(&root, &spec.python);
+    let refresh_home = if spec.argv[0] == crate::agent_catalog::MARKER {
+        spec.argv.remove(0);
+        ensure!(
+            spec.argv.len() >= 2,
+            "Missing Codex executable for model refresh"
+        );
+        Some(spec.argv.remove(0))
+    } else {
+        None
+    };
     if spec.native_debug || spec.argv[0] == "@rode/vault" {
         spec.argv = vec![
             std::env::current_exe()?.to_string_lossy().into_owned(),
@@ -109,14 +119,27 @@ pub fn serve() -> Result<()> {
         .to_string_lossy()
         .into_owned();
     }
+    if let Some(home) = refresh_home {
+        spec.argv.splice(
+            0..0,
+            [
+                std::env::current_exe()?.to_string_lossy().into_owned(),
+                crate::agent_catalog::FLAG.into(),
+                home,
+            ],
+        );
+    }
     let argv = spec.prefix.into_iter().chain(spec.argv).collect::<Vec<_>>();
     let mut command = crate::command::from_argv(&argv)?;
+    let mut environment: std::collections::BTreeMap<_, _> = std::env::vars().collect();
+    environment.extend(crate::project::environment_variables(
+        &python.to_string_lossy(),
+    ));
+    spec.environment.apply(&mut environment)?;
     command
         .current_dir(&root)
+        .envs(environment)
         .env("NO_COLOR", "1")
-        .envs(crate::project::environment_variables(
-            &python.to_string_lossy(),
-        ))
         .stdin(Stdio::piped());
     crate::command::new_session(&mut command);
     signals()?;

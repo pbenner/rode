@@ -87,6 +87,7 @@ fn main() -> eframe::Result {
         matches!(
             arg.as_str(),
             "--landlock-launch"
+                | "--codex-models-refresh"
                 | "--git-credential"
                 | "--agent-file-tool"
                 | "--agent-undo"

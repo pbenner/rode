@@ -37,6 +37,12 @@ pub unsafe fn helper_main() {
 /// Entry point shared by the standalone headless helper and the GUI binary's
 /// local fallback. No windowing code is linked into rode-sessiond.
 pub fn cli(args: &[String]) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|arg| arg == rode_host_core::agent_catalog::FLAG)
+    {
+        return rode_host_core::agent_catalog::launch(&args[1..]);
+    }
     if args == ["--agent-undo"] {
         return rode_host_core::agent_undo::serve();
     }

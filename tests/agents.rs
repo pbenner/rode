@@ -329,6 +329,16 @@ fn codex_models_and_reasoning_load_without_starting_a_conversation() {
 
 #[test]
 fn model_catalog_refresh_replaces_choices_without_creating_a_conversation() {
+    for (isolated, backend) in [
+        (false, sandbox::Backend::Bwrap),
+        (true, sandbox::Backend::Bwrap),
+        (true, sandbox::Backend::Landlock),
+    ] {
+        model_catalog_refresh_case(isolated, backend);
+    }
+}
+
+fn model_catalog_refresh_case(isolated: bool, backend: sandbox::Backend) {
     use std::sync::mpsc;
     fn finish(catalog: &mut rode::agent::controls::Catalog, wake: &mpsc::Receiver<()>) {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -341,7 +351,44 @@ fn model_catalog_refresh_replaces_choices_without_creating_a_conversation() {
         }
     }
     let (_temp, root, program) = fixture();
-    let launch = launch(&root, &program, Provider::Codex, false);
+    let mut launch = launch(&root, &program, Provider::Codex, false);
+    launch.plan = native_peer::prepare(
+        root.to_str().unwrap(),
+        &sandbox::Options {
+            enabled: isolated,
+            backend,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let home = root.join("codex-home");
+    fs::create_dir(&home).unwrap();
+    let decoy = root.join("decoy-codex-home");
+    fs::create_dir(&decoy).unwrap();
+    let decoy_cache = json!({"fetched_at":"2099-01-01T00:00:00Z", "models":[]}).to_string();
+    fs::write(decoy.join("models_cache.json"), &decoy_cache).unwrap();
+    let wrapper = root.join("codex-wrapper");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexport CODEX_HOME={}\nexec {} \"$@\"\n",
+            rode::ssh::quote(home.to_str().unwrap()),
+            rode::ssh::quote(program.to_str().unwrap())
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    launch.config.codex = wrapper.to_string_lossy().into();
+    launch
+        .plan
+        .environment
+        .variables
+        .insert("CODEX_HOME".into(), decoy.to_string_lossy().into());
+    fs::write(
+        root.join("history-fixture.json"),
+        json!({"model_cache":true}).to_string(),
+    )
+    .unwrap();
     let (tx, rx) = mpsc::channel();
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         let _ = tx.send(());
@@ -350,9 +397,24 @@ fn model_catalog_refresh_replaces_choices_without_creating_a_conversation() {
     finish(&mut catalog, &rx);
     assert!(catalog.has_snapshot());
     assert_eq!(catalog.models.len(), 2);
+    fs::write(
+        home.join("models_cache.json"),
+        json!({"fetched_at":"2099-01-01T00:00:00Z", "models":[
+            {"model":"fixture-fast"}, {"model":"fixture-deep"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
     fs::write(root.join("model-catalog.json"), json!([
         {"model":"new-model", "displayName":"New model", "supportedReasoningEfforts":[{"reasoningEffort":"new-effort"}]}
     ]).to_string()).unwrap();
+    let mut reread = rode::agent::controls::discover(launch.clone(), wake.clone());
+    finish(&mut reread, &rx);
+    assert!(reread.error.is_none(), "{:?}", reread.error);
+    assert_eq!(
+        reread.models[0].value.id, "fixture-fast",
+        "Reopening alone still uses the backend's fresh cache"
+    );
     catalog.refresh(wake.clone());
     assert!(catalog.busy() && catalog.has_snapshot());
     assert_eq!(
@@ -362,10 +424,33 @@ fn model_catalog_refresh_replaces_choices_without_creating_a_conversation() {
     );
     catalog.refresh(wake.clone()); // Duplicate clicks cannot start a second request.
     finish(&mut catalog, &rx);
-    assert!(catalog.error.is_none());
+    assert!(catalog.error.is_none(), "{:?}", catalog.error);
     assert_eq!(catalog.models.len(), 1);
     assert_eq!(catalog.models[0].value.id, "new-model");
     assert_eq!(catalog.models[0].efforts[0].id, "new-effort");
+    let cache = home.join("models_cache.json");
+    let cached = fs::read(&cache).unwrap();
+    fs::remove_file(&cache).unwrap();
+    let credentials = home.join("auth.json");
+    fs::write(&credentials, "keep credentials").unwrap();
+    std::os::unix::fs::symlink(&credentials, &cache).unwrap();
+    catalog.refresh(wake.clone());
+    finish(&mut catalog, &rx);
+    assert!(
+        catalog
+            .error
+            .as_ref()
+            .is_some_and(|error| error.contains("Cannot open Codex's model cache")),
+        "{:?}",
+        catalog.error
+    );
+    assert_eq!(catalog.models[0].value.id, "new-model");
+    assert_eq!(
+        fs::read_to_string(&credentials).unwrap(),
+        "keep credentials"
+    );
+    fs::remove_file(&cache).unwrap();
+    fs::write(&cache, cached).unwrap();
     fs::write(root.join("model-catalog-error"), "").unwrap();
     catalog.refresh(wake.clone());
     finish(&mut catalog, &rx);
@@ -387,13 +472,127 @@ fn model_catalog_refresh_replaces_choices_without_creating_a_conversation() {
             .iter()
             .filter(|call| call["method"] == "initialize")
             .count(),
-        4
+        5
     );
     assert!(calls.iter().all(|call| matches!(
         call["method"].as_str(),
         Some("initialize" | "initialized" | "model/list")
     )));
     assert!(catalog.matches(&launch.config));
+    assert_eq!(
+        fs::read_to_string(decoy.join("models_cache.json")).unwrap(),
+        decoy_cache,
+        "Refresh must use the backend's reported home, including wrapper overrides"
+    );
+}
+
+#[test]
+fn model_catalog_refresh_rejects_missing_or_relative_backend_homes() {
+    use std::sync::mpsc;
+    for home in [Value::Null, json!(""), json!("../another-home")] {
+        let (_temp, root, program) = fixture();
+        fs::write(
+            root.join("history-fixture.json"),
+            json!({"codex_home":home}).to_string(),
+        )
+        .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.send(());
+        });
+        let mut catalog = rode::agent::controls::discover(
+            launch(&root, &program, Provider::Codex, false),
+            wake.clone(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while catalog.busy() {
+            catalog.poll();
+            if catalog.busy() {
+                rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap();
+            }
+        }
+        assert!(catalog.error.is_none(), "{:?}", catalog.error);
+        assert_eq!(catalog.models.len(), 2);
+        catalog.refresh(wake);
+        assert!(!catalog.busy());
+        assert!(
+            catalog
+                .error
+                .as_ref()
+                .is_some_and(|error| error.contains("did not report its Codex home"))
+        );
+        assert_eq!(catalog.models.len(), 2);
+        assert_eq!(
+            log(&root)
+                .iter()
+                .filter(|call| call["method"] == "initialize")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn model_catalog_refresh_keeps_the_existing_choices_when_the_sandbox_denies_cache_writes() {
+    use std::sync::mpsc;
+    for backend in [sandbox::Backend::Bwrap, sandbox::Backend::Landlock] {
+        let (_temp, root, program) = fixture();
+        let home = root.parent().unwrap().join("codex-home");
+        fs::create_dir(&home).unwrap();
+        let cache = home.join("models_cache.json");
+        let cached = json!({"fetched_at":"2099-01-01T00:00:00Z", "models":[]}).to_string();
+        fs::write(&cache, &cached).unwrap();
+        let mut launch = launch(&root, &program, Provider::Codex, false);
+        launch.plan = native_peer::prepare(
+            root.to_str().unwrap(),
+            &sandbox::Options {
+                enabled: true,
+                backend,
+                read_only: vec![home.to_string_lossy().into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if !launch.plan.active {
+            native_peer::capabilities::skip(
+                match backend {
+                    sandbox::Backend::Bwrap => "bwrap",
+                    sandbox::Backend::Landlock => "landlock",
+                },
+                &launch.plan.reason,
+            );
+            continue;
+        }
+        launch
+            .plan
+            .environment
+            .variables
+            .insert("CODEX_HOME".into(), home.to_string_lossy().into());
+        let (tx, rx) = mpsc::channel();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.send(());
+        });
+        let mut catalog = rode::agent::controls::discover(launch, wake.clone());
+        let finish = |catalog: &mut rode::agent::controls::Catalog| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while catalog.busy() {
+                catalog.poll();
+                if catalog.busy() {
+                    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .expect("No progress from model discovery");
+                }
+            }
+        };
+        finish(&mut catalog);
+        assert!(catalog.error.is_none(), "{:?}", catalog.error);
+        assert_eq!(catalog.models.len(), 2);
+        catalog.refresh(wake);
+        finish(&mut catalog);
+        assert!(catalog.error.is_some(), "Cache refresh escaped {backend:?}");
+        assert_eq!(catalog.models.len(), 2);
+        assert_eq!(fs::read_to_string(&cache).unwrap(), cached);
+    }
 }
 
 #[test]

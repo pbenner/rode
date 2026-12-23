@@ -306,6 +306,16 @@ fn run_session(
     }
     let mut argv = launch.argv.clone();
     let mut launch = launch;
+    let refresh_home = if argv[0] == rode_host_core::agent_catalog::MARKER {
+        argv.remove(0);
+        ensure!(
+            argv.len() >= 2,
+            "Missing Codex executable for model refresh"
+        );
+        Some(argv.remove(0))
+    } else {
+        None
+    };
     if let Some(runtime) = crate::bundled::Kind::from_marker(&argv[0]) {
         let (program, prefix) = crate::bundled::prepare(
             runtime,
@@ -318,6 +328,10 @@ fn run_session(
     }
     let mut helper_binary = None;
     let (mut command, bootstrap) = if let Some(remote) = &launch.remote {
+        if let Some(home) = refresh_home {
+            argv.insert(0, home);
+            argv.insert(0, rode_host_core::agent_catalog::MARKER.into());
+        }
         ensure!(
             remote.connected(),
             "SSH is offline. Reconnect before starting an process."
@@ -369,7 +383,14 @@ fn run_session(
         let host = rode_host_core::command::sandbox_host_path(&program, &launch.plan.prefix);
         let _ = executable.set([program, host]);
         let prefix = launch.plan.execution_prefix(&launch.python)?;
-        let mut command = if !prefix.is_empty() {
+        let mut command = if let Some(home) = refresh_home {
+            let (mut command, helper) = launch
+                .plan
+                .coordinator_command(rode_host_core::agent_catalog::FLAG)?;
+            helper_binary = helper;
+            command.arg(home).args(&argv);
+            command
+        } else if !prefix.is_empty() {
             let mut command = rode_host_core::command::from_argv(&prefix)?;
             command.args(&argv);
             command
@@ -379,9 +400,10 @@ fn run_session(
             command
         };
         let python = project::python_path(&root, &launch.python);
-        command
-            .current_dir(&root)
-            .envs(project::environment_variables(&python.to_string_lossy()));
+        let mut environment: std::collections::BTreeMap<_, _> = std::env::vars().collect();
+        environment.extend(project::environment_variables(&python.to_string_lossy()));
+        launch.plan.environment.apply(&mut environment)?;
+        command.current_dir(&root).envs(environment);
         (command, None)
     };
     new_session(&mut command);

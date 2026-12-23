@@ -485,6 +485,9 @@ pub(super) fn agent_roundtrip(remote: &Remote, plan: &rode::sandbox::Plan) {
             remote: Some(remote.clone()),
             python: "auto".into(),
         };
+        if provider == Provider::Codex {
+            model_catalog_refresh_roundtrip(&launch);
+        }
         let mut chat = Chat::default();
         chat.submit(launch.clone(), "remote".into(), Arc::new(|| {}))
             .unwrap();
@@ -681,6 +684,97 @@ pub(super) fn agent_roundtrip(remote: &Remote, plan: &rode::sandbox::Plan) {
                 .is_ok()
         );
     }
+}
+
+fn model_catalog_refresh_roundtrip(launch: &rode::agent::Launch) {
+    use serde_json::json;
+    use std::{
+        fs,
+        path::Path,
+        sync::{Arc, mpsc},
+    };
+    let root = Path::new(&launch.plan.root);
+    let home = root.join("codex-home");
+    fs::create_dir(&home).unwrap();
+    fs::write(
+        root.join("history-fixture.json"),
+        json!({"model_cache":true}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("model-catalog.json"),
+        json!([{"model":"fresh-model"}]).to_string(),
+    )
+    .unwrap();
+    for backend in [
+        None,
+        Some(rode::sandbox::Backend::Bwrap),
+        Some(rode::sandbox::Backend::Landlock),
+    ] {
+        let mut launch = launch.clone();
+        if let Some(backend) = backend {
+            launch.plan = launch
+                .remote
+                .as_ref()
+                .unwrap()
+                .request(&Request::Prepare {
+                    path: root.to_string_lossy().into(),
+                    sandbox: rode::sandbox::Options {
+                        enabled: true,
+                        backend,
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .project
+                .unwrap();
+            if !launch.plan.active {
+                capabilities::skip(
+                    match backend {
+                        rode::sandbox::Backend::Bwrap => "bwrap",
+                        rode::sandbox::Backend::Landlock => "landlock",
+                    },
+                    &launch.plan.reason,
+                );
+                continue;
+            }
+        }
+        launch
+            .plan
+            .environment
+            .variables
+            .insert("CODEX_HOME".into(), home.to_string_lossy().into());
+        fs::write(
+            home.join("models_cache.json"),
+            json!({"fetched_at":"2099-01-01T00:00:00Z", "models":[{"model":"cached-model"}]})
+                .to_string(),
+        )
+        .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.send(());
+        });
+        let finish = |catalog: &mut rode::agent::controls::Catalog| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while catalog.busy() {
+                catalog.poll();
+                if catalog.busy() {
+                    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .expect("No progress from remote model discovery");
+                }
+            }
+            assert!(catalog.error.is_none(), "{:?}", catalog.error);
+        };
+        let mut catalog = rode::agent::controls::discover(launch, wake.clone());
+        finish(&mut catalog);
+        assert_eq!(catalog.models[0].value.id, "cached-model");
+        catalog.refresh(wake);
+        finish(&mut catalog);
+        assert_eq!(catalog.models[0].value.id, "fresh-model");
+    }
+    fs::remove_file(root.join("history-fixture.json")).unwrap();
+    fs::remove_file(root.join("model-catalog.json")).unwrap();
+    fs::remove_dir_all(&home).unwrap();
 }
 
 pub(super) fn wait_agent(

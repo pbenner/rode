@@ -24,12 +24,22 @@ pub struct Catalog {
     pages: ModelPages,
     loading: Vec<Model>,
     snapshot: bool,
+    diagnostics: String,
+    home: Option<String>,
 }
 
 impl Catalog {
     /// Initialize a metadata-only connection on the selected host and sandbox.
     /// Never creates, resumes or submits a conversation.
     pub fn open(launch: Launch, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self::open_inner(launch, None, wake)
+    }
+
+    fn open_inner(
+        launch: Launch,
+        refresh_home: Option<&str>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
         let controller_offline = launch
             .plan
             .controller_network_disabled(launch.config.network);
@@ -40,7 +50,7 @@ impl Catalog {
                 "Only Codex advertises this model catalog"
             );
             launch.config.arguments(false)?;
-            Session::history(launch.clone(), wake)
+            Session::catalog(launch.clone(), refresh_home, wake)
         })();
         let (session, error) = match result {
             Ok(session) => (Some(session), None),
@@ -62,6 +72,8 @@ impl Catalog {
             pages: ModelPages::default(),
             loading: vec![],
             snapshot: false,
+            diagnostics: String::new(),
+            home: refresh_home.map(str::to_owned),
         }
     }
 
@@ -81,9 +93,14 @@ impl Catalog {
         if self.busy() {
             return;
         }
+        if self.snapshot && self.home.is_none() {
+            self.error = Some("This agent did not report its Codex home directory. Update the Codex executable to refresh its model cache.".into());
+            return;
+        }
+        let home = self.home.clone();
         let models = std::mem::take(&mut self.models);
         let snapshot = self.snapshot;
-        *self = Self::open(self.launch.clone(), wake);
+        *self = Self::open_inner(self.launch.clone(), home.as_deref(), wake);
         self.models = models;
         self.snapshot = snapshot;
     }
@@ -111,10 +128,19 @@ impl Catalog {
                     )
                 }
                 Event::Message(value) => self.receive(value),
-                Event::Stderr(_) => Ok(()),
+                Event::Stderr(message) => {
+                    self.diagnostics =
+                        crate::protocol::clip(&format!("{}\n{message}", self.diagnostics), 2048);
+                    Ok(())
+                }
                 Event::Error(error) => Err(anyhow::anyhow!(error)),
                 Event::Exited(code) => Err(anyhow::anyhow!(
-                    "Model discovery exited before completing ({code:?})"
+                    "Model discovery exited before completing ({code:?}){}",
+                    if self.diagnostics.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n{}", self.diagnostics.trim())
+                    }
                 )),
             };
             if let Err(error) = result {
@@ -168,6 +194,14 @@ impl Catalog {
             );
         }
         if !self.initialized {
+            self.home = value["result"]["codexHome"]
+                .as_str()
+                .filter(|home| {
+                    home.len() <= 4096
+                        && !home.contains('\0')
+                        && std::path::Path::new(home).is_absolute()
+                })
+                .map(str::to_owned);
             self.initialized = true;
             self.session
                 .as_ref()

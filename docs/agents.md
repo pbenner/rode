@@ -56,11 +56,12 @@ the newest restores your draft.
 host/project; the current chat shows the host's acknowledged choices.
 
 Codex's Model menu groups advertised models and reasoning efforts in matching
-submenus. The Model submenu also accepts a custom ID. **Refresh models**
-queries the agent again without changing the conversation or current selection.
-Previous choices stay available while loading and after a failed refresh. The
-list reflects what the installed agent advertises; some agents need an update
-before they can advertise newly released models. Model-server
+submenus. The Model submenu also accepts a custom ID. **Refresh models** expires
+Codex's cached list on this host and asks for updated choices. It preserves your
+conversation, selection, credentials and settings. The existing sandbox must
+allow updating the cache; previous choices remain available if refresh fails.
+The list reflects what the installed agent advertises; an older Codex may need
+an update before it can advertise newly released models. Model-server
 connections use the model ID served by the selected endpoint. Claude and other
 ACP agents supply their own available controls. A listed model does not guarantee
 account access to it.

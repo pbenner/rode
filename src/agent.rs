@@ -148,12 +148,35 @@ impl rode_agent_core::Factory for HostFactory {
         history: bool,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Result<rode_agent_core::Session> {
+        self.open(launch, history, None, wake)
+    }
+
+    fn catalog(
+        &self,
+        launch: &rode_agent_core::Launch,
+        refresh_home: Option<&str>,
+        wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<rode_agent_core::Session> {
+        self.open(launch, true, refresh_home, wake)
+    }
+}
+
+impl HostFactory {
+    fn open(
+        &self,
+        launch: &rode_agent_core::Launch,
+        history: bool,
+        refresh_home: Option<&str>,
+        wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<rode_agent_core::Session> {
         let mut host = self.launch.clone();
         host.config = launch.config.clone();
         if host.config.native_tools() {
             host.plan.environment.mise = false;
         }
-        let session = if history {
+        let session = if let Some(home) = refresh_home {
+            Session::refresh_catalog(host, home, wake)?
+        } else if history {
             Session::history(host, wake)?
         } else {
             Session::start(host, wake)?
@@ -199,6 +222,16 @@ impl Session {
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self> {
         let argv = launch.config.arguments(false)?;
+        Self::with_arguments(launch, argv, wake)
+    }
+    fn refresh_catalog(
+        launch: Launch,
+        home: &str,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self> {
+        let mut argv = launch.config.arguments(false)?;
+        argv.insert(0, home.into());
+        argv.insert(0, rode_host_core::agent_catalog::MARKER.into());
         Self::with_arguments(launch, argv, wake)
     }
     /// Start the shared supervised process transport using captured arguments.

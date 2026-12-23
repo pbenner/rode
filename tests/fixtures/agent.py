@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 root = Path.cwd()
@@ -234,7 +235,17 @@ try:
                     },
                 }
                 if acp
-                else {"userAgent": "fixture"},
+                else {
+                    "userAgent": "fixture",
+                    "codexHome": history_options().get(
+                        "codex_home",
+                        str(
+                            Path(
+                                os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))
+                            ).resolve()
+                        ),
+                    ),
+                },
             )
         elif method in ("thread/start", "session/new"):
             assert params["cwd"] == str(root), params
@@ -482,10 +493,29 @@ try:
                 )
                 continue
             if (root / "model-catalog.json").exists():
+                models = json.loads((root / "model-catalog.json").read_text())
+                if history_options().get("model_cache"):
+                    cache = (
+                        Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+                        / "models_cache.json"
+                    )
+                    cached = json.loads(cache.read_text()) if cache.exists() else {}
+                    fetched = cached.get("fetched_at")
+                    if (
+                        fetched
+                        and time.time()
+                        - datetime.fromisoformat(fetched.replace("Z", "+00:00")).timestamp()
+                        < 300
+                    ):
+                        models = cached["models"]
+                    else:
+                        cache.write_text(
+                            json.dumps({"fetched_at": "2099-01-01T00:00:00Z", "models": models})
+                        )
                 response(
                     request,
                     {
-                        "data": json.loads((root / "model-catalog.json").read_text()),
+                        "data": models,
                         "nextCursor": None,
                     },
                 )

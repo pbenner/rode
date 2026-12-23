@@ -544,6 +544,22 @@ pub trait Factory: Send + Sync {
         history: bool,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Session>;
+
+    /// Open model discovery, expiring only provider metadata on an explicit refresh.
+    /// `refresh_home` is the home directory reported by the initialized backend.
+    /// Adapters must perform expiration on the captured host, inside its policy.
+    fn catalog(
+        &self,
+        launch: &Launch,
+        refresh_home: Option<&str>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Session> {
+        ensure!(
+            refresh_home.is_none(),
+            "This host transport does not support refreshing the model cache"
+        );
+        self.start(launch, true, wake)
+    }
 }
 /// Owned process connection shared by chat and history restoration.
 pub struct Session(Box<dyn Transport>);
@@ -561,6 +577,15 @@ impl Session {
     pub fn history(launch: Launch, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
         launch.plan.controller_prefix(launch.config.network)?;
         launch.factory.start(&launch, true, wake)
+    }
+    /// Open metadata discovery with optional host-local model-cache expiration.
+    pub fn catalog(
+        launch: Launch,
+        refresh_home: Option<&str>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self> {
+        launch.plan.controller_prefix(launch.config.network)?;
+        launch.factory.catalog(&launch, refresh_home, wake)
     }
     /// Queue one bounded JSON-RPC message.
     pub fn send(&self, message: &Value) -> Result<()> {
