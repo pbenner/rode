@@ -606,7 +606,8 @@ def protected_saves(ui, source, label):
     key("s", ("Control_L",))
     ui.notice(
         "Save conflict: this file changed on disk. Your edits are still open; "
-        "use Save As to keep a separate copy, or close and reopen to load the disk version."
+        "use Save As to keep a separate copy, or close and reopen to load the disk version.",
+        first_line=True,
     )
     assert json.loads(source.read_text()) == external, (
         "Notebook save conflict overwrote external data"

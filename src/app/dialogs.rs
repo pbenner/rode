@@ -371,6 +371,12 @@ impl EditorApp {
                             let dismiss = icons::small(ui, Icon::Close, "Dismiss notification");
                             ui_probe::button(ui, "notice-dismiss", &dismiss);
                             ui_probe::value(ui, "notice-value", &dismiss, &text);
+                            ui_probe::value(
+                                ui,
+                                "notice-first-line",
+                                &dismiss,
+                                text.lines().next().unwrap_or_default(),
+                            );
                             if dismiss.clicked() {
                                 self.notice = None;
                             }

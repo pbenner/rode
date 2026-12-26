@@ -924,6 +924,31 @@ class ButtonReadinessTests(unittest.TestCase):
         self.move = patch("ui_harness.move_pointer").start()
         self.addCleanup(patch.stopall)
 
+    def test_notice_first_line_accepts_context_but_exact_matching_and_wrong_errors_stay_strict(
+        self,
+    ):
+        summary = "Save conflict: this file changed on disk."
+        full = summary + '\nSave file "/different/project/notebook.ipynb" on SSH test-host.'
+        template = self.state["buttons"][0]
+        self.state["buttons"] = [
+            dict(template, name=name + ":" + hashlib.sha256(value.encode()).hexdigest())
+            for name, value in [("notice-value", full), ("notice-first-line", summary)]
+        ]
+        self.read.return_value = json.dumps(self.state)
+        ui = NativeUI(0x123, self.process, "notice.log", "state")
+        ui.notice(full)
+        ui.notice(summary, first_line=True)
+        with (
+            feedback_timeout(),
+            self.assertRaisesRegex(AssertionError, "notice-value:.*notice.log"),
+        ):
+            ui.notice(summary)
+        with (
+            feedback_timeout(),
+            self.assertRaisesRegex(AssertionError, "notice-first-line:.*notice.log"),
+        ):
+            ui.notice("A different save error", first_line=True)
+
     def wait(self):
         return wait_for_button(0x123, self.process, "startup.log", "widgets.json", "Install Codex")
 

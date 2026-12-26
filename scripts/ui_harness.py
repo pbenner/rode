@@ -759,9 +759,9 @@ class NativeUI:
         if focused:
             self.control("source-editor", focused=True)
 
-    def notice(self, value):
-        digest = hashlib.sha256(value.encode()).hexdigest()
-        self.control("notice-value:" + digest)
+    def notice(self, value, *, first_line=False):
+        """Match the complete notice, or its exact first line when diagnostics follow."""
+        self.value("notice-first-line" if first_line else "notice-value", value)
 
     def value(self, name, value, **guards):
         return self.control(name + ":" + hashlib.sha256(str(value).encode()).hexdigest(), **guards)

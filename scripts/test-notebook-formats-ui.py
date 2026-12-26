@@ -159,7 +159,8 @@ def run():
             )
             key("s", ("Control_L",))
             ui.notice(
-                "The notebook's format extension is unavailable or the destination format does not match. Enable it, or Save As .ipynb."
+                "The notebook's format extension is unavailable or the destination format does not match. Enable it, or Save As .ipynb.",
+                first_line=True,
             )
             assert source.read_text() == original, "Disabled codec overwrote source"
             ui.dismiss_notice()
