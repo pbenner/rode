@@ -12,6 +12,113 @@ fn profile_event(index: usize) -> ProfileEvent {
 }
 
 #[test]
+fn file_errors_identify_the_captured_host_and_keep_payloads_private() {
+    let mut workspace = crate::app::tests::remote_workspace();
+    workspace.remote.as_mut().unwrap().profile.port = "2202".into();
+    let remote = execution::Target::capture(Some(&workspace), execution::Scope::Project);
+    let local = execution::Target::capture(Some(&workspace), execution::Scope::Local);
+    // Both targets must retain their original location after SSH is closed.
+    drop(workspace);
+    let request = Request::List {
+        path: "/scratch/researcher/project".into(),
+    };
+    let error = anyhow::anyhow!("Required key not available (os error 126)");
+    let message = file_failure(&remote, &request, &error);
+    assert!(message.starts_with(&error.to_string()));
+    assert!(message.contains("List directory \"/scratch/researcher/project\""));
+    assert!(message.contains("SSH researcher@test-host (port 2202)"));
+    let message = file_failure(&local, &request, &error);
+    assert!(message.contains("on this computer"));
+    assert!(!message.contains("test-host"));
+
+    for request in [
+        Request::Write {
+            path: "/project/private.txt".into(),
+            text: "private source snapshot".into(),
+            expected: Some("private revision".into()),
+        },
+        Request::WriteBinary {
+            path: "/project/private.txt".into(),
+            data: "private binary snapshot".into(),
+            expected: Some("private revision".into()),
+        },
+    ] {
+        let error = anyhow::anyhow!("Save conflict: the destination changed");
+        let message = file_failure(&remote, &request, &error);
+        assert!(message.starts_with("Save conflict:"));
+        assert!(message.contains("Save file \"/project/private.txt\""));
+        for secret in [
+            "private source snapshot",
+            "private binary snapshot",
+            "private revision",
+        ] {
+            assert!(!message.contains(secret));
+        }
+    }
+}
+
+#[test]
+fn failed_file_browsing_reports_its_location_through_the_worker_and_notice() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("regular.txt");
+    std::fs::write(&file, "contents").unwrap();
+    for listing in [false, true] {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = EditorApp::new(&cc, Startup::default());
+        let path = if listing { &file } else { temp.path() }
+            .to_string_lossy()
+            .into_owned();
+        if listing {
+            app.list(path.clone(), &ctx); // Listing a regular file must fail.
+        } else {
+            app.open_file_in(path.clone(), egui::ViewportId::ROOT, &ctx);
+        }
+        let Message::Workspace(event) = app
+            .workers
+            .receive_timeout(Duration::from_secs(10))
+            .unwrap()
+        else {
+            panic!("Missing file completion");
+        };
+        app.workspace_event(*event, &ctx);
+        let (notice, error, _) = app.notice.as_ref().unwrap();
+        assert!(*error);
+        assert!(notice.contains(&path));
+        assert!(notice.contains("on this computer"));
+        assert!(notice.contains(if listing {
+            "List directory"
+        } else {
+            "Open file"
+        }));
+        assert!(!app.documents.has_pending_opens());
+        assert!(!app.explorer_state.loading.contains(&path));
+    }
+}
+
+#[test]
+fn a_late_file_error_cannot_replace_the_disconnect_notice() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = EditorApp::new(&cc, Startup::default());
+    app.workspace
+        .set_fixture(Some(crate::app::tests::remote_workspace()));
+    let replies = app.workers.workspace(&ctx);
+    app.ssh_failed("SSH connection ended".into(), &ctx);
+    let notice = app.notice.as_ref().unwrap().0.clone();
+    replies
+        .send(WorkspaceEvent::Done {
+            job: Job::List("/scratch/researcher/project".into(), 0),
+            result: Box::new(Err("Required key not available (os error 126)".into())),
+        })
+        .unwrap();
+    app.poll(&ctx);
+    assert!(app.workspace.is_none());
+    assert_eq!(app.notice.as_ref().unwrap().0, notice);
+    assert!(notice.contains("SSH connection ended"));
+}
+
+#[test]
 fn worker_flood_yields_to_close_and_delivers_every_batch_in_order() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());

@@ -20,6 +20,47 @@ mod tests;
 pub(super) use events::{Job, WorkspaceEvent};
 pub(super) use inbox::{ExportGuard, Inbox, Message, ProfileSender, WorkspaceSender};
 
+/// Keep the original error prefix (including save conflicts), then identify the
+/// captured file operation. Never format request contents or consult a later host.
+fn file_failure(target: &execution::Target, request: &Request, error: &anyhow::Error) -> String {
+    let operation = match request {
+        Request::List { path } => format!("List directory {path:?}"),
+        Request::Read { path }
+        | Request::ReadAuto { path }
+        | Request::ReadHex { path }
+        | Request::ReadImage { path }
+        | Request::ReadBinary { path }
+        | Request::ReadAttachment { path } => format!("Open file {path:?}"),
+        Request::Write { path, .. } | Request::WriteBinary { path, .. } => {
+            format!("Save file {path:?}")
+        }
+        Request::Prepare { path, .. } => format!("Open project {path:?}"),
+        Request::Mutate { mutation } => match mutation {
+            files::Mutation::CreateDirectory { path } => format!("Create directory {path:?}"),
+            files::Mutation::Rename { path, destination } => {
+                format!("Move {path:?} to {destination:?}")
+            }
+            files::Mutation::Copy { path, destination } => {
+                format!("Copy {path:?} to {destination:?}")
+            }
+            files::Mutation::Remove { path } => format!("Remove {path:?}"),
+        },
+        Request::Tool { .. } => "Run project operation".into(),
+    };
+    let host = target.remote().map_or_else(
+        || "this computer".into(),
+        |remote| {
+            let endpoint = remote.profile.endpoint();
+            if remote.profile.port.is_empty() {
+                format!("SSH {endpoint}")
+            } else {
+                format!("SSH {endpoint} (port {})", remote.profile.port)
+            }
+        },
+    );
+    format!("{error:#}\n{operation} on {host}.")
+}
+
 /// Resolve a local startup file to its parent before restoring that folder's
 /// saved policy. Run on the dispatch worker; project pickers and SSH requests
 /// keep directory-only semantics. A file whose inferred project would expose
@@ -398,7 +439,7 @@ impl EditorApp {
                     }
                     Ok(response)
                 })
-                .map_err(|e| format!("{e:#}"));
+                .map_err(|error| file_failure(&work.target, &request, &error));
             if let (Request::Write { text, .. }, Job::Save { text: snapshot, .. }) =
                 (&mut request, &mut job)
             {
