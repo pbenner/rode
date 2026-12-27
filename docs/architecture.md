@@ -7,8 +7,9 @@ use versioned executable protocols.
 
 This guide explains the main boundaries and the reasons for them. Use
 [Development](development.md) to get started and the [validation reference](validation.md)
-when testing a particular subsystem. Detailed API and lifecycle contracts live in
-the owning modules' Rust documentation.
+when testing a particular subsystem. The [behavior baseline](behavior.md) links
+user-visible contracts to their regression evidence. Detailed API and lifecycle
+contracts live in the owning modules' Rust documentation.
 
 ## Components
 

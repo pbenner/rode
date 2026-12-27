@@ -21,6 +21,10 @@ def on_page_markdown(markdown, **_kwargs):
     # Source links work on GitHub; generated references use their site URLs.
     """Rewrite repository-relative references to the matching generated documentation-site locations."""
     for source, destination in {
+        "../.specify/memory/constitution.md": "principles.md",
+        "../../docs/behavior.md": "behavior.md",
+        "../../docs/architecture.md": "architecture.md",
+        "../../docs/validation.md": "validation.md",
         "../themes/README.md": "theme-format.md",
         "../themes/syntax/README.md": "synthwave84-source.md",
         "syntax/README.md": "synthwave84-source.md",
@@ -43,7 +47,14 @@ def on_page_markdown(markdown, **_kwargs):
 
 
 def on_files(files, config):
-    """Export canonical theme definitions, image assets and example notebooks into the MkDocs file set."""
+    """Publish canonical principles, theme definitions, images and example notebooks."""
+    files.append(
+        File.generated(
+            config,
+            "principles.md",
+            content=(ROOT / ".specify/memory/constitution.md").read_text(),
+        )
+    )
     files.append(
         File.generated(config, "theme-format.md", content=(ROOT / "themes/README.md").read_text())
     )

@@ -25,8 +25,8 @@ Launch without a path to prepare the current working directory in Normal mode an
 
 [Get started](getting-started.md) · [Connect over SSH](remote.md) · [Keyboard shortcuts](editing.md)
 
-Linux is the validated desktop platform. Remote file access uses the native helper over the embedded Rust SSH client by default; OpenSSH is an optional compatibility backend. Text/hex and image/PDF source files have no fixed byte-size ceiling and are loaded into available memory; raster decoding remains bounded by pixel allocations; general language servers and crash recovery are outside the current feature set.
+Linux is the validated desktop platform. Remote file access uses the native helper over the embedded Rust SSH client by default; OpenSSH is an optional compatibility backend. Text/hex and image/PDF source files have no fixed byte-size ceiling and are loaded into available memory; raster decoding remains bounded by pixel allocations. Unsaved drafts have [crash recovery](configuration.md#crash-recovery); general language servers are outside the current feature set.
 
-For interactive GPU work, use [Slurm beside Persist](slurm.md) to request resources, follow pending/active status and open an allocated shell; persist/reattach it or explicitly release the job.
+For interactive GPU work, use [Slurm in Project tools](slurm.md) to request resources and follow pending/active status. Select a running allocation in a terminal, notebook, debugger or model server; each workload has its own persistence setting.
 
 Use [Extensions](extensions.md) to manage bundled features and install project-host tool adapters. [Hex and binary analysis](binary.md) provides byte editing, object metadata and native x86 disassembly.

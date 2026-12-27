@@ -49,6 +49,19 @@ reset. With the divider focused, **Up/Down** resizes and **Home** resets it. At 
 start of the input (**Ctrl+Home**), **Up/Down** recalls earlier prompts; Down past
 the newest restores your draft.
 
+## Skills and commands
+
+Use **Skills…** beside **Attach…** to search the selected agent's skills and
+commands. Selecting an entry, or pressing **Enter** in the search field, inserts
+its invocation into your draft; add arguments and send when ready. Typing a
+standalone **$** in Codex or **/** in an ACP chat opens the same picker.
+
+Codex can list skills before the first message; **Refresh** reloads them from the
+project host. Claude Code and other ACP agents advertise commands after a
+conversation starts and update that list automatically. Scope and source paths
+appear when the backend supplies them. Skills must be installed and accessible
+where the agent runs, including inside the project's sandbox.
+
 ## Model and access controls
 
 **Model** and **Access** / **Permissions** sit in the Send toolbar, left of

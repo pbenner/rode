@@ -1285,6 +1285,11 @@ fn restored_prompt_recall_survives_native_deltas_and_reattachment() {
             r#"{"replay_tools":80}"#,
         )
         .unwrap();
+        fs::write(
+            fixture.root.join("commands-catalog.json"),
+            r#"[{"name":"speckit-clarify","description":"Clarify the active feature"}]"#,
+        )
+        .unwrap();
         let info = fixture.create_agent(provider, true, None, vec![]);
         let mut view = fixture.attach(&info);
         view.until(|s| s.history.as_ref().is_some_and(|h| !h.busy && h.can_resume));
@@ -1292,6 +1297,12 @@ fn restored_prompt_recall_survives_native_deltas_and_reattachment() {
             id: "saved-1".into(),
         });
         let restored = view.until(|s| s.history.is_none() && s.chat.connected);
+        if provider.is_acp() {
+            assert_eq!(
+                restored.chat.skills.as_ref().unwrap().entries[0].invocation,
+                "/speckit-clarify"
+            );
+        }
         assert!(
             !restored
                 .chat
@@ -1305,6 +1316,7 @@ fn restored_prompt_recall_survives_native_deltas_and_reattachment() {
         );
         let mut delta = restored.clone();
         delta.chat.input_history = None;
+        delta.chat.skills = None;
         delta.chat.messages.clear();
         let order = restored
             .chat
@@ -1319,6 +1331,7 @@ fn restored_prompt_recall_survives_native_deltas_and_reattachment() {
         .apply(Some(&restored))
         .unwrap();
         assert_eq!(assembled.chat.input_history, restored.chat.input_history);
+        assert_eq!(assembled.chat.skills, restored.chat.skills);
         let mut incomplete = restored.clone();
         incomplete.chat.input_history = None;
         let order = incomplete
@@ -1341,6 +1354,7 @@ fn restored_prompt_recall_survives_native_deltas_and_reattachment() {
             config: Box::new(restored.chat.config),
         });
         let done = view.until(|s| s.chat.completed == 1 && !s.chat.busy);
+        assert_eq!(done.chat.skills, restored.chat.skills);
         assert_eq!(
             done.chat.input_history.as_ref().unwrap(),
             &["Earlier question 1", "Earlier question 2", "new follow-up"]
@@ -1355,6 +1369,7 @@ fn restored_prompt_recall_survives_native_deltas_and_reattachment() {
         let mut reattached = fixture.attach(&info);
         let ready = reattached.until(|s| s.chat.connected && !s.chat.busy);
         assert_eq!(ready.chat.input_history, done.chat.input_history);
+        assert_eq!(ready.chat.skills, done.chat.skills);
         reattached.send(Action::End);
         reattached.until(|s| !s.info.alive);
     }

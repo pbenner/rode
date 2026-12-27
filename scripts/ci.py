@@ -168,6 +168,7 @@ SUITES = {
     ],
     "agents": [
         ui("agent"),
+        ui("agent-skills"),
         ui("agent-auth"),
         ui("agent-account"),
         ui("agent-markdown"),
@@ -225,6 +226,7 @@ SUITES = {
         ),
     ],
     "remote-smoke": [
+        ui("agent-skills", RODE_AGENT_SKILLS_UI_REMOTE="1"),
         ui("monitor-slurm", RODE_MONITOR_UI_REMOTE="1"),
         ui("agent-visualizations", RODE_AGENT_VISUALIZATIONS_REMOTE="1"),
         ui("agent-images", RODE_AGENT_IMAGES_REMOTE="1"),

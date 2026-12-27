@@ -91,6 +91,7 @@ impl Store {
             let mut revision = u64::MAX;
             let mut previous = HashMap::<String, rode_agent_core::protocol::Message>::new();
             let mut previous_input_history = None;
+            let mut previous_skills = None;
             loop {
                 let shared = writing.shared.lock().unwrap();
                 let shared = writing
@@ -133,6 +134,11 @@ impl Store {
                     state.chat.input_history = None;
                 } else {
                     previous_input_history = state.chat.input_history.clone();
+                }
+                if state.chat.skills == previous_skills {
+                    state.chat.skills = None;
+                } else {
+                    previous_skills = state.chat.skills.clone();
                 }
                 if send_json(
                     &mut writer,

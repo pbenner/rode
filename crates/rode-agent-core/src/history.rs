@@ -85,6 +85,7 @@ pub struct Restored {
     pub(crate) messages: VecDeque<Message>,
     pub(crate) input_history: super::input_history::History,
     pub(crate) controls: Vec<controls::Control>,
+    pub(crate) skills: crate::skills::List,
     pub(crate) attachment_limits: super::attachment::Advertised,
     pub(crate) account: crate::account::Status,
     pub(crate) auth_status_supported: bool,
@@ -136,6 +137,7 @@ pub struct Browser {
     replay: VecDeque<Message>,
     input_history: super::input_history::History,
     replay_controls: Vec<controls::Control>,
+    replay_skills: crate::skills::List,
     attachment_limits: super::attachment::Advertised,
     account: crate::account::Status,
     auth_status_supported: bool,
@@ -191,6 +193,7 @@ impl Browser {
             replay: VecDeque::new(),
             input_history: Default::default(),
             replay_controls: vec![],
+            replay_skills: Default::default(),
             attachment_limits: Default::default(),
             account: Default::default(),
             auth_status_supported: false,
@@ -261,6 +264,7 @@ impl Browser {
         self.replay.clear();
         self.input_history = Default::default();
         self.replay_controls.clear();
+        self.replay_skills = Default::default();
         self.replay_serial = 0;
         self.limited = false;
         self.cursors.clear();
@@ -421,6 +425,10 @@ impl Browser {
                 let update = &value["params"]["update"];
                 if update["sessionUpdate"] == "config_option_update" {
                     self.replay_controls = controls::acp(update);
+                } else if update["sessionUpdate"] == "available_commands_update" {
+                    if let Some(skills) = crate::skills::List::acp(update) {
+                        self.replay_skills = skills;
+                    }
                 } else {
                     self.limited |= acp_message(&mut self.replay, update, &mut self.replay_serial);
                     if update["sessionUpdate"] == "user_message_chunk"
@@ -713,6 +721,7 @@ impl Browser {
             messages: std::mem::take(&mut self.replay),
             input_history: std::mem::take(&mut self.input_history),
             controls,
+            skills: std::mem::take(&mut self.replay_skills),
             attachment_limits: self.attachment_limits,
             account: self.account,
             auth_status_supported: self.auth_status_supported,

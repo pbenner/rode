@@ -19,6 +19,7 @@ pub mod prompt_history;
 pub mod protocol;
 pub mod queue;
 pub mod service;
+pub mod skills;
 #[cfg(test)]
 mod tests;
 pub mod undo;

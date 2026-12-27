@@ -46,6 +46,7 @@ impl Layout {
             Some(if queued { "Queue" } else { "Send" }),
             active,
             Some("Attach…"),
+            Some("Skills…"),
         ]
         .into_iter()
         .flatten()

@@ -7,7 +7,8 @@ remote projects. RODE does not copy desktop credentials to remote machines.
 Codex and Claude Code both default to **auto**. When the selected executable is
 missing, Chat shows a centred **Install Codex** or **Install Claude Code** button,
 with progress, Cancel and retry in the same place. Opening Chat never downloads
-software or starts an agent. Settings still accept custom executable paths.
+software or starts a conversation. Account/model metadata checks can start a
+short-lived backend process. Settings still accept custom executable paths.
 Clicking Install selects automatic discovery for that provider.
 
 Installation and authentication are separate. Once the executable is available,

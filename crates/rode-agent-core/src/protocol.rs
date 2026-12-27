@@ -215,6 +215,9 @@ pub struct Chat {
     pub models: Vec<controls::Model>,
     /// Capability-driven ACP controls and their acknowledged backend values.
     pub controls: Vec<controls::Control>,
+    /// Session-advertised ACP skills and commands, retained across view attachment.
+    pub skills: crate::skills::List,
+    pending_skills: HashMap<String, crate::skills::List>,
     account: crate::account::Status,
     account_changed: bool,
     auth_status_supported: bool,
@@ -271,6 +274,7 @@ impl Chat {
             last_turn_succeeded: self.last_turn_succeeded,
             models: self.models.clone(),
             controls: self.controls.clone(),
+            skills: Some(self.skills.clone()),
             account: self.account_status(),
             connected: self.connected(),
             stopping: self.stopping(),
@@ -310,6 +314,7 @@ impl Chat {
         self.last_turn_succeeded = view.last_turn_succeeded;
         self.models = view.models;
         self.controls = view.controls;
+        self.skills = view.skills.unwrap_or_default();
         self.config = view.config;
         self.observe_account(view.account);
         self.conversation = view.conversation;
@@ -349,6 +354,7 @@ impl Chat {
         self.messages = restored.messages;
         self.input_history = restored.input_history;
         self.controls = restored.controls;
+        self.skills = restored.skills;
         self.auth_status_supported = restored.auth_status_supported;
         self.observe_account(restored.account);
         self.attachment_limits = restored.attachment_limits;
@@ -721,6 +727,8 @@ impl Chat {
         self.models.clear();
         self.attachment_limits = Default::default();
         self.controls.clear();
+        self.skills = Default::default();
+        self.pending_skills.clear();
         self.auth_status_supported = false;
         self.model_pages.clear();
         self.response_style_context = false;

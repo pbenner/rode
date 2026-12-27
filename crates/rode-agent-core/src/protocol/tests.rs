@@ -2,6 +2,60 @@
 use super::*;
 
 #[test]
+fn acp_skill_updates_follow_the_confirmed_session_and_survive_view_replacement() {
+    let mut chat = Chat {
+        config: Config {
+            provider: Provider::Claude,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let notification = |session: &str, name: &str| {
+        json!({
+            "method":"session/update", "params":{"sessionId":session,"update":{
+                "sessionUpdate":"available_commands_update", "availableCommands":[{"name":name,"description":"A skill"}]
+            }}
+        })
+    };
+    chat.calls.insert(10, Call::Conversation);
+    chat.receive(notification("new-session", "speckit-clarify"))
+        .unwrap();
+    chat.receive(notification("stale-session", "foreign"))
+        .unwrap();
+    assert!(
+        !chat.skills.loaded,
+        "An unconfirmed session published commands"
+    );
+    chat.receive(json!({"id":10,"result":{"sessionId":"new-session"}}))
+        .unwrap();
+    assert_eq!(chat.skills.entries[0].invocation, "/speckit-clarify");
+    chat.receive(notification("stale-session", "foreign"))
+        .unwrap();
+    assert_eq!(chat.skills.entries[0].name, "speckit-clarify");
+    let view = chat.view();
+    let mut replacement = Chat::default();
+    replacement.apply_view(serde_json::from_value(serde_json::to_value(view).unwrap()).unwrap());
+    assert_eq!(replacement.skills.entries[0].invocation, "/speckit-clarify");
+    chat.receive(notification("new-session", "updated"))
+        .unwrap();
+    assert_eq!(chat.skills.entries.len(), 1);
+    assert_eq!(chat.skills.entries[0].name, "updated");
+    chat.receive(
+        json!({"method":"session/update","params":{"sessionId":"new-session","update":{
+            "sessionUpdate":"available_commands_update","availableCommands":[]
+        }}}),
+    )
+    .unwrap();
+    assert!(chat.skills.loaded && chat.skills.entries.is_empty());
+    let mut legacy = serde_json::to_value(replacement.view()).unwrap();
+    legacy.as_object_mut().unwrap().remove("skills");
+    replacement.apply_view(serde_json::from_value(legacy).unwrap());
+    assert!(!replacement.skills.loaded);
+    chat.disconnect();
+    assert!(!chat.skills.loaded);
+}
+
+#[test]
 fn attachment_capabilities_follow_the_conversation_and_selected_process() {
     let config = Config {
         provider: Provider::Claude,

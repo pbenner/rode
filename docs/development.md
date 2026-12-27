@@ -1,6 +1,9 @@
 # Development
 
 Start here to build RODE, run the usual checks and find the code you need.
+The [draft project principles](../.specify/memory/constitution.md) and
+[behavior baseline](behavior.md) record proposed rules and existing behavior to
+review when changing the application.
 The [architecture guide](architecture.md) explains ownership and design decisions;
 the [validation reference](validation.md) covers specialist fixtures, CI reports
 and troubleshooting.
@@ -103,6 +106,30 @@ Keep low-level contracts beside code and specialist commands in the validation
 reference. The [README tour instructions](validation.md#readme-tour) cover
 regenerating screenshots and video after visible design changes.
 
+## Spec Kit workflow
+
+The constitution and baseline prepare for
+[Spec Kit's existing-project workflow](https://github.github.io/spec-kit/how-to/existing-projects.html).
+Spec Kit's commands/skills are not installed by these documents, and their
+integration with RODE's embedded agents has not been validated.
+
+For a change delivered with Spec Kit:
+
+1. Define one bounded change in `spec.md`, using the active feature template:
+   prioritized, independently testable user scenarios, acceptance criteria,
+   requirements, edge cases and measurable outcomes. Reference affected baseline
+   IDs and clarify uncertain intent; avoid deriving requirements solely from code.
+2. Put technical decisions in `plan.md`, check the applicable constitutional
+   principles before research and after design, and derive `tasks.md`. Analyze
+   consistency before implementing, then use convergence checks and the relevant
+   tests to establish completion.
+3. Update the enduring guides, baseline, architecture rationale and tests before
+   retiring completed delivery artifacts under the constitution's proposed
+   [retention convention](https://github.github.io/spec-kit/how-to/persisting-specs.html#constitution-only).
+
+The baseline remains ordinary project documentation. It does not need the feature
+template's user stories and success criteria for the entire existing application.
+
 ## Formatting hooks
 
 With uv installed, enable the repository hooks once per clone:
@@ -123,6 +150,7 @@ formatting checks as part of its broader validation.
   integration/UI cases. For documentation-only changes, build MkDocs strictly and
   check links; build Rust docs when API comments change.
 - Update the user guide and design rationale where behavior or ownership changed.
+- Update covered contracts and their evidence in the [behavior baseline](behavior.md).
 - Keep `Cargo.lock` tracked. Leave binaries, generated documentation, credentials
   and local preferences outside the commit.
 

@@ -37,6 +37,21 @@ def history_options():
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def advertise_commands():
+    path = root / "commands-catalog.json"
+    if path.exists():
+        notify(
+            "session/update",
+            {
+                "sessionId": session_id,
+                "update": {
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": json.loads(path.read_text()),
+                },
+            },
+        )
+
+
 def deleted_history():
     path = root / "history-deleted.json"
     return set(json.loads(path.read_text())) if path.exists() else set()
@@ -310,6 +325,7 @@ try:
             if acp:
                 result = {"sessionId": session_id}
                 result["configOptions"] = controls()
+                advertise_commands()
             response(request, result)
         elif method in ("thread/list", "session/list"):
             assert params.get("cwd", str(root)) == str(root)
@@ -525,7 +541,25 @@ try:
                             ),
                         ),
                     )
+            advertise_commands()
             response(request, {"configOptions": controls()})
+        elif method == "skills/list":
+            assert params["cwds"] == [str(root)], params
+            options = history_options()
+            if options.get("skills_error"):
+                emit(
+                    {
+                        "id": request["id"],
+                        "error": {
+                            "code": options["skills_error"],
+                            "message": "Skill discovery unavailable",
+                        },
+                    }
+                )
+            else:
+                path = root / "skills-catalog.json"
+                skills = json.loads(path.read_text()) if path.exists() else []
+                response(request, {"data": [{"cwd": str(root), "skills": skills, "errors": []}]})
         elif method == "model/list":
             if (root / "model-catalog-error").exists():
                 emit(

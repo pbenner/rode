@@ -104,6 +104,7 @@ impl Agents {
         self.images.clear();
         self.visualizations.clear();
         self.catalog = None;
+        self.skills.clear();
         self.queue.clear();
         self.runtime.reset();
         self.authentication.reset();
@@ -153,6 +154,7 @@ impl Agents {
     /// Release the current conversation on a context change while retaining pending cleanup work.
     pub(super) fn leave_project(&mut self) {
         self.catalog = None;
+        self.skills.clear();
         self.runtime.reset();
         self.authentication.reset();
         self.browser = None;
@@ -163,6 +165,7 @@ impl Agents {
     /// Clean exit lets owned setup workers release temporary files and locks.
     pub(super) fn cancel_installation(&mut self) {
         self.catalog = None;
+        self.skills.clear();
         self.runtime.cancel_all();
         self.authentication.reset();
         self.chat.cancel_startup_for_exit();
@@ -349,6 +352,7 @@ impl Agents {
             self.argument_error.clear();
             self.key = key.clone();
             self.catalog = None;
+            self.skills.clear();
         }
         if !visible
             || self
@@ -373,6 +377,7 @@ impl Agents {
         }
         let was_busy = self.chat.busy;
         self.chat.poll();
+        self.skills.poll(&self.config, ctx);
         let revision = self.chat.undo_view().map_or(0, |view| view.revision);
         if self.undo_revision != revision {
             self.undo_revision = revision;

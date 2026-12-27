@@ -24,6 +24,23 @@ impl Chat {
                     && params["sessionId"].as_str() == Some(&self.conversation)
                 {
                     self.acp_update(&params["update"]);
+                } else if method == "session/update"
+                    && params["update"]["sessionUpdate"] == "available_commands_update"
+                    && self
+                        .calls
+                        .values()
+                        .any(|call| matches!(call, Call::Conversation))
+                    && let Some(id) = params["sessionId"]
+                        .as_str()
+                        .filter(|id| controls::identifier(id, false))
+                    && self.resume_id().is_none_or(|expected| expected == id)
+                    && let Some(skills) = crate::skills::List::acp(&params["update"])
+                {
+                    // ACP can advertise before session/new returns its ID. Admit
+                    // this snapshot only once the response confirms that session.
+                    if self.pending_skills.contains_key(id) || self.pending_skills.len() < 4 {
+                        self.pending_skills.insert(id.into(), skills);
+                    }
                 }
             } else if params
                 .get("threadId")
@@ -169,6 +186,11 @@ impl Chat {
                 self.conversation = id.into();
                 if self.config.provider.is_acp() {
                     self.controls = controls::acp(result);
+                    if let Some(skills) = self.pending_skills.remove(&self.conversation) {
+                        self.skills = skills;
+                        self.changed = true;
+                    }
+                    self.pending_skills.clear();
                 }
                 if self.recovery.take().is_some() {
                     if expected.is_none() {
@@ -344,6 +366,12 @@ impl Chat {
             }
             "config_option_update" => {
                 self.controls = controls::acp(update);
+            }
+            "available_commands_update" => {
+                if let Some(skills) = crate::skills::List::acp(update) {
+                    self.skills = skills;
+                    self.changed = true;
+                }
             }
             _ => {}
         }

@@ -84,6 +84,64 @@ fn log(root: &Path) -> Vec<Value> {
 }
 
 #[test]
+fn skill_discovery_uses_the_captured_host_policy_without_login_or_a_conversation() {
+    for isolated in [false, true] {
+        let (_temp, root, program) = fixture();
+        fs::write(
+            root.join("history-fixture.json"),
+            r#"{"auth_mode":null,"requires_auth":true}"#,
+        )
+        .unwrap();
+        fs::write(root.join("skills-catalog.json"), r#"[{"name":"speckit-clarify","description":"Resolve questions","scope":"repo","enabled":true}]"#).unwrap();
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+        let wake = Arc::new(move || {
+            let _ = wake_tx.send(());
+        });
+        let mut catalog = rode::agent::controls::discover_skills(
+            launch(&root, &program, Provider::Codex, isolated),
+            wake.clone(),
+        );
+        let finish = |catalog: &mut rode::agent::controls::Catalog| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while catalog.busy() {
+                catalog.poll();
+                if catalog.busy() {
+                    wake_rx
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .expect("Skill discovery produced no feedback");
+                }
+            }
+        };
+        finish(&mut catalog);
+        assert!(catalog.error.is_none(), "{:?}", catalog.error);
+        assert_eq!(catalog.skills.entries[0].invocation, "$speckit-clarify");
+        fs::write(
+            root.join("skills-catalog.json"),
+            r#"[{"name":"new-skill","enabled":true}]"#,
+        )
+        .unwrap();
+        catalog.refresh(wake);
+        assert_eq!(catalog.skills.entries[0].invocation, "$speckit-clarify");
+        finish(&mut catalog);
+        assert!(catalog.error.is_none(), "{:?}", catalog.error);
+        assert_eq!(catalog.skills.entries[0].invocation, "$new-skill");
+        for request in log(&root) {
+            assert!(
+                matches!(
+                    request["method"].as_str(),
+                    Some("initialize" | "initialized" | "skills/list")
+                ),
+                "Discovery started work: {request}"
+            );
+            if request["method"] == "skills/list" {
+                assert_eq!(request["params"]["cwds"], json!([root]));
+                assert_eq!(request["params"]["forceReload"], true);
+            }
+        }
+    }
+}
+
+#[test]
 fn personalities_use_reply_context_without_restarting_or_changing_permissions() {
     for personality in Personality::ALL
         .into_iter()

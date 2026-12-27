@@ -33,6 +33,7 @@ mod questions;
 mod queue;
 mod recovery;
 mod runtime;
+mod skills;
 mod splitter;
 mod transcript;
 mod view;
@@ -51,6 +52,7 @@ pub(super) struct Agents {
     draft_private: bool,
     composing: bool,
     composer: composer::State,
+    skills: skills::State,
     queue: queue::Queue,
     pub(super) files: attachments::State,
     pub(super) images: images::State,
@@ -110,6 +112,7 @@ impl Agents {
             draft_private: false,
             composing: false,
             composer: composer::State::default(),
+            skills: skills::State::default(),
             queue: queue::Queue::default(),
             files: attachments::State::default(),
             images: images::State::default(),
@@ -476,6 +479,11 @@ impl EditorApp {
         }
         if let Some(metadata) = actions.metadata {
             self.agents.discover_metadata(&environment, metadata, ctx);
+        }
+        if actions.skills {
+            self.agents
+                .skills
+                .discover(self.agents.launch(&environment), ctx);
         }
         if actions.send {
             self.send_agent(ctx);

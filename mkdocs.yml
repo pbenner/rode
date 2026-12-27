@@ -61,6 +61,8 @@ nav:
       - Artwork and licensing: licensing.md
   - Development:
       - Development guide: development.md
+      - Project principles: principles.md
+      - Behavior baseline: behavior.md
       - Source architecture: architecture.md
       - Extension API: extension-api.md
       - Validation reference: validation.md

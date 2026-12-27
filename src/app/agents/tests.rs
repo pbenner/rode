@@ -659,6 +659,7 @@ fn chat_header_actions_fit_inside_the_visible_panel() {
                     "History",
                     "Running",
                     "Attach…",
+                    "Skills…",
                     "Persist: Auto",
                 ] {
                     let (rect, clip) = layout::tests::button_frame(&output, label);

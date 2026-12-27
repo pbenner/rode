@@ -218,6 +218,9 @@ pub struct ChatView {
     pub models: Vec<controls::Model>,
     /// Backend-advertised ACP settings.
     pub controls: Vec<controls::Control>,
+    /// Session-advertised commands; omitted when unchanged in a delta update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<crate::skills::List>,
     /// Whether conversation initialization has completed.
     pub connected: bool,
     /// Whether cancellation is awaiting acknowledgement/escalation.
@@ -284,6 +287,9 @@ impl Update {
         if self.state.chat.input_history.is_none() {
             self.state.chat.input_history =
                 previous.and_then(|state| state.chat.input_history.clone());
+        }
+        if self.state.chat.skills.is_none() {
+            self.state.chat.skills = previous.and_then(|state| state.chat.skills.clone());
         }
         anyhow::ensure!(
             self.state.chat.input_history.is_some(),

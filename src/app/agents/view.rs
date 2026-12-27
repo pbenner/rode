@@ -32,6 +32,7 @@ pub(super) struct Actions {
     pub save: bool,
     pub attach: bool,
     pub metadata: Option<Metadata>,
+    pub skills: bool,
     pub send: bool,
     pub history: history::Action,
     pub refresh_documents: bool,
@@ -224,6 +225,7 @@ impl Agents {
             && !agents.chat.busy
             && !agents.chat.stopping();
         let mut metadata = discover_metadata.then_some(Metadata::Account);
+        let mut discover_skills = false;
         let before = agents.config.clone();
         ui.scope_builder(egui::UiBuilder::new().max_rect(content),|ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(content.expand(paint_margin)));
@@ -477,12 +479,13 @@ impl Agents {
             }
             agents.files.ui(ui, !modal && !offline);
             let id = egui::Id::new("agent-composer");
-            let shortcut = text_submit(ui, id, modal, &mut agents.composing);
+            let shortcut = text_submit(ui, id, modal || agents.skills.is_open(), &mut agents.composing);
             agents.composer.recall(
                 ui, &mut agents.draft, id,
                 !modal && !agents.composing,
             );
             let output = composer::editor(ui, &mut agents.draft, id, layout.stretch, footer.extra, palette.inset_fill(palette.background)).inner;
+            agents.skills.observe(&agents.draft, &output, if agents.config.provider.is_acp() { '/' } else { '$' }, !offline && !modal && !agents.composing);
             let at_start = output.cursor_range.is_some_and(|range| range.is_empty() && range.primary.index == 0);
             let response = output.response;
             if agents.focus && !modal {
@@ -533,7 +536,7 @@ impl Agents {
                                 .on_disabled_hover_text(blocker.as_deref().unwrap_or_default());
                             ui_probe::button(ui, "agent-send", &send_button);
                             if send_button.clicked()
-                                || (shortcut && enabled)
+                                || (shortcut && enabled && !agents.skills.is_open())
                             {
                                 send = true;
                             }
@@ -569,6 +572,11 @@ impl Agents {
                                 crate::keyboard::Button::new("Attach…")).on_hover_text(format!("Attach images, PDF text, or UTF-8 documents, or paste copied files. Files stay with this message, including when queued.\n\n{}", agents.files.policy.describe()));
                             ui_probe::button(ui, "agent-attach", &attach_button);
                             if attach_button.clicked() { attach = true; }
+                            let (refresh, inserted) = agents.skills.button(ui, &agents.config, &agents.chat, &mut agents.draft,
+                                !offline && !modal && !agents.history_open && !installing);
+                            discover_skills |= refresh;
+                            if agents.skills.is_open() { agents.composer.finish_older(); }
+                            if inserted { agents.composer.reset_recall(); }
                             if ui.available_width() > 100. {
                                 let hint = ui.add(
                                     egui::Label::new(palette.tag(if !agents.draft.trim().is_empty() && blocker.is_some() {
@@ -593,6 +601,8 @@ impl Agents {
         if agents.config != before {
             if !before.same_process(&agents.config) {
                 agents.catalog = None;
+                agents.skills.clear();
+                discover_skills = false;
                 metadata = None;
                 agents.runtime.reset();
                 agents.authentication.reset();
@@ -663,6 +673,7 @@ impl Agents {
             save,
             attach,
             metadata,
+            skills: discover_skills,
             send,
             history: history_action,
             refresh_documents: refresh,

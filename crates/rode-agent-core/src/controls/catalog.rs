@@ -1,4 +1,4 @@
-//! Short-lived account/model discovery using the captured project-host transport.
+//! Short-lived account/model or skill discovery using the captured project-host transport.
 use super::{Model, ModelPages};
 use crate::account::Status;
 use crate::{Config, Event, Launch, Provider, Session};
@@ -15,14 +15,18 @@ enum Call {
     Account,
     AuthStatus,
     Models,
+    Skills,
 }
 
-/// Account/model metadata loaded independently of a conversation or model turn.
+/// Backend metadata loaded independently of a conversation or model turn.
 pub struct Catalog {
     /// Bounded visible models and their supported reasoning efforts.
     pub models: Vec<Model>,
     /// Discovery failure, retained so drawing the menu does not retry indefinitely.
     pub error: Option<String>,
+    /// Separately requested skills, using this same captured host transport.
+    pub skills: crate::skills::List,
+    skills_only: bool,
     launch: Launch,
     controller_offline: bool,
     session: Option<Session>,
@@ -41,12 +45,18 @@ impl Catalog {
     /// Initialize a metadata-only connection on the selected host and sandbox.
     /// Never creates, resumes or submits a conversation.
     pub fn open(launch: Launch, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Self::open_inner(launch, None, wake)
+        Self::open_inner(launch, None, false, wake)
+    }
+
+    /// Discover Codex skills without requiring login, models or a conversation.
+    pub fn open_skills(launch: Launch, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self::open_inner(launch, None, true, wake)
     }
 
     fn open_inner(
         launch: Launch,
         refresh_home: Option<&str>,
+        skills_only: bool,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         let controller_offline = launch
@@ -55,8 +65,12 @@ impl Catalog {
         let timeout = if launch.remote { 420 } else { 60 };
         let result = (|| -> Result<_> {
             ensure!(
-                !launch.config.provider.is_local(),
+                skills_only || !launch.config.provider.is_local(),
                 "Model-server connections do not use cloud account discovery"
+            );
+            ensure!(
+                !skills_only || !launch.config.provider.is_acp(),
+                "This agent advertises commands through its conversation"
             );
             launch.config.arguments(false)?;
             Session::catalog(launch.clone(), refresh_home, wake)
@@ -71,6 +85,8 @@ impl Catalog {
         Self {
             models: vec![],
             error,
+            skills: Default::default(),
+            skills_only,
             launch,
             controller_offline,
             session,
@@ -109,7 +125,7 @@ impl Catalog {
     /// Reload on the original host and policy without changing any conversation.
     /// Keep the last complete catalog until every new page has arrived.
     pub fn refresh(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
-        self.reload(true, wake);
+        self.reload(!self.skills_only, wake);
     }
 
     /// Recheck account metadata without expiring Codex's model cache.
@@ -131,15 +147,18 @@ impl Catalog {
         }
         let home = self.home.clone();
         let models = std::mem::take(&mut self.models);
+        let skills = std::mem::take(&mut self.skills);
         let snapshot = self.snapshot;
         let account = self.account;
         *self = Self::open_inner(
             self.launch.clone(),
             if expire_models { home.as_deref() } else { None },
+            self.skills_only,
             wake,
         );
         self.home = home;
         self.models = models;
+        self.skills = skills;
         self.snapshot = snapshot;
         self.account = account;
     }
@@ -237,6 +256,15 @@ impl Catalog {
         }
         let (_, call) = self.pending.take().unwrap();
         if let Some(error) = value.get("error") {
+            if matches!(call, Call::Skills) && error["code"] == -32601 {
+                self.skills = crate::skills::List {
+                    loaded: true,
+                    unsupported: true,
+                    ..Default::default()
+                };
+                self.session = None;
+                return Ok(());
+            }
             // Older compatible peers may not expose account metadata. They
             // can still advertise their models without a conversation.
             if matches!(call, Call::Account) && error["code"] == -32601 {
@@ -281,6 +309,13 @@ impl Catalog {
                 .as_ref()
                 .unwrap()
                 .send(&json!({"method":"initialized","params":{}}))?;
+            if self.skills_only {
+                return self.call(
+                    "skills/list",
+                    json!({"cwds":[self.launch.plan.root],"forceReload":true}),
+                    Call::Skills,
+                );
+            }
             return self.call("account/read", json!({"refreshToken":false}), Call::Account);
         }
         if matches!(call, Call::Account) {
@@ -294,6 +329,11 @@ impl Catalog {
         }
         if matches!(call, Call::AuthStatus) {
             self.account = Status::acp(&value["result"]);
+            self.session = None;
+            return Ok(());
+        }
+        if matches!(call, Call::Skills) {
+            self.skills = crate::skills::List::codex(&value["result"], &self.launch.plan.root)?;
             self.session = None;
             return Ok(());
         }
