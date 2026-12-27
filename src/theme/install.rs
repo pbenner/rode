@@ -46,13 +46,22 @@ pub fn install(ctx: &egui::Context, palette: Palette) {
     // Reserve a gutter so scrolling does not displace text or form controls.
     style.spacing.scroll = egui::style::ScrollStyle::solid();
     for (role, font) in [
-        (TextStyle::Body, FontId::proportional(metrics.body_size)),
-        (TextStyle::Button, FontId::proportional(metrics.button_size)),
+        (
+            TextStyle::Body,
+            FontId::new(metrics.body_size, metrics.body_font.family()),
+        ),
+        (
+            TextStyle::Button,
+            FontId::new(metrics.button_size, metrics.body_font.family()),
+        ),
         (
             TextStyle::Heading,
             FontId::new(metrics.heading_size, metrics.heading_font.family()),
         ),
-        (TextStyle::Small, FontId::proportional(metrics.small_size)),
+        (
+            TextStyle::Small,
+            FontId::new(metrics.small_size, metrics.body_font.family()),
+        ),
         (TextStyle::Monospace, FontId::monospace(14.)),
     ] {
         style.text_styles.insert(role, font);

@@ -158,6 +158,58 @@ fn neon_heading_face_inherits_and_switching_restores_body_and_code_fonts() {
 }
 
 #[test]
+fn monospace_interface_fonts_inherit_and_reset_without_changing_code_fonts() {
+    let blood = Theme::builtin("blood").unwrap();
+    let derived = Theme::from_json(
+        "custom:blood",
+        r#"{"name":"Compact Blood","base":"blood","ui":{"control_radius":0}}"#,
+    )
+    .unwrap();
+    let proportional = Theme::from_json(
+        "custom:proportional",
+        r#"{"name":"Proportional Blood","base":"blood","ui":{"body_font":"interface","heading_font":"interface"}}"#,
+    )
+    .unwrap();
+    assert!(
+        Theme::from_json(
+            "custom:bad",
+            r#"{"name":"Invalid","ui":{"body_font":"external.ttf"}}"#,
+        )
+        .is_err()
+    );
+    let ctx = egui::Context::default();
+    let ordinary = Theme::phosphor();
+    rode::theme::install(&ctx, ordinary.palette);
+    let baseline = ctx.style().text_styles.clone();
+    for theme in [&blood, &derived, &proportional, &blood] {
+        rode::theme::install(&ctx, theme.palette);
+        let style = ctx.style();
+        for role in [
+            egui::TextStyle::Body,
+            egui::TextStyle::Button,
+            egui::TextStyle::Small,
+            egui::TextStyle::Heading,
+        ] {
+            assert_eq!(
+                style.text_styles[&role].family,
+                if theme.id == proportional.id {
+                    egui::FontFamily::Proportional
+                } else {
+                    egui::FontFamily::Monospace
+                }
+            );
+        }
+        assert_eq!(
+            style.text_styles[&egui::TextStyle::Monospace],
+            baseline[&egui::TextStyle::Monospace],
+            "Interface typography must not change source or terminal text settings"
+        );
+    }
+    rode::theme::install(&ctx, ordinary.palette);
+    assert_eq!(ctx.style().text_styles, baseline);
+}
+
+#[test]
 fn switching_recolors_cached_source_and_restores_original() {
     let directory = tempfile::tempdir().unwrap();
     let (mut themes, warnings) = Themes::load(directory.path(), "phosphor");
@@ -1006,7 +1058,7 @@ fn builtin_palettes_are_readable_and_custom_bases_preserve_their_syntax() {
             "synthwave84" | "synthwave84-neon" | "ice" | "code-dark" | "afterglow"
             | "knight-rider" | "hologram" | "studio" | "studio-neutral" | "atelier-light"
             | "sumie-light" | "sumie-dark" | "samurai" | "one-monokai" | "monokai-vibrant"
-            | "monokai-dimmed" | "monokai-classic" => {
+            | "monokai-dimmed" | "monokai-classic" | "blood" => {
                 assert!(path.b() > path.r(), "{} cool path", builtin.id)
             }
             "neon" => assert!(path.r() > path.g() && path.b() > path.g(), "violet path"),
@@ -1039,6 +1091,7 @@ fn builtin_palettes_are_readable_and_custom_bases_preserve_their_syntax() {
             &[
                 "carbon-edge",
                 "code-dark",
+                "blood",
                 "matrix",
                 "amber",
                 "ice",

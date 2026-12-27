@@ -22,6 +22,8 @@ pub enum HeadingFont {
     Interface,
     /// The squared Oxanium display face with the standard Unicode fallbacks.
     Display,
+    /// The embedded code face for a coordinated monospace interface.
+    Monospace,
 }
 
 impl HeadingFont {
@@ -30,6 +32,28 @@ impl HeadingFont {
         match self {
             Self::Interface => eframe::egui::FontFamily::Proportional,
             Self::Display => eframe::egui::FontFamily::Name("Display".into()),
+            Self::Monospace => eframe::egui::FontFamily::Monospace,
+        }
+    }
+}
+
+/// Embedded face for interface labels, buttons and secondary text.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyFont {
+    /// The standard Inter interface face.
+    #[default]
+    Interface,
+    /// The embedded JetBrains Mono code face with its Unicode fallbacks.
+    Monospace,
+}
+
+impl BodyFont {
+    /// Resolve a registered family without reloading fonts on theme changes.
+    pub fn family(self) -> eframe::egui::FontFamily {
+        match self {
+            Self::Interface => eframe::egui::FontFamily::Proportional,
+            Self::Monospace => eframe::egui::FontFamily::Monospace,
         }
     }
 }
@@ -39,6 +63,8 @@ impl HeadingFont {
 pub struct InterfaceStyle {
     /// Face for headings; body and code retain their own fonts.
     pub heading_font: HeadingFont,
+    /// Face for interface labels; source and terminal settings stay independent.
+    pub body_font: BodyFont,
     /// Corner radius of buttons, inputs and selected tabs.
     pub control_radius: u8,
     /// Corner radius of tool cards.
@@ -55,13 +81,13 @@ pub struct InterfaceStyle {
     pub surface_padding: u8,
     /// Padding inside dialogs and windows.
     pub popup_padding: u8,
-    /// Proportional body text size.
+    /// Interface body text size.
     pub body_size: f32,
-    /// Proportional button text size.
+    /// Interface button text size.
     pub button_size: f32,
-    /// Proportional heading text size.
+    /// Heading text size.
     pub heading_size: f32,
-    /// Proportional secondary text size.
+    /// Interface secondary text size.
     pub small_size: f32,
     /// Ordinary control and surface border width.
     pub border_width: f32,
@@ -77,6 +103,7 @@ impl Default for InterfaceStyle {
     fn default() -> Self {
         Self {
             heading_font: HeadingFont::Interface,
+            body_font: BodyFont::Interface,
             control_radius: 6,
             surface_radius: 10,
             popup_radius: 12,
@@ -101,6 +128,7 @@ impl Default for InterfaceStyle {
 #[serde(deny_unknown_fields)]
 pub(super) struct Overrides {
     heading_font: Option<HeadingFont>,
+    body_font: Option<BodyFont>,
     control_radius: Option<u8>,
     surface_radius: Option<u8>,
     popup_radius: Option<u8>,
@@ -124,6 +152,7 @@ impl InterfaceStyle {
     pub(super) fn merge(self, patch: Overrides) -> Result<Self> {
         let value = Self {
             heading_font: patch.heading_font.unwrap_or(self.heading_font),
+            body_font: patch.body_font.unwrap_or(self.body_font),
             control_radius: patch.control_radius.unwrap_or(self.control_radius),
             surface_radius: patch.surface_radius.unwrap_or(self.surface_radius),
             popup_radius: patch.popup_radius.unwrap_or(self.popup_radius),

@@ -1,3 +1,6 @@
+# Spec Kit manages these generated upstream files by checksum.
+exclude: ^\.specify/scripts/
+
 repos:
   - repo: local
     hooks:

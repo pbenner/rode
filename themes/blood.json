@@ -1,0 +1,55 @@
+{
+  "name": "Blood",
+  "base": "phosphor",
+  "chrome": "plain",
+  "ui": {
+    "body_font": "monospace",
+    "heading_font": "monospace",
+    "body_size": 13,
+    "button_size": 12,
+    "small_size": 11,
+    "control_radius": 2,
+    "surface_radius": 2,
+    "popup_radius": 4
+  },
+  "colors": {
+    "background": "#0a0a0a",
+    "panel": "#111111",
+    "raised": "#191919",
+    "border": "#303030",
+    "control_border": "#807874",
+    "text": "#f2f2f2",
+    "muted": "#b0aaa4",
+    "accent": "#ff6e82",
+    "frame_accent": "#dc1f3a",
+    "heading": "#fff3ec",
+    "success": "#b6cb9b",
+    "error": "#ff93ae",
+    "selection": "#2c1b22",
+    "hover": "#242020",
+    "active": "#342127",
+    "gutter": "#9b938c",
+    "terminal_background": "#0a0a0a",
+    "terminal_foreground": "#f2f2f2"
+  },
+  "syntax": {
+    "comment": "#a09991",
+    "keyword": "#ff4258",
+    "type": "#c2b9ab",
+    "function": "#fff3ec",
+    "string": "#d1bc8c",
+    "number": "#ffe6a3",
+    "constant": "#ff93ae",
+    "variable": "#e3e1dd",
+    "operator": "#f1d5e3",
+    "punctuation": "#b0aaa4",
+    "builtin": "#fff3ec",
+    "attribute": "#c5b0ce"
+  },
+  "ansi": [
+    "#191919", "#ff4258", "#a4be8a", "#d1bc8c",
+    "#aab8cf", "#c5b0ce", "#a9c5bf", "#f2f2f2",
+    "#a09991", "#ff93ae", "#c4d9aa", "#ffe6a3",
+    "#ced9ee", "#e4c9ed", "#c8e3dc", "#ffffff"
+  ]
+}

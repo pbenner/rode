@@ -110,8 +110,10 @@ regenerating screenshots and video after visible design changes.
 
 The constitution and baseline prepare for
 [Spec Kit's existing-project workflow](https://github.github.io/spec-kit/how-to/existing-projects.html).
-Spec Kit's commands/skills are not installed by these documents, and their
-integration with RODE's embedded agents has not been validated.
+Installing the CLI does not install project skills. Register the Codex integration
+with `.venv/bin/specify integration install codex --integration-options="--skills"`,
+then refresh RODE's Skills menu with Codex or Local selected. Skills live in
+`.agents/skills/`; their shared scripts and templates live in `.specify/`.
 
 For a change delivered with Spec Kit:
 

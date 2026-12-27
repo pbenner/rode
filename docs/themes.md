@@ -27,6 +27,7 @@ Menus list built-in and custom themes alphabetically by name, ignoring case.
 | Carbon | `carbon` | Near-black surfaces, neutral panels, amber accents and teal keywords |
 | Carbon Edge | `carbon-edge` | Carbon’s interface, syntax and terminal colours with amber cut-corner frames and static glow |
 | Code Dark | `code-dark` | Neutral charcoal, light gray text and blue accents; inspired by VS Code's classic dark theme |
+| Blood | `blood` | Near-black surfaces, crimson accents, warm white text, muted gold syntax and compact monospace controls; inspired by blood-lang.org |
 | Matrix | `matrix` | Deep green-black, bright green controls, mint functions and pale green types |
 | Amber | `amber` | Retro amber terminal, warm black surfaces, gold syntax, sage strings |
 | Ice | `ice` | Midnight navy, cyan controls, blue types and mint functions |
@@ -52,9 +53,16 @@ interface text also meet 4.5:1. Independently mixing syntax and interface themes
 retains the selected colours; those arbitrary combinations are not contrast-corrected.
 
 All presets include their fonts and assets: Inter for interface labels and
-JetBrains Mono for source/terminal text, with no font installation or downloads.
+JetBrains Mono for source/terminal text. Blood also uses JetBrains Mono for its
+interface labels and headings. No font installation or downloads are needed.
 [Interface scale and text size](editing.md#interface-and-text-size) remain separate
 controls.
+
+Choose **Blood** under **View → Color theme**, or launch
+`rode . --theme blood --syntax-theme ui`. Its restrained surfaces and red emphasis
+adapt [Blood's website](https://blood-lang.org/) to native controls. Interactive
+reds and secondary text are brighter for contrast; the site’s logo, textures and
+fonts are not bundled. Saved transparency and background choices still apply.
 
 ## Monokai Classic
 

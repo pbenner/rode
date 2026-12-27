@@ -1,6 +1,7 @@
 target-version = "py39"
 line-length = 100
-extend-exclude = ["target"]
+# Keep generated upstream Spec Kit helpers and their checksums intact.
+extend-exclude = ["target", ".specify/scripts"]
 
 [lint]
 select = ["E4", "E7", "E9", "F", "I"]

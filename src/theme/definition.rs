@@ -50,6 +50,7 @@ const EMBEDDED_THEMES: &[(&str, &str)] = &[
     ("carbon", include_str!("../../themes/carbon.json")),
     ("carbon-edge", include_str!("../../themes/carbon-edge.json")),
     ("code-dark", include_str!("../../themes/code-dark.json")),
+    ("blood", include_str!("../../themes/blood.json")),
     ("matrix", include_str!("../../themes/matrix.json")),
     ("amber", include_str!("../../themes/amber.json")),
     ("ice", include_str!("../../themes/ice.json")),

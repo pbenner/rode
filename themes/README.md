@@ -24,7 +24,7 @@ Samurai adds an obsidian-gray Japanese armor-and-ink palette with silver-steel c
 
 Independent code palettes are selected under **View → Syntax highlighting** or **Syntax theme: …** in the command palette. Monokai Pro (CE) maps the upstream semantic colours to native syntax scopes. SynthWave ’84, Dracula, Catppuccin Mocha, Nord, Monokai, and One Half Dark retain their full scope rules. See [independent syntax themes and custom rules](../docs/syntax-themes.md). The existing `syntax` category overrides below apply when **Follow UI theme** is selected.
 
-UI theme changes are saved immediately with local app preferences and restored on startup. On Linux these live in `${XDG_DATA_HOME:-~/.local/share}/rode/app.ron`, under the `color_theme` key. The optional `--theme ID` argument overrides the stored choice for startup; that choice is saved on normal exit or when another theme is selected. Built-in IDs are `monokai-classic`, `monokai-pro`, `one-monokai`, `monokai-vibrant`, `monokai-dimmed`, `samurai`, `sumie-light`, `sumie-dark`, `synthwave84`, `synthwave84-neon`, `atelier-dark`, `atelier-light`, `phosphor`, `carbon`, `carbon-edge`, `code-dark`, `matrix`, `amber`, `ice`, `neon`, `afterglow`, `knight-rider`, `hologram`, `telemetry`, `studio`, `studio-neutral`, and `studio-hacker`. A custom theme in `violet.json` has ID `custom:violet`, independent of its display name.
+UI theme changes are saved immediately with local app preferences and restored on startup. On Linux these live in `${XDG_DATA_HOME:-~/.local/share}/rode/app.ron`, under the `color_theme` key. The optional `--theme ID` argument overrides the stored choice for startup; that choice is saved on normal exit or when another theme is selected. Built-in IDs are `monokai-classic`, `monokai-pro`, `one-monokai`, `monokai-vibrant`, `monokai-dimmed`, `samurai`, `sumie-light`, `sumie-dark`, `synthwave84`, `synthwave84-neon`, `atelier-dark`, `atelier-light`, `phosphor`, `carbon`, `carbon-edge`, `code-dark`, `blood`, `matrix`, `amber`, `ice`, `neon`, `afterglow`, `knight-rider`, `hologram`, `telemetry`, `studio`, `studio-neutral`, and `studio-hacker`. A custom theme in `violet.json` has ID `custom:violet`, independent of its display name.
 
 ## Custom themes
 
@@ -66,7 +66,7 @@ Colors must be opaque `#RRGGBB` strings. Invalid colors, unknown keys, invalid b
 
 ## Component styling
 
-Every theme uses the shared component baseline in [`InterfaceStyle`](../src/theme/interface.rs): embedded Inter interface text, rounded controls, tonal secondary buttons, soft tabs, clear input boundaries and inset keyboard-focus outlines. The optional `ui` object overrides dimensions and typography for controls, cards, dialogs and tabs. Fields are optional: omitted fields inherit the base theme's settings, or the shared defaults when the base has no overrides. An empty `"ui": {}` explicitly inherits those defaults. Colors, native frame decoration, icons and artwork remain independent of these settings.
+Every theme uses the shared component baseline in [`InterfaceStyle`](../src/theme/interface.rs): embedded Inter interface text, rounded controls, tonal secondary buttons, soft tabs, clear input boundaries and inset keyboard-focus outlines. The optional `ui` object overrides dimensions and typography for controls, cards, dialogs and tabs. Blood selects embedded JetBrains Mono for its interface with `"body_font": "monospace"` and `"heading_font": "monospace"`. Fields are optional: omitted fields inherit the base theme's settings, or the shared defaults when the base has no overrides. An empty `"ui": {}` explicitly inherits those defaults. Colors, native frame decoration, icons and artwork remain independent of these settings.
 
 For example, keep Studio's colors and typography with tighter spacing:
 
@@ -96,7 +96,8 @@ Dimensions use logical points and follow **Interface scale**. These settings do 
 | `popup_padding` | Padding inside windows/dialogs | Integer 8–28 |
 | `body_size` | Interface body text | 12–18 |
 | `button_size` | Button and tab text | 12–18 |
-| `heading_font` | Embedded heading face; body/source fonts stay independent | `interface` or `display` (Oxanium) |
+| `body_font` | Embedded face for labels, buttons and secondary text; source/terminal fonts stay independent | `interface` (Inter) or `monospace` (JetBrains Mono) |
+| `heading_font` | Embedded heading face; body/source fonts stay independent | `interface`, `display` (Oxanium), or `monospace` (JetBrains Mono) |
 | `heading_size` | Headings; tool-page titles use two points less | 18–28 |
 | `small_size` | Secondary labels | 10–14 |
 | `border_width` | Ordinary control and surface borders | 0.5–2 |

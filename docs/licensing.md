@@ -2,6 +2,14 @@
 
 RODE's own code is covered by the repository's [MIT license](https://github.com/pbenner/rode/blob/main/LICENSE). Bundled fonts, parser grammars, syntax themes and other dependencies retain their own terms.
 
+Project skills, scripts and templates under `.agents/skills/` and `.specify/`
+come from [GitHub Spec Kit revision `571736d`](https://github.com/github/spec-kit/tree/571736d35db0f0611f2faf90bc0703f2eb632670),
+under the MIT license retained in `.specify/LICENSE`.
+
+The Blood preset is an original native adaptation of the colors and monospace
+styling at [blood-lang.org](https://blood-lang.org/). It uses the existing bundled
+JetBrains Mono face; no website code, logo, textures or fonts are redistributed.
+
 The native Word viewer uses the MIT-licensed [rdocx engine](https://github.com/tensorbee/rdocx), pinned in `Cargo.lock`. Its bundled substitute fonts retain their own licenses and notices. Debian dependency notices include the upstream engine license, font licenses, font notices and subset descriptions; no Microsoft Office fonts are redistributed.
 
 Spreadsheet previews use [Calamine](https://github.com/tafia/calamine) and [ssfmt](https://docs.rs/ssfmt/); CSV/TSV parsing uses the Rust [csv reader](https://docs.rs/csv/). Their dependency licenses are included in the generated package notices.
