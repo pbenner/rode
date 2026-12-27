@@ -35,6 +35,37 @@ def prompts(calls):
     ]
 
 
+def menu_layout(ui, prefix, codex):
+    controls = {control["name"]: control["rect"] for control in ui.layout()["buttons"]}
+    search = controls["agent-skills-search"]
+    header = controls["agent-skills-header"]
+    footer = controls["agent-skills-footer"]
+    assert abs(header[0] - search[0]) <= 1, "The menu heading is not aligned with Search"
+    assert abs(footer[0] - search[0]) <= 1, "The menu footer is not aligned with Search"
+    if codex:
+        refresh = controls["agent-skills-refresh"]
+        assert abs(refresh[2] - search[2]) <= 1, "Refresh is not aligned to the trailing edge"
+        assert abs((refresh[3] - refresh[1]) - (search[3] - search[1])) <= 2
+    scope_edges = []
+    for name in ("speckit-clarify", "review", "long-" + "skill-" * 30):
+        invocation = prefix + name
+        row = controls["agent-skill:" + invocation]
+        title = controls["agent-skill-title:" + invocation]
+        description = controls["agent-skill-description:" + invocation]
+        assert abs(title[0] - description[0]) <= 1, "Skill titles and descriptions are not aligned"
+        assert title[3] <= description[1], "A skill title overlaps its description"
+        for content in (title, description):
+            assert row[0] <= content[0] <= content[2] <= row[2] + 1
+            assert row[1] <= content[1] <= content[3] <= row[3] + 1
+        if codex:
+            scope = controls["agent-skill-scope:" + invocation]
+            assert title[2] <= scope[0], "A long skill name overlaps its scope"
+            assert scope[2] <= row[2], "A skill scope extends outside its row"
+            scope_edges.append(scope[2])
+    if scope_edges:
+        assert max(scope_edges) - min(scope_edges) <= 1, "Skill scopes are not right-aligned"
+
+
 for provider, executable in [
     ("Codex", "agent-codex-executable"),
     ("Local", "agent-codex-executable"),
@@ -64,6 +95,21 @@ for provider, executable in [
                         "scope": "user",
                         "enabled": True,
                     },
+                    {
+                        "name": "long-" + "skill-" * 30,
+                        "description": "A long description that must stay inside its row. " * 12,
+                        "scope": "repo",
+                        "enabled": True,
+                    },
+                    *[
+                        {
+                            "name": f"extra-skill-{number}",
+                            "description": "Additional skills remain available in the scrollable list.",
+                            "scope": "user",
+                            "enabled": True,
+                        }
+                        for number in range(8)
+                    ],
                 ]
             )
         )
@@ -103,7 +149,14 @@ for provider, executable in [
             for width in (1380, 640):
                 ui.resize(width, 900)
                 ui.control(choice)
+                ui.control("agent-skill:" + prefix + "long-" + "skill-" * 30)
+                menu_layout(ui, prefix, codex)
                 screenshot(ui.window, provider.lower() + f"-skills-{width}.png")
+            ui.scroll_to_control(
+                "agent-skill:" + prefix + "extra-skill-7",
+                over="agent-skills-list",
+                also_absent=(choice,),
+            )
             ui.edit("agent-skills-search", "specification")
             ui.control(choice)
             ui.absent("agent-skill:" + prefix + "review")

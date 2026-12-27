@@ -2,7 +2,7 @@
 //! selection edits the composer and never submits or starts an agent turn.
 use super::*;
 use egui::text::{CCursor, CCursorRange};
-use rode_agent_core::skills::List;
+use rode_agent_core::skills::{Entry, List};
 use std::ops::Range;
 
 #[derive(Default)]
@@ -157,41 +157,60 @@ impl State {
         let command = (button.clicked() || self.focus_search || !enabled)
             .then_some(egui::SetOpenCommand::Bool(self.open));
         let mut selected = None;
+        let screen = ui.ctx().content_rect();
+        let popup_width = (screen.width() - 24.).clamp(1., 480.);
+        let left = button.rect.left().clamp(
+            screen.left() + 12.,
+            (screen.right() - popup_width - 12.).max(screen.left() + 12.),
+        );
+        let anchor = button
+            .rect
+            .translate(egui::vec2(left - button.rect.left(), 0.));
+        let frame = egui::Frame::popup(ui.style()).inner_margin(12);
+        let content_width = (popup_width - frame.total_margin().sum().x).max(1.);
         egui::Popup::from_response(&button)
             .id(popup_id)
             .open_memory(command)
+            .anchor(anchor)
+            .align(egui::RectAlign::TOP_START)
             .kind(egui::PopupKind::Menu)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .width(ui.ctx().content_rect().width().min(440.) - 24.)
+            .width(popup_width)
+            .frame(frame)
             .layout(egui::Layout::top_down(Align::Min))
             .show(|ui| {
                 // Area remembers the loading panel's old size. Let an arriving
                 // list grow above the composer instead of retaining that tiny viewport.
                 ui.set_max_height(ui.ctx().content_rect().height() * 0.6);
-                ui.horizontal(|ui| {
+                ui.set_width(content_width);
+                ui.spacing_mut().item_spacing.y = 8.;
+                let header = ui.horizontal(|ui| {
                     ui.strong(if acp { "Skills and commands" } else { "Skills" });
-                    if busy {
-                        ui.spinner();
-                    }
-                    let refresh = ui
-                        .add_enabled(!acp && !busy, crate::keyboard::Button::new("Refresh"))
-                        .on_disabled_hover_text(if acp {
-                            "This agent updates its command list through the current conversation."
-                        } else {
-                            "Loading skills…"
-                        });
-                    ui_probe::button(ui, "agent-skills-refresh", &refresh);
-                    request |= refresh.clicked();
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        if !acp {
+                            let refresh = ui
+                                .add_enabled(!busy, crate::keyboard::Button::new("Refresh"))
+                                .on_hover_text("Reload skills from the project host.")
+                                .on_disabled_hover_text("Loading skills…");
+                            ui_probe::button(ui, "agent-skills-refresh", &refresh);
+                            request |= refresh.clicked();
+                        }
+                        if busy {
+                            ui.spinner();
+                        }
+                    });
                 });
+                ui_probe::button(ui, "agent-skills-header", &header.response);
                 let search_id = ui.make_persistent_id("agent-skills-search");
                 let enter = crate::keyboard::text_submit(ui, search_id, false, &mut self.composing);
                 let search = ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
+                    layout::text_input(ui, &mut self.filter)
                         .id(search_id)
-                        .hint_text("Search skills…")
+                        .hint_text("Search by name or description…")
                         .desired_width(f32::INFINITY),
                 );
                 ui_probe::button(ui, "agent-skills-search", &search);
+                crate::keyboard::field_target(ui, "Search skills", &search);
                 if self.focus_search {
                     search.request_focus();
                     self.focus_search = false;
@@ -255,31 +274,18 @@ impl State {
                 if entries.is_empty() && !list.entries.is_empty() {
                     ui.label("No matching skills.");
                 }
-                egui::ScrollArea::vertical()
+                let rows = egui::ScrollArea::vertical()
                     .id_salt("agent-skills-list")
                     .max_height((ui.ctx().content_rect().height() * 0.45).min(360.))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 2.;
                         for entry in entries {
                             let response = ui
-                                .add_sized(
-                                    [ui.available_width(), 0.],
-                                    crate::keyboard::Button::new(if entry.scope.is_empty() {
-                                        entry.invocation.clone()
-                                    } else {
-                                        let scope = match entry.scope.as_str() {
-                                            "repo" => "Project",
-                                            "user" => "User",
-                                            "system" => "System",
-                                            "admin" => "Admin",
-                                            other => other,
-                                        };
-                                        format!("{}  ·  {scope}", entry.invocation)
-                                    }),
-                                )
-                                .on_hover_text(format!(
-                                    "{}\n{}\n{}",
-                                    entry.label, entry.description, entry.path
-                                ));
+                                .push_id((&entry.invocation, &entry.path), |ui| {
+                                    skill_row(ui, entry)
+                                })
+                                .inner;
                             ui_probe::button(
                                 ui,
                                 &format!("agent-skill:{}", entry.invocation),
@@ -288,25 +294,29 @@ impl State {
                             if response.clicked() {
                                 selected = Some(entry.invocation.clone());
                             }
-                            if !entry.description.is_empty() {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&entry.description).small().weak(),
-                                    )
-                                    .wrap(),
-                                );
-                            }
-                            if !entry.hint.is_empty() {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&entry.hint).small().weak(),
-                                    )
-                                    .wrap(),
-                                );
-                            }
-                            ui.separator();
                         }
                     });
+                let bounds = ui.interact(
+                    rows.inner_rect,
+                    ui.id().with("skills-list-bounds"),
+                    Sense::hover(),
+                );
+                ui_probe::button(ui, "agent-skills-list", &bounds);
+                ui.separator();
+                let hint = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new("Enter to insert · Esc to close")
+                            .small()
+                            .weak(),
+                    )
+                    .truncate(),
+                );
+                ui_probe::button(ui, "agent-skills-footer", &hint);
+                if acp {
+                    hint.on_hover_text(
+                        "This list updates automatically with the current conversation.",
+                    );
+                }
             });
         let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
         if self.open && !open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -336,6 +346,107 @@ impl State {
         }
         (request, inserted)
     }
+}
+
+/// One full-width target contains both the skill title and its description.
+/// Scope occupies a trailing column; long text elides without widening the popup.
+fn skill_row(ui: &mut egui::Ui, entry: &Entry) -> egui::Response {
+    let width = ui.available_width();
+    let mut frame = egui::Frame::new()
+        .corner_radius(ui.visuals().widgets.hovered.corner_radius)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .begin(ui);
+    let content = &mut frame.content_ui;
+    content.set_width((width - 20.).max(1.));
+    content.spacing_mut().item_spacing = egui::vec2(8., 4.);
+    content.horizontal(|ui| {
+        let scope = match entry.scope.as_str() {
+            "repo" => "Project",
+            "user" => "User",
+            "system" => "System",
+            "admin" => "Admin",
+            other => other,
+        };
+        let scope_width = if scope.is_empty() {
+            0.
+        } else {
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(scope.into(), font, ui.visuals().weak_text_color())
+                    .size()
+                    .x
+            })
+            .min(ui.available_width() * 0.3)
+                + ui.spacing().item_spacing.x
+        };
+        let title_width = (ui.available_width() - scope_width).max(1.);
+        let title = ui
+            .allocate_ui_with_layout(
+                egui::vec2(title_width, ui.text_style_height(&egui::TextStyle::Body)),
+                egui::Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_width(title_width);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&entry.invocation).strong())
+                            .truncate()
+                            .selectable(false),
+                    )
+                },
+            )
+            .inner;
+        ui_probe::button(
+            ui,
+            &format!("agent-skill-title:{}", entry.invocation),
+            &title,
+        );
+        if !scope.is_empty() {
+            let scope = ui.add(
+                egui::Label::new(egui::RichText::new(scope).small().weak())
+                    .truncate()
+                    .selectable(false),
+            );
+            ui_probe::button(
+                ui,
+                &format!("agent-skill-scope:{}", entry.invocation),
+                &scope,
+            );
+        }
+    });
+    if !entry.description.is_empty() {
+        let description = content.add(
+            egui::Label::new(egui::RichText::new(&entry.description).small().weak())
+                .truncate()
+                .selectable(false),
+        );
+        ui_probe::button(
+            content,
+            &format!("agent-skill-description:{}", entry.invocation),
+            &description,
+        );
+    }
+    let rect = frame.frame.outer_rect(frame.content_ui.min_rect());
+    let response = ui
+        .interact(
+            rect,
+            ui.id().with("skill-row"),
+            crate::keyboard::button_sense(ui, &entry.invocation, Sense::click()),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!(
+            "{}\n{}\n{}\n{}",
+            entry.label, entry.description, entry.hint, entry.path
+        ));
+    if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
+        frame.frame.fill = ui.style().interact(&response).weak_bg_fill;
+    }
+    frame.end(ui);
+    crate::theme::button_focus(ui, &response, None);
+    crate::keyboard::target(ui, &entry.invocation, &response);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &entry.invocation)
+    });
+    response
 }
 
 /// Replace an existing invocation token when reopening the picker at its end.
