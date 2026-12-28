@@ -31,6 +31,7 @@ from ui_harness import (
     mouse_button,
     palette_command,
     read_json_lines,
+    read_preferences,
     screenshot,
     text,
     wait_for_button,
@@ -145,9 +146,10 @@ def replace_control(name, value):
     control(name, focused=True, after_pass=before)
 
 
-def close_settings(field):
+def close_settings():
+    """Observe panel closure even when its fields are already scrolled out of view."""
     click_control("agent-settings")
-    absent(field)
+    absent("agent-settings-panel")
 
 
 def resize(width, height, content="agent-composer"):
@@ -506,6 +508,15 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             assert_metadata_only(root)
             click_control("agent-settings")
             replace_control("agent-codex-executable", "./agent.py")
+            # This scenario deliberately tests fresh chats after restart.
+            # Default-on restoration is covered by test-agent-reopen-ui.py.
+            click_control("agent-reopen-last-conversation")
+            wait_for(
+                lambda: (
+                    read_preferences(preferences).get("agent_reopen_last_conversation") == "false"
+                ),
+                "Automatic conversation reopening was not disabled for the fresh-chat scenario",
+            )
             wait_for(
                 lambda: (
                     preferences.exists()
@@ -513,7 +524,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
                 ),
                 "Agent executable preference was not saved immediately",
             )
-            close_settings("agent-codex-executable")
+            close_settings()
             # Tone choices must not start a conversation.
             select_personality(preferences, "jackson_lamb", capture=True)
             select_personality(preferences, "panne")
@@ -527,8 +538,10 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             # direct access to the existing account settings and a recheck.
             control("agent-sign-in-required")
             click_control("agent-account-settings")
-            control("agent-sign-in")
-            close_settings("agent-codex-executable")
+            NativeUI(
+                window, process, ARTIFACTS / "chat.log", base / "ui-state.json", root
+            ).scroll_to_control("agent-sign-in", over="agent-settings-panel")
+            close_settings()
             open_controls("agent-model-menu")
             control("agent-model-discovery-error")
             assert not any(m.get("method") == "model/list" for m in rpc(root)), (
@@ -792,7 +805,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             screenshot(window, "minimum-chat.png")
             resize(1380, 900)
             close_window(window, process)
-            # A native restart restores executable settings, but not the conversation.
+            # With reopening disabled, a restart restores settings but starts a fresh chat.
             before = sum(m.get("method") == "thread/start" for m in rpc(root))
             process = subprocess.Popen(
                 [str(BINARY), "--sandbox", str(root)], env=environment, stdout=log, stderr=log
@@ -812,7 +825,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
                 "Model was not saved",
             )
             screenshot(window, "local-model-settings.png")
-            close_settings("agent-codex-executable")
+            close_settings()
             send(root, "local-provider")
             scope = json.loads((root / "agent-scope.json").read_text())
             assert 'model_provider="rode_local"' in scope["argv"]
@@ -825,7 +838,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
                 lambda: agent_preferences(preferences).get("acp_program") == "./agent.py",
                 "ACP executable was not saved",
             )
-            close_settings("agent-acp-executable")
+            close_settings()
             send(root, "acp-provider")
             assert any(m.get("method") == "session/new" for m in rpc(root))
             calls_before_tone = len(rpc(root))
@@ -871,7 +884,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
                 "Claude adapter setting was not saved",
             )
             assert len(rpc(root)) == before, "Selecting Claude started an agent"
-            close_settings("agent-claude-executable")
+            close_settings()
             absent("agent-runtime-setup")
             send(root, "claude-provider")
             initialized = next(m for m in reversed(rpc(root)) if m.get("method") == "initialize")
@@ -883,7 +896,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             # The native permission selectors persist choices and affect the
             # next Codex turn while the existing outer sandbox remains active.
             select_provider(preferences, "codex")
-            close_settings("agent-codex-executable")
+            close_settings()
             open_controls("agent-access-menu")
             click_button(
                 window, process, log.name, base / "ui-state.json", "agent-approval-Never ask"
