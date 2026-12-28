@@ -99,6 +99,7 @@ CONTEXT_ENV = (
     "RODE_HTML_UI_CASE",
     "RODE_HTML_BROWSER",
     "RODE_AGENT_VISUALIZATIONS_REMOTE",
+    "RODE_AGENT_REOPEN_UI_REMOTE",
     "RODE_SPREADSHEETS_UI_CASE",
     "RODE_NOTEBOOK_FORMAT_CASE",
 )
@@ -177,6 +178,7 @@ SUITES = {
         ui("agent-questions"),
         ui("agent-file-only"),
         ui("agent-history"),
+        ui("agent-reopen"),
         ui("agent-queue"),
         ui("agent-attachments"),
         ui("agent-persistence"),
@@ -227,6 +229,7 @@ SUITES = {
     ],
     "remote-smoke": [
         ui("agent-skills", RODE_AGENT_SKILLS_UI_REMOTE="1"),
+        ui("agent-reopen", RODE_AGENT_REOPEN_UI_REMOTE="1"),
         ui("monitor-slurm", RODE_MONITOR_UI_REMOTE="1"),
         ui("agent-visualizations", RODE_AGENT_VISUALIZATIONS_REMOTE="1"),
         ui("agent-images", RODE_AGENT_IMAGES_REMOTE="1"),

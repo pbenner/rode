@@ -5,9 +5,10 @@
 //! a controller or change the agent's retained conversation.
 //!
 //! Chat checks provider account/model metadata without starting a conversation.
-//! A submitted message or explicit History starts a conversation process. Workspace/settings/feature changes stop the
-//! old process; approvals remain bounded by the enclosing sandbox. Replies may refresh clean
-//! disk-backed documents but never overwrite dirty buffers.
+//! A submitted message, explicit History or automatic reopening starts a conversation
+//! process. Workspace/settings/feature changes stop the old process; approvals remain
+//! bounded by the enclosing sandbox. Replies may refresh clean disk-backed documents
+//! but never overwrite dirty buffers.
 use super::*;
 use crate::agent::{
     self, Config, Launch, Preferences, Provider,
@@ -32,6 +33,7 @@ mod prompt_recall;
 mod questions;
 mod queue;
 mod recovery;
+mod reopen;
 mod runtime;
 mod skills;
 mod splitter;
@@ -68,6 +70,11 @@ pub(super) struct Agents {
     /// Write the display scalar only after an explicit choice in this window.
     /// Serializing an untouched default could overwrite a newer window's edit.
     show_completed_tools_edited: bool,
+    /// Desktop-wide startup choice; backend history remains on its original host.
+    reopen_last_conversation: bool,
+    /// Preserve another window's edit until this window explicitly changes the option.
+    reopen_last_conversation_edited: std::cell::Cell<bool>,
+    reopen: reopen::State,
     pending: bool,
     pub focus: bool,
     completed: u64,
@@ -126,6 +133,12 @@ impl Agents {
                 .as_deref()
                 == Some("true"),
             show_completed_tools_edited: false,
+            reopen_last_conversation: storage
+                .and_then(|s| s.get_string("agent_reopen_last_conversation"))
+                .as_deref()
+                != Some("false"),
+            reopen_last_conversation_edited: std::cell::Cell::new(false),
+            reopen: reopen::State::load(storage),
             pending: false,
             focus: false,
             completed: 0,
@@ -148,9 +161,16 @@ impl Agents {
                 .into(),
         }
     }
-    /// Save bounded host/project configuration plus the independent global
-    /// display choice, excluding transcripts, credentials and live jobs.
+    /// Save bounded configuration and conversation references plus global display
+    /// and startup choices, excluding transcripts, credentials and live jobs.
     pub(super) fn store(&self, storage: &mut dyn eframe::Storage) {
+        self.reopen.store(storage);
+        if self.reopen_last_conversation_edited.replace(false) {
+            storage.set_string(
+                "agent_reopen_last_conversation",
+                self.reopen_last_conversation.to_string(),
+            );
+        }
         if self.show_completed_tools_edited {
             storage.set_string(
                 "agent_show_completed_tools",
@@ -167,6 +187,17 @@ impl Agents {
         self.show_completed_tools = enabled;
         self.show_completed_tools_edited = true;
         self.pending = true;
+    }
+    /// Startup preferences do not reconfigure a working agent.
+    fn set_reopen_last_conversation(&mut self, enabled: bool) {
+        self.reopen_last_conversation = enabled;
+        self.reopen_last_conversation_edited.set(true);
+        self.pending = true;
+        if enabled {
+            self.reopen.reset_attempt();
+        } else {
+            self.cancel_reopen();
+        }
     }
     /// Record the current host/project configuration while keeping the saved map within
     /// its entry and serialized-byte budgets; mark the preference write pending.
@@ -230,6 +261,8 @@ impl Agents {
         if !self.can_start_new_chat() {
             return false;
         }
+        self.cancel_reopen();
+        self.pending |= self.reopen.forget_current();
         self.browser = None;
         self.history_open = false;
         self.replace_chat();
@@ -518,6 +551,9 @@ impl EditorApp {
         }
         if let Some(fresh) = actions.recover {
             self.agents.recover(&environment, fresh, ctx);
+        }
+        if actions.reopen {
+            self.agents.begin_reopen(&environment, ctx);
         }
         self.agents.flush_queue();
     }

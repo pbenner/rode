@@ -36,8 +36,8 @@ impl QueueRequest {
         super::response_style::requires_confirmation(&self.operation)
     }
 }
-/// One controlling attachment. Only an explicit message or History creates a
-/// controller; setting persistence before Send creates no process.
+/// One controlling attachment. Messages and history restoration create controllers;
+/// metadata checks and setting persistence alone create no process.
 pub struct Client {
     launch: Launch,
     ready: mpsc::Receiver<Result<(service::Reply, Info), String>>,

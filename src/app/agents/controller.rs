@@ -55,6 +55,8 @@ impl Agents {
             "Select a conversation or close History before sending."
         } else if self.attaching {
             "Wait for the agent session to reattach."
+        } else if self.reopen.active() {
+            "Wait for the last conversation to reopen, or choose New chat."
         } else if self
             .prompt_reader
             .as_ref()
@@ -101,6 +103,8 @@ impl Agents {
 
     /// Invalidate discovery/queue state and disconnect the current controller after project settings change.
     pub(super) fn stop_project(&mut self) {
+        self.cancel_reopen();
+        self.reopen.reset_attempt();
         self.images.clear();
         self.visualizations.clear();
         self.catalog = None;
@@ -153,6 +157,8 @@ impl Agents {
 
     /// Release the current conversation on a context change while retaining pending cleanup work.
     pub(super) fn leave_project(&mut self) {
+        self.cancel_reopen();
+        self.reopen.reset_attempt();
         self.catalog = None;
         self.skills.clear();
         self.runtime.reset();
@@ -218,6 +224,7 @@ impl Agents {
             self.chat.notice(&reason);
             return;
         }
+        self.cancel_reopen();
         let text = self.draft.clone();
         let files = self.files.files.clone();
         let result = if self.chat.busy || self.queue.waiting_for_reply() || !self.queue.is_empty() {
@@ -301,6 +308,7 @@ impl Agents {
 
     /// Start read-only history discovery with captured host and interpreter authority.
     pub(super) fn open_history(&mut self, environment: &Environment, ctx: &egui::Context) {
+        self.cancel_reopen();
         let launch = self.launch(environment);
         let context = ctx.clone();
         match agent::history::Browser::open_service_scoped(
@@ -354,12 +362,20 @@ impl Agents {
             self.catalog = None;
             self.skills.clear();
         }
+        if self.reopen.observe_context(environment, &self.config) {
+            self.browser = None;
+            self.history_open = false;
+        }
         if !visible
             || self
                 .browser
                 .as_ref()
                 .is_some_and(|browser| !browser.uses_interpreter(&environment.python))
         {
+            if self.reopen.active() {
+                self.cancel_reopen();
+                self.reopen.reset_attempt();
+            }
             self.browser = None;
             self.history_open = false;
             self.composing = false;
@@ -412,11 +428,16 @@ impl Agents {
             && let Some(config) = self.chat.attached_config().cloned()
         {
             self.config = config;
+            self.reopen.observe_context(environment, &self.config);
             self.composer
                 .restore_history(self.chat.input_history().map(str::to_owned));
             self.arguments =
                 serde_json::to_string(self.config.acp_arguments()).unwrap_or_else(|_| "[]".into());
             self.save_config();
+            self.attaching = false;
+        }
+        if self.attaching && !self.chat.work_pending() && !self.chat.connected() && !self.chat.busy
+        {
             self.attaching = false;
         }
         if let Some(error) = self.poll_background(&self.launch(environment), background_open, ctx) {
@@ -427,18 +448,24 @@ impl Agents {
             if browser.busy {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
-            if !self.chat.busy
-                && let Some(restored) = browser.take_restored()
-            {
-                self.replace_chat();
-                self.chat.restore(restored);
-                self.composer
-                    .restore_history(self.chat.input_history().map(str::to_owned));
-                self.browser = None;
-                self.history_open = false;
-                self.focus = true;
-            }
         }
+        self.poll_reopen(environment, ctx);
+        if !self.chat.busy
+            && let Some(restored) = self
+                .browser
+                .as_mut()
+                .and_then(agent::history::Browser::take_restored)
+        {
+            self.reopen.finish();
+            self.replace_chat();
+            self.chat.restore(restored);
+            self.composer
+                .restore_history(self.chat.input_history().map(str::to_owned));
+            self.browser = None;
+            self.history_open = false;
+            self.focus = true;
+        }
+        self.remember_conversation();
         if !self.chat.queue_pending()
             && self.queue.command().is_none()
             && let Some(view) = self.chat.queue_view()

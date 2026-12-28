@@ -44,6 +44,17 @@ selection or use **Copy response**. Completed successful tools collapse into
 **Completed activity**; expand a group to inspect it. Enable **Agent settings →
 Keep completed tool activity visible** to keep every tool row visible.
 
+Use **Agent settings → Automatically reopen the last conversation** to return
+to the chat you last had open for each project and agent. This desktop-wide
+option is enabled by default and can be turned off. It reconnects a free running
+chat or restores that exact conversation from backend history, without sending a
+message. Chats controlled by another window require an explicit takeover in
+**Running**. **New chat** clears the remembered conversation for the current
+project and agent. RODE saves only
+opaque conversation references; transcripts remain with the backend on its host.
+If no conversation has been remembered yet, open one from **History** or start a
+chat once.
+
 Drag the divider above the Send toolbar to resize the composer; double-click to
 reset. With the divider focused, **Up/Down** resizes and **Home** resets it. At the
 start of the input (**Ctrl+Home**), **Up/Down** recalls earlier prompts; Down past

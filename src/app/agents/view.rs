@@ -24,6 +24,7 @@ pub(super) enum Metadata {
 
 #[derive(Default)]
 pub(super) struct Actions {
+    pub reopen: bool,
     pub images: Vec<(u64, String)>,
     pub visualizations: Vec<(u64, String, bool)>,
     pub open_file: Option<String>,
@@ -261,13 +262,18 @@ impl Agents {
                 let running_button = ui.add_enabled(!offline, crate::keyboard::Button::new("Running")).on_hover_text("Reattach or stop background agent sessions on this host");
                 ui_probe::button(ui, "agent-running", &running_button);
                 if running_button.clicked() { running = true; }
+                if agents.reopen.active() { ui.spinner(); }
                 let account = authentication::status(agents);
                 let account_label = if account == agent::account::Status::Required {Some(account.label())}
                     else if account == agent::account::Status::Unknown && !agents.chat.busy {
                         Some(if agents.catalog.as_ref().is_some_and(agent::controls::Catalog::busy) {"Checking account…"} else {account.label()})
                     } else {None};
-                let status = ui.add(egui::Label::new(RichText::new(account_label.unwrap_or(if agents.chat.status.is_empty() {"Ready to start"} else {&agents.chat.status})).size(12.).color(if offline || account == agent::account::Status::Required {palette.error}else{palette.accent})).truncate());
+                let status = ui.add(egui::Label::new(RichText::new(if agents.reopen.active() { "Reopening last conversation…" } else { account_label.unwrap_or(if agents.chat.status.is_empty() {"Ready to start"} else {&agents.chat.status}) }).size(12.).color(if offline || account == agent::account::Status::Required {palette.error}else{palette.accent})).truncate());
                 ui_probe::button(ui, "agent-status", &status);
+                if agents.chat.connected() {
+                    if let Some(id) = agents.chat.native_id() { ui_probe::value(ui, "agent-native-id", &status, id); }
+                    if let Some(id) = agents.chat.conversation_id() { ui_probe::value(ui, "agent-conversation-id", &status, id); }
+                }
             });
             ui.add(egui::Label::new(palette.tag(&root)).truncate()).on_hover_text(&root);
             if agents.config.provider.is_local() && !answering {
@@ -299,6 +305,10 @@ impl Agents {
                         .on_hover_text("Keep finished commands, file changes and tool calls in the conversation. Output remains expandable. This display preference applies to all projects and can change while the agent is working.");
                     ui_probe::button(ui, "agent-show-completed-tools", &activity);
                     if activity.changed() { agents.set_show_completed_tools(agents.show_completed_tools); }
+                    let reopen = crate::keyboard::checkbox(ui, &mut agents.reopen_last_conversation, "Automatically reopen the last conversation")
+                        .on_hover_text("Reopen the conversation you last had open for this project and agent. Reconnect to a free running chat or restore its history; never take over another window or send a message. This preference applies to all projects.");
+                    ui_probe::button(ui, "agent-reopen-last-conversation", &reopen);
+                    if reopen.changed() { agents.set_reopen_last_conversation(agents.reopen_last_conversation); }
                     ui.add_enabled_ui(!agents.chat.busy && !agents.chat.queue_pending(),|ui| {
                         if agents.config.provider.is_acp() {
                             let claude = agents.config.provider.is_claude();
@@ -348,7 +358,7 @@ impl Agents {
                         sign_in = account_settings.sign_in;
                         if account_settings.check { metadata = Some(Metadata::Account); }
                     }
-                    ui.label(RichText::new("Agent settings are saved for this project; display preferences apply to all projects. Model and Access controls are below. Executable/provider changes start a new conversation. Use the agent's login or environment for credentials.").small().color(palette.muted));
+                    ui.label(RichText::new("Agent settings are saved for this project; display and startup preferences apply to all projects. Model and Access controls are below. Executable/provider changes start a new conversation. Use the agent's login or environment for credentials.").small().color(palette.muted));
                 });
                 });
                 ui_probe::button(ui, "agent-settings-panel", &settings.response);
@@ -657,6 +667,13 @@ impl Agents {
             agents.chat.notice(&error.to_string());
         }
         Some(Actions {
+            reopen: agents.reopen_last_conversation
+                && !offline
+                && !modal
+                && !installing
+                && runtime_available == Some(true)
+                && !agents.authentication.open
+                && !agents.authentication.pending(),
             images: if offline || modal {
                 vec![]
             } else {
@@ -692,6 +709,16 @@ impl Agents {
         enabled: bool,
         ctx: &egui::Context,
     ) {
+        if history_action.close
+            || history_action.refresh
+            || history_action.more
+            || history_action.resume.is_some()
+            || history_action.scope.is_some()
+            || history_action.delete.is_some()
+            || history_action.running
+        {
+            self.reopen.finish();
+        }
         if history_action.close {
             self.browser = None;
             self.history_open = false;

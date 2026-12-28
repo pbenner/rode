@@ -67,6 +67,11 @@ pub(super) fn persistence(
             })
     }).inner.response;
     super::super::ui_probe::button(ui, "agent-persistence", &response);
+    super::super::ui_probe::button(
+        ui,
+        &format!("agent-persistence:{}", mode.label().to_lowercase()),
+        &response,
+    );
     response.on_hover_text("Auto finishes detached work and then exits. On retains idle chats; Off stops when the view closes. Permissions still require your answers.")
         .on_disabled_hover_text("Waiting for native agent startup or persistence acknowledgement.");
     if selected != mode
@@ -276,19 +281,33 @@ impl EditorApp {
     /// Attach or take over the controller explicitly selected in Running agents.
     fn attach_running_agent(&mut self, info: Info, takeover: bool, ctx: &egui::Context) {
         let launch = self.agent_launch();
+        self.agents.attach_running(launch, info, takeover, ctx);
+    }
+}
+
+impl Agents {
+    /// Share the same ownership-checked attachment for Running and automatic reopening.
+    pub(super) fn attach_running(
+        &mut self,
+        launch: Launch,
+        info: Info,
+        takeover: bool,
+        ctx: &egui::Context,
+    ) {
+        self.cancel_reopen();
         let wake = ctx.clone();
-        self.agents.browser = None;
-        self.agents.history_open = false;
-        self.agents.history_delete = None;
-        self.agents.replace_chat();
+        self.browser = None;
+        self.history_open = false;
+        self.history_delete = None;
+        self.replace_chat();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.request_repaint());
         if takeover {
-            self.agents.chat.take_over(launch, info, wake);
+            self.chat.take_over(launch, info, wake);
         } else {
-            self.agents.chat.attach(launch, info, wake);
+            self.chat.attach(launch, info, wake);
         }
-        self.agents.attaching = true;
-        self.agents.focus = true;
+        self.attaching = true;
+        self.focus = true;
     }
 }
 
