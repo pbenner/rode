@@ -5,6 +5,7 @@
 pub mod panel;
 pub mod server;
 
+pub mod collaboration;
 pub mod manifest;
 pub mod tool;
 

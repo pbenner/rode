@@ -759,7 +759,7 @@ class RunnerTests(unittest.TestCase):
     def test_bundle_uses_cargo_paths_and_retains_executable_modes(self):
         build = self.root / "target/ci"
         build.mkdir(parents=True)
-        for name in ["rode", "rode-sessiond", "rode-stocks", "rode-quarto"]:
+        for name in ["rode", "rode-sessiond", "rode-stocks", "rode-quarto", "rode-teamtype"]:
             (build / name).write_text(name)
             (build / name).chmod(0o755)
         helper = self.root / "target/release/rode-sessiond-static"
@@ -790,11 +790,15 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(archive.getmember("target/ci/rode-stocks").mode, 0o755)
             self.assertEqual(archive.extractfile("target/ci/rode-quarto").read(), b"rode-quarto")
             self.assertEqual(archive.getmember("target/ci/rode-quarto").mode, 0o755)
+            self.assertEqual(
+                archive.extractfile("target/ci/rode-teamtype").read(), b"rode-teamtype"
+            )
+            self.assertEqual(archive.getmember("target/ci/rode-teamtype").mode, 0o755)
             self.assertEqual(archive.extractfile("target/ci/tools/ruff").read(), b"pinned ruff")
             self.assertEqual(archive.getmember("target/ci/tools/ruff").mode, 0o755)
 
     def test_workspace_requires_the_transferred_stocks_provider_before_running_cases(self):
-        for name in ["rode", "rode-sessiond-static", "rode-stocks", "rode-quarto"]:
+        for name in ["rode", "rode-sessiond-static", "rode-stocks", "rode-quarto", "rode-teamtype"]:
             path = self.root / "target/ci" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture")
@@ -813,6 +817,7 @@ class RunnerTests(unittest.TestCase):
             "rode",
             "rode-sessiond-static",
             "rode-quarto",
+            "rode-teamtype",
             "tools/ruff",
             "tests/ssh_roundtrip",
         ]:

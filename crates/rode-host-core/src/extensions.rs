@@ -70,6 +70,8 @@ pub enum Feature {
     Notebooks,
     /// Optional Quarto source notebooks and publishing commands; disabled by default.
     Quarto,
+    /// Optional project-host collaborative text editing; disabled by default.
+    Teamtype,
     /// Marp slide previews and exports.
     Marp,
     /// LaTeX compiler/format/check tools.
@@ -101,6 +103,7 @@ impl Feature {
             Self::Notebooks => "rode.notebooks",
             // Retain existing notebooks and preferences when adopting the included provider.
             Self::Quarto => "pbenner.quarto",
+            Self::Teamtype => "pbenner.teamtype",
             Self::Marp => "rode.marp",
             Self::Latex => "rode.latex",
             Self::Debugger => "rode.debugger",
@@ -298,6 +301,12 @@ impl Registry {
                 "Opened notebook / explicit Run",
             ),
             (
+                Feature::Teamtype,
+                "Teamtype",
+                "Peer-to-peer collaborative text editing using a separately installed Teamtype daemon.",
+                "Explicit Connect in Collaboration",
+            ),
+            (
                 Feature::Quarto,
                 "Quarto",
                 "Edit .qmd as notebook cells and publish through Quarto on the project host.",
@@ -333,6 +342,7 @@ impl Registry {
                     "api":1,"id":feature.id(),"name":name,"version":"0.1.0","description":description,
                     "contributions":[{"kind":"panel","host":"desktop","protocol":2,"icon":"chart","tool":{"program":"rode-stocks","args":["--stdio"]}}]
                     })).expect("bundled manifest is valid")),
+                    Feature::Teamtype => Some(serde_json::from_str(include_str!("../../rode-teamtype/manifest.json")).expect("bundled Teamtype manifest is valid")),
                     Feature::Quarto => Some(serde_json::from_str(include_str!("../../rode-quarto/manifest.json")).expect("bundled Quarto manifest is valid")),
                     _ => None,
                 },
@@ -407,10 +417,12 @@ impl Registry {
     /// Return the effective enabled state for an identifier.
     pub fn enabled(&self, id: &str) -> bool {
         self.entries.iter().find(|e| e.id == id).is_some_and(|e| {
-            self.preferences.get(id).and_then(|p| p.enabled).unwrap_or(
-                e.feature
-                    .is_some_and(|feature| !matches!(feature, Feature::Mise | Feature::Quarto)),
-            )
+            self.preferences
+                .get(id)
+                .and_then(|p| p.enabled)
+                .unwrap_or(e.feature.is_some_and(|feature| {
+                    !matches!(feature, Feature::Mise | Feature::Quarto | Feature::Teamtype)
+                }))
         })
     }
     /// One contribution inventory for menus, activity buttons and execution.
@@ -479,8 +491,7 @@ impl Registry {
             entry
                 .manifest
                 .as_ref()
-                .and_then(Manifest::project_tool)
-                .is_some()
+                .is_some_and(Manifest::project_scoped)
         };
         fn settings(prefs: &Preference) -> Option<&BTreeMap<String, serde_json::Value>> {
             (!prefs.settings.is_empty()).then_some(&prefs.settings)
@@ -494,6 +505,7 @@ impl Registry {
                 (
                     &e.id,
                     e.manifest.as_ref().and_then(Manifest::project_tool),
+                    e.manifest.as_ref().and_then(Manifest::collaboration),
                     self.preferences.get(&e.id).and_then(settings),
                 )
             });
@@ -505,6 +517,7 @@ impl Registry {
                 (
                     &e.id,
                     e.manifest.as_ref().and_then(Manifest::project_tool),
+                    e.manifest.as_ref().and_then(Manifest::collaboration),
                     other.preferences.get(&e.id).and_then(settings),
                 )
             });
@@ -654,7 +667,9 @@ pub fn included_program(program: &str) -> String {
 /// Resolve the included project provider on its execution host; explicit paths
 /// and third-party programs keep their declared command unchanged.
 pub fn project_program(invocation: &Invocation) -> String {
-    if invocation.extension == Feature::Quarto.id() && invocation.program == "rode-quarto" {
+    if (invocation.extension == Feature::Quarto.id() && invocation.program == "rode-quarto")
+        || (invocation.extension == Feature::Teamtype.id() && invocation.program == "rode-teamtype")
+    {
         included_program(&invocation.program)
     } else {
         invocation.program.clone()

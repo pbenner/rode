@@ -1,0 +1,17 @@
+{
+  "api": 1,
+  "id": "pbenner.teamtype",
+  "name": "Teamtype",
+  "version": "0.1.0",
+  "description": "Collaborative text editing with Teamtype-compatible editors on the project host. Requires the separately installed Teamtype daemon.",
+  "contributions": [
+    {"kind": "collaboration", "host": "project", "protocol": 1,
+     "tool": {"program": "rode-teamtype", "args": ["--client"]}},
+    {"kind": "project-tool", "host": "project",
+     "tool": {"program": "rode-teamtype", "args": ["--stdio"], "commands": [
+       {"id": "teamtype.share", "title": "Share project", "input": "file"},
+       {"id": "teamtype.join", "title": "Join shared project", "input": "file"},
+       {"id": "teamtype.check", "title": "Check installation", "input": "file"}
+     ]}}
+  ]
+}

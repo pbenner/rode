@@ -27,6 +27,7 @@ nav:
           - System monitor: monitor.md
       - Editing and documents:
           - Editing and shortcuts: editing.md
+          - Collaborative editing: collaboration.md
           - Programming languages: languages.md
           - Image previews: images.md
           - PDF previews: pdf.md

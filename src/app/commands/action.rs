@@ -176,6 +176,7 @@ impl Command {
         Self::NewTerminal,
         Self::Panel(Panel::Slurm),
         Self::Panel(Panel::Models),
+        Self::Panel(Panel::Collaboration),
         Self::PersistentTerminal,
         Self::Sessions,
         Self::TemporaryTerminal,

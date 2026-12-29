@@ -116,6 +116,13 @@ pub enum Contribution {
     },
     /// One-shot commands, formatters and checkers on the active project host.
     ProjectTool { host: Host, tool: Tool },
+    /// Persistent revisioned text/cursor provider on the captured project host.
+    Collaboration {
+        host: Host,
+        tool: Tool,
+        #[serde(default = "panel_version")]
+        protocol: u32,
+    },
 }
 /// Borrowed, normalized panel metadata shared by legacy and explicit manifests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +135,15 @@ pub struct Panel<'a> {
     pub icon: &'a str,
 }
 impl Manifest {
+    /// Persistent project-host source collaboration, separate from one-shot tools.
+    pub fn collaboration(&self) -> Option<&Tool> {
+        self.contributions
+            .iter()
+            .find_map(|contribution| match contribution {
+                Contribution::Collaboration { tool, .. } => Some(tool),
+                _ => None,
+            })
+    }
     /// Normalize either manifest form without executing or allocating an adapter.
     pub fn panel(&self) -> Option<Panel<'_>> {
         self.contributions
@@ -169,7 +185,7 @@ impl Manifest {
     }
     /// Whether changing this extension can affect project-host work.
     pub fn project_scoped(&self) -> bool {
-        self.project_tool().is_some()
+        self.project_tool().is_some() || self.collaboration().is_some()
     }
     /// Validate identities, literal executables, limits and execution boundaries.
     pub fn validate(&self) -> Result<()> {
@@ -212,10 +228,10 @@ impl Manifest {
                 "Do not mix contributions with legacy tool/panel fields"
             );
             ensure!(
-                self.contributions.len() <= 2,
-                "At most one panel and one project tool may be declared"
+                self.contributions.len() <= 3,
+                "At most one contribution of each kind may be declared"
             );
-            let (mut panels, mut tools) = (0, 0);
+            let (mut panels, mut tools, mut collaborations) = (0, 0, 0);
             for contribution in &self.contributions {
                 match contribution {
                     Contribution::Panel {
@@ -238,9 +254,34 @@ impl Manifest {
                         tool.validate()?;
                         validate_project(tool)?;
                     }
+                    Contribution::Collaboration {
+                        host,
+                        tool,
+                        protocol,
+                    } => {
+                        ensure!(
+                            *host == Host::Project,
+                            "Collaboration must run on the project host"
+                        );
+                        ensure!(*protocol == 1, "Unsupported collaboration protocol");
+                        collaborations += 1;
+                        tool.validate()?;
+                        ensure!(
+                            tool.args.len() < 64
+                                && tool.languages.is_empty()
+                                && !tool.format
+                                && !tool.check
+                                && tool.notebooks.is_empty()
+                                && tool.commands.is_empty(),
+                            "Declare one-shot tools separately from collaboration"
+                        );
+                    }
                 }
             }
-            ensure!(panels <= 1 && tools <= 1, "Duplicate contribution kind");
+            ensure!(
+                panels <= 1 && tools <= 1 && collaborations <= 1,
+                "Duplicate contribution kind"
+            );
         }
         Ok(())
     }
@@ -336,6 +377,50 @@ fn is_panel_v1(value: &u32) -> bool {
 }
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+#[cfg(test)]
+mod collaboration_tests {
+    use super::*;
+    #[test]
+    fn persistent_collaboration_is_project_scoped_and_has_separate_capabilities() {
+        let value = serde_json::json!({"api":1,"id":"example.collaboration","name":"Collaboration","version":"1","description":"Test","contributions":[{"kind":"collaboration","host":"project","protocol":1,"tool":{"program":"provider","args":["--client"]}}]});
+        let manifest: Manifest = serde_json::from_value(value.clone()).unwrap();
+        manifest.validate().unwrap();
+        assert!(manifest.project_scoped());
+        assert!(manifest.project_tool().is_none());
+        assert!(manifest.collaboration().is_some());
+        for invalid in [
+            {
+                let mut v = value.clone();
+                v["contributions"][0]["host"] = serde_json::json!("desktop");
+                v
+            },
+            {
+                let mut v = value.clone();
+                v["contributions"][0]["protocol"] = serde_json::json!(99);
+                v
+            },
+            {
+                let mut v = value.clone();
+                v["contributions"][0]["tool"]["format"] = serde_json::json!(true);
+                v
+            },
+            {
+                let mut v = value.clone();
+                let duplicate = v["contributions"][0].clone();
+                v["contributions"].as_array_mut().unwrap().push(duplicate);
+                v
+            },
+        ] {
+            assert!(
+                serde_json::from_value::<Manifest>(invalid)
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+    }
 }
 /// Validate a stable namespaced extension or command identifier.
 pub fn valid_id(id: &str) -> bool {

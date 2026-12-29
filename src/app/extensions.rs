@@ -107,6 +107,15 @@ impl EditorApp {
     }
     /// Allow core panels and only enabled optional feature panels.
     pub(super) fn panel_enabled(&self, panel: Panel) -> bool {
+        if panel == Panel::Collaboration {
+            return self.extensions.registry.entries.iter().any(|entry| {
+                self.extensions.registry.enabled(&entry.id)
+                    && entry
+                        .manifest
+                        .as_ref()
+                        .is_some_and(|manifest| manifest.collaboration().is_some())
+            });
+        }
         if panel == Panel::Extension {
             return self.extensions.registry.panels().next().is_some();
         }
@@ -330,6 +339,10 @@ impl EditorApp {
                                     ui.small(format!("Notebook formats: {} · Provider runs when a matching file opens or saves.", tool.notebooks.join(", ")));
                                 }
                             }
+                            if let Some(tool) = manifest.collaboration() {
+                                ui.small("Project host · Explicit live-buffer connection under the project's sandbox. Shared files synchronise to disk automatically.");
+                                ui.monospace(format!("{} {}", tool.program, tool.args.join(" ")));
+                            }
                         }
                     });
                     ui.add_space(8.);
@@ -450,6 +463,16 @@ impl EditorApp {
         command: &str,
         ctx: &egui::Context,
     ) {
+        self.extension_command_values(extension, command, BTreeMap::new(), ctx);
+    }
+    /// Ephemeral command values are captured for one invocation and never persisted.
+    pub(super) fn extension_command_values(
+        &mut self,
+        extension: &str,
+        command: &str,
+        values: BTreeMap<String, serde_json::Value>,
+        ctx: &egui::Context,
+    ) {
         if command == "@panel.open" {
             self.open_extension_panel(extension, ctx);
             return;
@@ -497,6 +520,7 @@ impl EditorApp {
                 return;
             }
         };
+        invocation.settings.extend(values);
         if file_input {
             invocation.document = doc.map(|d| rode_extension_api::tool::FileSnapshot {
                 revision: d.revision.clone(),

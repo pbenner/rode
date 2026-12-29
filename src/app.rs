@@ -32,6 +32,7 @@ mod areas;
 mod background_image;
 mod binary_view;
 mod chrome;
+mod collaboration;
 mod commands;
 mod connections;
 mod crash_recovery;
@@ -223,6 +224,7 @@ pub struct EditorApp {
     workbench: Workbench,
     debugger: debugging::State,
     extensions: extensions::Extensions,
+    collaboration: collaboration::State,
     workspace: workspace::Controller,
     documents: documents::Documents,
     /// Cleanup ownership survives notebook view replacement and tab removal.
@@ -369,6 +371,7 @@ impl EditorApp {
             workbench: Workbench::load(storage),
             debugger: Default::default(),
             extensions: extensions::Extensions::load(storage),
+            collaboration: collaboration::State::default(),
             workspace: Default::default(),
             documents: Default::default(),
             notebook_shutdowns: Default::default(),
@@ -736,6 +739,9 @@ impl EditorApp {
     /// creates without replacing unrelated files; acknowledgements update only the submitted
     /// baseline.
     fn save_document(&mut self, id: u64, path: String, save_as: bool, ctx: &egui::Context) {
+        if !save_as && self.collaboration_save(id, ctx) {
+            return;
+        }
         if self.explorer_state.busy {
             self.notify(
                 "Wait for the file operation to finish before saving.",
@@ -851,6 +857,7 @@ impl eframe::App for EditorApp {
         self.poll_vaults(ctx);
         self.restore_local_workspace(ctx);
         self.poll_agents(ctx);
+        self.poll_collaboration(ctx);
         self.poll_debugger(ctx);
         self.transfer_tick(ctx);
         self.shared_folders_tick(ctx);

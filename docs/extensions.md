@@ -24,6 +24,8 @@ previews, notebooks, language tools, Python environments, debugger, monitor and
 project bookmarks. [Mise](mise.md) is bundled but disabled by default and also
 requires project opt-in. Stocks and Quarto use included provider executables;
 Quarto is disabled by default.
+Teamtype is also disabled by default; its provider is included, while the
+collaboration engine is installed separately on each project host.
 
 | Feature | Guide |
 | --- | --- |
@@ -31,6 +33,7 @@ Quarto is disabled by default.
 | Live folders between hosts | [Shared folders](shared-folders.md) |
 | CPU/GPU statistics | [System monitor](monitor.md) |
 | Coding agents | [Chat](agents.md) and [setup](agent-setup.md) |
+| Cross-editor text collaboration | [Teamtype](collaboration.md) |
 | Python, formatters and project tools | [Project tools](project-tools.md) |
 | Images, PDF, HTML, PowerPoint, Word and spreadsheets | [Images](images.md), [PDF](pdf.md), [HTML](html.md), [PowerPoint](powerpoint.md), [Word](word.md), [Spreadsheets](spreadsheets.md) |
 

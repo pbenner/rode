@@ -392,6 +392,7 @@ impl EditorApp {
 
     /// Cancel connection work, clear project ownership and release only this window's private SSH master.
     pub(super) fn reset_workspace(&mut self, reason: LeaveReason) {
+        self.collaboration.disconnect();
         self.workspace.cancel_connection();
         self.clear_project(documents::Retention::Discard, reason);
         self.release_workspace_transport();

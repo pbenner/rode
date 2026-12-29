@@ -87,6 +87,7 @@ def main():
             "usr/bin/rode-sessiond",
             "usr/bin/rode-stocks",
             "usr/bin/rode-quarto",
+            "usr/bin/rode-teamtype",
             "usr/share/applications/RODE.desktop",
             "usr/share/icons/hicolor/scalable/apps/rode.svg",
             "usr/share/doc/rode/copyright",
@@ -109,14 +110,17 @@ def main():
         helper = extracted / "usr/bin/rode-sessiond"
         stocks = extracted / "usr/bin/rode-stocks"
         quarto = extracted / "usr/bin/rode-quarto"
+        teamtype = extracted / "usr/bin/rode-teamtype"
         architecture = field(package, "Architecture")
         check_elf(binary, architecture)
         check_elf(stocks, architecture)
         check_elf(quarto, architecture)
+        check_elf(teamtype, architecture)
         check_elf(helper, architecture, static=True)
         check_helper(binary, helper)
         assert "Stocks provider" in subprocess.check_output([str(stocks)], text=True)
         assert "RODE Quarto" in subprocess.check_output([str(quarto)], text=True)
+        assert "RODE Teamtype" in subprocess.check_output([str(teamtype)], text=True)
         help_text = subprocess.check_output([str(binary), "--help"], text=True)
         assert "native Rust editor" in help_text
         assert "Install Codex" in help_text and "rode-codex" not in help_text, help_text

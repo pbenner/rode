@@ -5153,6 +5153,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rode-teamtype"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rode-extension-api",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "ron"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

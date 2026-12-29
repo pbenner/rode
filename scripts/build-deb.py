@@ -313,6 +313,9 @@ def main():
     parser.add_argument(
         "--quarto", type=Path, help="existing Quarto provider executable (with --skip-build)"
     )
+    parser.add_argument(
+        "--teamtype", type=Path, help="existing Teamtype provider executable (with --skip-build)"
+    )
     parser.add_argument("--binary", type=Path, help="existing GUI executable (with --skip-build)")
     parser.add_argument(
         "--helper", type=Path, help="existing static terminal helper (with --skip-build)"
@@ -333,8 +336,10 @@ def main():
         "--shlibs-depends", help="override dpkg-shlibdeps output for a verified build environment"
     )
     args = parser.parse_args()
-    if (args.binary or args.helper or args.stocks or args.quarto) and not args.skip_build:
-        parser.error("--binary/--helper/--stocks/--quarto require --skip-build")
+    if (
+        args.binary or args.helper or args.stocks or args.quarto or args.teamtype
+    ) and not args.skip_build:
+        parser.error("--binary/--helper/--stocks/--quarto/--teamtype require --skip-build")
     tools = ["dpkg", "dpkg-deb", "readelf", CARGO, "rustc"]
     for program in tools:
         if not shutil.which(program):
@@ -356,6 +361,7 @@ def main():
         binary = (args.binary or target / "release/rode").resolve()
         stocks = (args.stocks or target / "release/rode-stocks").resolve()
         quarto = (args.quarto or target / "release/rode-quarto").resolve()
+        teamtype = (args.teamtype or target / "release/rode-teamtype").resolve()
         helper = (
             args.helper or target / helper_target / "release/rode-sessiond-standalone"
         ).resolve()
@@ -368,6 +374,7 @@ def main():
         binary = build("rode", "rode")
         stocks = build("rode-stocks", "rode-stocks")
         quarto = build("rode-quarto", "rode-quarto")
+        teamtype = build("rode-teamtype", "rode-teamtype")
         helper = Path(
             output(
                 CARGO,
@@ -378,6 +385,7 @@ def main():
         )
     check_elf(stocks, architecture)
     check_elf(quarto, architecture)
+    check_elf(teamtype, architecture)
     check_elf(binary, architecture)
     check_elf(helper, architecture, static=True)
     check_helper(binary, helper)
@@ -385,7 +393,7 @@ def main():
     shlibs = args.shlibs_depends or ", ".join(
         dict.fromkeys(
             part.strip()
-            for executable in (binary, stocks, quarto)
+            for executable in (binary, stocks, quarto, teamtype)
             for part in shared_dependencies(executable, args.maintainer).split(",")
         )
     )
@@ -395,6 +403,7 @@ def main():
         "usr/bin/rode": binary,
         "usr/bin/rode-stocks": stocks,
         "usr/bin/rode-quarto": quarto,
+        "usr/bin/rode-teamtype": teamtype,
         "usr/bin/rode-sessiond": helper,
         "usr/share/applications/RODE.desktop": ROOT / "packaging/debian/RODE.desktop",
         "usr/share/icons/hicolor/scalable/apps/rode.svg": ROOT / "assets/rode.svg",
@@ -410,7 +419,13 @@ def main():
             architecture,
             args.output or target / "debian",
             files,
-            {"usr/bin/rode", "usr/bin/rode-sessiond", "usr/bin/rode-stocks", "usr/bin/rode-quarto"},
+            {
+                "usr/bin/rode",
+                "usr/bin/rode-sessiond",
+                "usr/bin/rode-stocks",
+                "usr/bin/rode-quarto",
+                "usr/bin/rode-teamtype",
+            },
             {
                 "README.md.gz": (ROOT / "README.md").read_bytes(),
                 "THIRD-PARTY-NOTICES.gz": notices(binary),

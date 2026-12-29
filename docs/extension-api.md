@@ -415,6 +415,49 @@ A compatible host update is needed when adopting a new protocol capability.
 After that, plugin code can be rebuilt and replaced independently. There is no
 shared Rust ABI or plugin-specific code to link into RODE.
 
+## Persistent collaboration providers
+
+An extension can declare a `collaboration` contribution with `host: "project"`,
+`protocol: 1` and a `tool` containing a literal executable and argument array.
+It may also declare separate one-shot project-tool commands and a desktop panel.
+Only one contribution of each kind is accepted. Collaboration tools cannot
+declare formatting, checking, notebook formats or one-shot commands themselves.
+
+RODE starts the explicitly connected provider through its ordinary local/SSH
+process supervision, under the prepared project's policy. Installed providers
+start disabled. The Collaboration tool selects an enabled provider; no executable
+starts merely because a manifest was discovered or enabled.
+
+The persistent transport uses bounded UTF-8 JSON lines, not LSP framing. Its
+JSON-RPC 2.0 `open`, `close`, `edit` and `cursor` messages follow
+[Teamtype's documented editor protocol](https://teamtype.github.io/teamtype/editor-plugin-dev-guide.html).
+Positions use zero-based lines and **Unicode scalar columns**, not UTF-8 bytes
+or UTF-16 code units. Atomic deltas refer to one original snapshot and must not
+overlap. The editor and provider maintain separate revision counters; a remote
+edit for an obsolete editor revision is discarded without advancing the daemon
+revision. Applied remote edits are never echoed as local edits.
+Closing a buffer retires its outstanding file requests. Reopening the same URI
+waits for the close acknowledgement so queued notifications cannot reach the
+replacement binding.
+
+RODE first sends `initialize` with `params.settings`. The provider must acknowledge
+`result.auto_save: true`; this protocol explicitly represents automatic disk
+synchronisation. `checkpoint` accepts an opened file's URI and returns `uri`,
+`content` and its SHA-256 `revision`. Only matching current buffer contents can
+update the host save baseline. A `provider.error` notification terminates the
+editor connection without discarding buffers. Request errors use normal JSON-RPC
+error envelopes. Missing acknowledgements are bounded by a 30-second deadline.
+
+Current limits are 1 MiB per file, 32 open files, 128 edits per delta, 128 pending
+requests and 8 MiB per encoded message. Incoming participant records are bounded
+to 64 peers with 16 selections each. Providers must enforce their captured root
+on file operations, including symlink resolution. Project replacement, provider
+disablement/settings changes and window shutdown retire the connection.
+
+The included `pbenner.teamtype` provider translates this protocol to the external
+`teamtype client` process. See [collaboration](collaboration.md) for its explicit
+sharing terminals and undo behaviour.
+
 ## Text notebook formats and terminal commands
 
 An installed project tool can declare `"notebooks": ["qmd"]` (up to sixteen

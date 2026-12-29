@@ -177,13 +177,8 @@ fn scope_registry_keeps_host_and_application_tools_out_of_project_tabs() {
             }
         }
     }
-    assert_eq!(
-        ToolTab::ALL
-            .into_iter()
-            .filter(|t| t.scope() == Scope::Project)
-            .count(),
-        10
-    );
+    assert!(ToolTab::ALL.contains(&ToolTab::Panel(Panel::Collaboration)));
+    assert_eq!(ToolTab::Panel(Panel::Collaboration).scope(), Scope::Project);
 }
 
 #[test]

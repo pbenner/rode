@@ -1,0 +1,16 @@
+[package]
+name = "rode-teamtype"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Teamtype collaboration provider for RODE"
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+rode-extension-api = { path = "../rode-extension-api", version = "0.1.0" }
+
+[dev-dependencies]
+tempfile = "3"

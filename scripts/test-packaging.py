@@ -383,6 +383,19 @@ class UserRuntime(unittest.TestCase):
 
 
 class DebianPackage(unittest.TestCase):
+    def test_existing_binary_overrides_require_skip_build(self):
+        for flag in ["--binary", "--helper", "--stocks", "--quarto", "--teamtype"]:
+            error = io.StringIO()
+            with (
+                self.subTest(flag=flag),
+                patch.object(sys, "argv", ["build-deb.py", flag, "/existing/binary"]),
+                contextlib.redirect_stderr(error),
+                self.assertRaises(SystemExit) as failure,
+            ):
+                BUILDER["main"]()
+            self.assertEqual(failure.exception.code, 2)
+            self.assertIn("require --skip-build", error.getvalue())
+
     def test_incompatible_helper_is_rejected_before_package_assembly(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -447,6 +460,7 @@ class DebianPackage(unittest.TestCase):
                             root / "target/release/rode",
                             root / "target/release/rode-stocks",
                             root / "target/release/rode-quarto",
+                            root / "target/release/rode-teamtype",
                         ],
                     )
 

@@ -82,6 +82,7 @@ CONTEXT_ENV = (
     "RODE_GIT_AUTH_UI_REMOTE",
     "RODE_EXECUTION_UI_REMOTE",
     "RODE_MONITOR_UI_REMOTE",
+    "RODE_TEAMTYPE_UI_REMOTE",
     "RODE_SSH_RUN_TRANSPORT",
     "RODE_SSH_TEST_FILTER",
     "RODE_SSH_TEST_NO_PYTHON",
@@ -155,6 +156,7 @@ SUITES = {
         ui("navigation-areas"),
         ui("keyboard-controls"),
         ui("text-edit"),
+        ui("teamtype"),
         ui("transparency"),
         ui("extension-panels"),
         ui("extension-charts"),
@@ -347,6 +349,7 @@ SUITES = {
         remote("remote-runtimes", transport=True),
     ],
     "remote-runtimes": [
+        ui("teamtype", RODE_TEAMTYPE_UI_REMOTE="1"),
         ui("debugger", RODE_DEBUGGER_UI_REMOTE_ONLY="1"),
         ui("notebooks", RODE_NOTEBOOK_UI_REMOTE_ONLY="1"),
         ui("notebook-formats", RODE_NOTEBOOK_FORMAT_REMOTE="1"),
@@ -850,6 +853,12 @@ def suite_environment(name):
             raise SystemExit(
                 f"Missing executable Stocks provider {stocks}; build the CI bundle first"
             )
+    if name in {"workspace", "remote-runtimes"}:
+        teamtype = Path(env["RODE_TEST_BINARY"]).with_name("rode-teamtype")
+        if not os.access(teamtype, os.X_OK):
+            raise SystemExit(
+                f"Missing executable Teamtype provider {teamtype}; build the CI bundle first"
+            )
     if name in {"runtimes", "remote-runtimes"}:
         quarto = Path(env["RODE_TEST_BINARY"]).with_name("rode-quarto")
         if not os.access(quarto, os.X_OK):
@@ -990,6 +999,7 @@ def bundle():
             "rode-sessiond-static",
             "rode-stocks",
             "rode-quarto",
+            "rode-teamtype",
             "tests",
             "tools",
         ]:

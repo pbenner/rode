@@ -151,6 +151,7 @@ impl EditorApp {
                 let gutter_layout = &mut self.editor.gutter_layout;
                 let source_syntax = &mut self.editor.source_syntax;
                 let source_layout = &mut self.editor.source_layout;
+                let collaboration=&mut self.collaboration;
                 let input=&mut self.editor.input;
                 let doc = self.documents.active_mut().unwrap();
                 input.bind_source(doc.id,shortcut_style);
@@ -227,6 +228,8 @@ impl EditorApp {
                             });
                             themes.paint_glow(ui, glow, &output.galley, output.galley_pos);
                             input.after_source(ui,doc.id,&mut output,&doc.text,palette);
+                            collaboration.cursor(doc.id,&doc.text,output.cursor_range);
+                            collaboration.paint(ui,&output,doc.id,&doc.text,palette);
                             palette.paint_source_artwork(ui, &output, source_canvas);
                             ui_probe::button(ui, "source-editor", &output.response);
                             if syntax_ready.get() { ui_probe::button(ui, "source-syntax-ready", &output.response); }
