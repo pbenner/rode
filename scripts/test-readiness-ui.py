@@ -6,10 +6,12 @@ import signal
 import subprocess
 import threading
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["RODE_UI_ARTIFACTS"] = str(
     Path(__file__).resolve().parent.parent / "target/readiness-ui"
 )
+import ui_harness
 from ui_harness import (
     ARTIFACTS,
     BINARY,
@@ -17,6 +19,7 @@ from ui_harness import (
     close_window,
     fixture_directory,
     fixture_environment,
+    focus_request,
     focus_window,
     key,
     screenshot,
@@ -25,6 +28,31 @@ from ui_harness import (
     wait_for_project,
     wait_for_window,
 )
+
+
+def palette_focus_loss(ui, *, keyboard):
+    """Lose native focus before query typing or keyboard submission."""
+    observe = ui_harness.wait_for_button
+    lost_focus = False
+    boundary = "command-match:Save file" if keyboard else "command-palette-input"
+
+    def control(*args, **kwargs):
+        nonlocal lost_focus
+        point = observe(*args, **kwargs)
+        if args[4] == boundary and not lost_focus:
+            lost_focus = True
+            root = ui_harness.x11.XDefaultRootWindow(ui_harness.display)
+            assert focus_request(root), "Could not take native focus away from the fixture"
+            ui.layout(
+                lambda state: state.get("focused") is False,
+                "Fixture did not acknowledge losing native focus",
+            )
+        return point
+
+    with patch("ui_harness.wait_for_button", side_effect=control):
+        ui.command("Save file", keyboard=keyboard)
+    assert lost_focus, "The palette focus-loss regression was not exercised"
+    ui.control("source-editor-saved")
 
 
 def run(*, theme=None):
@@ -115,9 +143,16 @@ def run(*, theme=None):
                 assert not controller.is_alive(), "Frame-delay controller did not stop"
                 assert not controller_errors, controller_errors
                 assert pauses, "No delayed frames were exercised"
+                for keyboard in (False, True):
+                    key("End", ("Control_L",))
+                    text("focus handoff\n")
+                    expected += "focus handoff\n"
+                    ui.source(expected)
+                    palette_focus_loss(ui, keyboard=keyboard)
+                    assert first.read_text() == expected
                 close_window(window, process)
                 print(
-                    f"{len(pauses)} controlled GUI pauses preserve complete paths, multiline edits and modal input order."
+                    f"{len(pauses)} controlled GUI pauses preserve complete paths, multiline edits and modal input order; palette saves recover native focus for mouse and keyboard submission."
                 )
             except Exception:
                 if window is not None and process.poll() is None:

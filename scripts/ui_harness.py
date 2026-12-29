@@ -376,6 +376,7 @@ def wait_for_button(
     timeout=20,
     *,
     focused=False,
+    native_focused=False,
     changed_after=None,
     after_pass=None,
     hovered=False,
@@ -388,6 +389,8 @@ def wait_for_button(
     Input still goes through XTest; metadata cannot activate a control or start work.
     Optional focus/edit revision guards wait for dependent input to be processed,
     including when one busy native frame outlasts several keyboard shortcuts.
+    focused observes widget focus even in inactive views. Keyboard delivery can
+    also require native_focused so an inactive window cannot acknowledge input.
     after_pass also waits for cursor/selection changes that do not edit the buffer.
     hovered probes bounded interior points and requires the native pointer and hit
     test to acknowledge one before returning. This handles a notification covering
@@ -409,6 +412,8 @@ def wait_for_button(
         last = repr(state)
         observe_input_target(process, log_path, state_path, state, window)
         if state.get("pid") == process.pid and (after_pass is None or state["pass"] > after_pass):
+            if native_focused and state.get("focused") is not True:
+                continue
             if missing_ok and not any(button["name"] == name for button in state["buttons"]):
                 return None
             for button in state["buttons"]:
@@ -1114,15 +1119,35 @@ def palette_command(window, process, log_path, state_path, value, timeout=12, *,
     focus_window(window)
     with delayed_input(process):
         key("p", ("Control_L", "Shift_L"))
+    wait_for_button(window, process, log_path, state_path, "command-palette-input", timeout)
+    # A native focus handoff can finish after the palette opens. Widget focus
+    # survives that loss, so restore window focus before sending the query and
+    # require the application to acknowledge both kinds of focus.
+    focus_window(window)
     wait_for_button(
-        window, process, log_path, state_path, "command-palette-input", timeout, focused=True
+        window,
+        process,
+        log_path,
+        state_path,
+        "command-palette-input",
+        timeout,
+        focused=True,
+        native_focused=True,
     )
     with delayed_input(process):
         text(value)
     if keyboard:
         wait_for_button(window, process, log_path, state_path, "command-match:" + value, timeout)
+        focus_window(window)
         wait_for_button(
-            window, process, log_path, state_path, "command-palette-input", timeout, focused=True
+            window,
+            process,
+            log_path,
+            state_path,
+            "command-palette-input",
+            timeout,
+            focused=True,
+            native_focused=True,
         )
         key("Return")
     else:

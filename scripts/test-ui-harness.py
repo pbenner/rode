@@ -1185,6 +1185,36 @@ class ButtonReadinessTests(unittest.TestCase):
         )
         self.assertEqual(self.read.call_count, 2)
 
+    def test_widget_focus_in_an_unfocused_window_is_not_keyboard_readiness(self):
+        focused = dict(self.state, buttons=[dict(self.state["buttons"][0], focused=True)])
+        self.read.side_effect = [
+            json.dumps(focused),  # Missing native focus is not an acknowledgement.
+            json.dumps(dict(focused, focused=False)),
+            json.dumps(dict(focused, focused=True)),
+        ]
+        self.assertEqual(
+            wait_for_button(
+                0x123,
+                self.process,
+                "log",
+                "state",
+                "Install Codex",
+                focused=True,
+                native_focused=True,
+            ),
+            (190, 245),
+        )
+        self.assertEqual(self.read.call_count, 3)
+
+    def test_inactive_views_can_still_report_their_widget_focus(self):
+        self.state["focused"] = False
+        self.state["buttons"][0]["focused"] = True
+        self.read.return_value = json.dumps(self.state)
+        self.assertEqual(
+            wait_for_button(0x123, self.process, "log", "state", "Install Codex", focused=True),
+            (190, 245),
+        )
+
     def test_edit_barrier_waits_for_a_new_change_not_just_another_repaint(self):
         def snapshot(render_pass, changed):
             return json.dumps(
@@ -1337,7 +1367,7 @@ class PaletteReadinessTests(unittest.TestCase):
         self.read = patch("ui_harness.Path.read_text").start()
         patch("ui_harness.time.sleep").start()
         patch("ui_harness.window_geometry", return_value=(0, 0, 800, 600)).start()
-        patch("ui_harness.focus_window").start()
+        self.focus = patch("ui_harness.focus_window").start()
         patch("ui_harness.move_pointer").start()
         self.key = patch("ui_harness.key").start()
         self.text = patch("ui_harness.text").start()
@@ -1345,13 +1375,14 @@ class PaletteReadinessTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
 
     @staticmethod
-    def state(*names, focused=True, pid=42, render_pass=1):
+    def state(*names, focused=True, window_focused=True, pid=42, render_pass=1):
         return json.dumps(
             {
                 "pid": pid,
                 "pass": render_pass,
                 "size": [800, 600],
                 "pixels_per_point": 1,
+                "focused": window_focused,
                 "buttons": [
                     {
                         "name": name,
@@ -1397,6 +1428,36 @@ class PaletteReadinessTests(unittest.TestCase):
         self.key.assert_called_once_with("p", ("Control_L", "Shift_L"))
         self.text.assert_called_once()
 
+    def test_native_focus_is_restored_and_acknowledged_before_typing(self):
+        input_name = "command-palette-input"
+        matched = "command-match:Terminal: New terminal"
+        self.read.side_effect = [
+            self.state(input_name, window_focused=False),
+            self.state(input_name, window_focused=False),
+            self.state(input_name),
+            self.state(input_name, matched),
+            self.state(input_name, matched, render_pass=2),
+            self.state(),
+        ]
+
+        def typed(_value):
+            self.assertEqual(self.read.call_count, 3)
+            self.assertEqual(self.focus.call_args_list, [call(0x123), call(0x123)])
+
+        self.text.side_effect = typed
+        self.command()
+        self.text.assert_called_once_with("Terminal: New terminal")
+        self.key.assert_called_once_with("p", ("Control_L", "Shift_L"))
+        self.click.assert_called_once_with(60, 30, button=1)
+
+    def test_unacknowledged_window_focus_fails_before_typing_or_submission(self):
+        self.read.return_value = self.state("command-palette-input", window_focused=False)
+        with feedback_timeout(), self.assertRaisesRegex(AssertionError, "command-palette-input"):
+            self.command()
+        self.text.assert_not_called()
+        self.click.assert_not_called()
+        self.key.assert_called_once_with("p", ("Control_L", "Shift_L"))
+
     def test_keyboard_palette_waits_for_complete_query_and_never_clicks(self):
         input_name = "command-palette-input"
         matched = "command-match:Terminal: New terminal"
@@ -1404,11 +1465,18 @@ class PaletteReadinessTests(unittest.TestCase):
             self.state(input_name),
             self.state(input_name),
             self.state(input_name, matched),
-            self.state(input_name, matched),
+            self.state(input_name, matched, window_focused=False),
             self.state(input_name, matched),
             self.state(input_name),
             self.state(),
         ]
+
+        def sent(name, *_):
+            if name == "Return":
+                self.assertEqual(self.read.call_count, 5)
+                self.assertEqual(self.focus.call_count, 3)
+
+        self.key.side_effect = sent
         palette_command(
             0x123, self.process, "log", "state", "Terminal: New terminal", keyboard=True
         )
