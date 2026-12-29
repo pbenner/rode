@@ -29,6 +29,24 @@ def changed(original):
     return output.getvalue()
 
 
+def with_link(original):
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(original)) as source, zipfile.ZipFile(output, "w") as target:
+        for item in source.infolist():
+            data = source.read(item)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                data = data.replace(
+                    b"</worksheet>",
+                    b'<hyperlinks xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><hyperlink ref="A1" r:id="web"/></hyperlinks></worksheet>',
+                )
+            target.writestr(item, data)
+        target.writestr(
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="web" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/guide" TargetMode="External"/></Relationships>',
+        )
+    return output.getvalue()
+
+
 def csv_preview(ui, path, source):
     ui.open_file(path.name)
     ui.control("csv-ready")
@@ -184,7 +202,7 @@ def run():
         project = base / "project"
         project.mkdir()
         path = project / "report.XLSX"
-        original = (ROOT / "tests/fixtures/workbook.xlsx").read_bytes()
+        original = with_link((ROOT / "tests/fixtures/workbook.xlsx").read_bytes())
         path.write_bytes(original)
         notes = project / "notes.txt"
         notes.write_text("Keep this note.\n")
@@ -213,6 +231,18 @@ def run():
             ui.source(expected)
             ui.open_file(path.name)
             ui.control("spreadsheet-preview")
+            point = ui.control("spreadsheet-link:A1")
+            ui.move_pointer(*point)
+            ui.layout(
+                lambda state: state.get("cursor") == "PointingHand",
+                "Workbook link had no hand cursor",
+            )
+            ui.click("spreadsheet-link:A1", mouse_button=3)
+            ui.click("spreadsheet-copy-link")
+            ui.wait(
+                lambda: ui.clipboard() == "https://example.com/guide",
+                "Workbook hyperlink lost its destination",
+            )
             ui.control(value("spreadsheet-value:B2", "€1,234.50"))
             ui.absent("source-editor")
             ui.click("spreadsheet-cell:B4")

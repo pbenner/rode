@@ -30,9 +30,13 @@ pub struct PageText {
     pub text: String,
     /// Cells in the same order as their UTF-8 ranges.
     pub cells: Vec<TextCell>,
+    /// Clickable annotations and explicit URLs in displayed page coordinates.
+    #[serde(default)]
+    pub links: Vec<super::PageLink>,
 }
 impl PageText {
     pub(super) fn validate(&self) -> Result<()> {
+        super::links::validate(&self.links)?;
         ensure!(
             self.text.len() <= TEXT_LIMIT && self.cells.len() <= GLYPH_LIMIT,
             "Document page text exceeds its limit."
@@ -68,7 +72,17 @@ impl PageText {
     }
     /// Approximate retained allocation, used to bound the reader's text index.
     pub fn memory_size(&self) -> usize {
-        self.text.capacity() + self.cells.capacity() * std::mem::size_of::<TextCell>()
+        self.text.capacity()
+            + self.cells.capacity() * std::mem::size_of::<TextCell>()
+            + self.links.capacity() * std::mem::size_of::<super::PageLink>()
+            + self
+                .links
+                .iter()
+                .map(|link| match &link.target {
+                    super::LinkTarget::Url(url) => url.capacity(),
+                    super::LinkTarget::Page(_) => 0,
+                })
+                .sum::<usize>()
     }
 }
 
@@ -189,6 +203,8 @@ pub(super) fn page(document: &Pdf, number: usize) -> Result<PageText> {
     );
     interpret_page(page, &mut context, &mut collector);
     ensure!(!collector.overflow, "PDF page text exceeds its limit.");
+    collector.page.links = super::links::annotations(document, page);
+    super::links::detect_urls(&mut collector.page);
     collector.page.validate()?;
     Ok(collector.page)
 }

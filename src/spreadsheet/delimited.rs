@@ -141,6 +141,7 @@ fn text_cell(column: u32, text: String, header: bool) -> Cell {
         foreground: None,
         background: None,
         number_format: None,
+        link: None,
     }
 }
 

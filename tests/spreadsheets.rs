@@ -2,6 +2,36 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rode::{images, spreadsheet};
 use std::sync::{Arc, atomic::AtomicBool};
+#[path = "support/office.rs"]
+mod office;
+
+#[test]
+fn workbook_hyperlink_labels_keep_targets_and_reject_file_launches() {
+    let relation = r#"<Relationship Id="web" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/guide" TargetMode="External"/><Relationship Id="file" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="file:///etc/passwd" TargetMode="External"/>"#;
+    let bytes = office::with_link(
+        include_bytes!("fixtures/workbook.xlsx"),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            xml.replace("</worksheet>",r#"<hyperlinks xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><hyperlink ref="A1:B1" r:id="web"/><hyperlink ref="A2" r:id="file"/></hyperlinks></worksheet>"#)
+        },
+        relation,
+    );
+    let loaded = spreadsheet::load(
+        &STANDARD.encode(bytes),
+        &Arc::new(images::Budget::default()),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let sheet = &loaded.book.sheets[0];
+    assert_eq!(sheet.cell(0, 0).unwrap().text, "Project");
+    for column in [0, 1] {
+        assert_eq!(
+            sheet.cell(0, column).unwrap().link.as_deref(),
+            Some("https://example.com/guide")
+        );
+    }
+    assert!(sheet.cell(1, 0).unwrap().link.is_none());
+}
 
 #[test]
 fn csv_uses_the_bounded_decoder_without_interpreting_values_as_formulas() {

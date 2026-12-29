@@ -32,6 +32,12 @@ Workbook decoding runs in a separate process with the document readers' memory
 limit and a timeout. Oversized or invalid workbooks report an error rather than
 being silently truncated.
 
+Excel `.xlsx` and `.xlsm` hyperlink cells retain their web/email destinations,
+including links whose label differs from the URL. Click to open a link, or use
+**Open link** / **Copy link address** in its context menu. Cells displaying an
+explicit web or email URL work in every table format. In editable text tables,
+use **Ctrl+click** to open links; ordinary clicks retain cell selection and editing.
+
 ## CSV and TSV
 
 Open a `.csv` or `.tsv` file to view it in the same grid, with selection, copying,

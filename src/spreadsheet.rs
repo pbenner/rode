@@ -84,6 +84,15 @@ pub struct Cell {
     pub background: Option<[u8; 3]>,
     /// Original number format for inspection.
     pub number_format: Option<String>,
+    /// External hyperlink destination retained separately from its displayed label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+impl Cell {
+    /// Workbook hyperlinks take precedence over a cell displaying a plain URL.
+    pub(crate) fn external_link(&self) -> Option<&str> {
+        crate::document_links::external(self.link.as_deref().unwrap_or(&self.text))
+    }
 }
 impl Sheet {
     /// Look up a cell by absolute zero-based coordinates.
@@ -166,6 +175,46 @@ fn text(data: &Data) -> String {
     }
 }
 
+/// Expand hyperlink ranges only over populated cells, accounting for repeated
+/// target strings before allocating them into the worksheet snapshot.
+fn cell_links(
+    positions: &BTreeMap<(u32, u32), Option<&Data>>,
+    hyperlinks: Vec<calamine::Hyperlink>,
+    allowance: usize,
+) -> Result<BTreeMap<(u32, u32), String>> {
+    let mut links = BTreeMap::new();
+    let mut work = 0;
+    let mut bytes = 0;
+    for hyperlink in hyperlinks {
+        let Some(url) = hyperlink
+            .target
+            .as_deref()
+            .and_then(crate::document_links::external)
+        else {
+            continue;
+        };
+        for (&(row, column), _) in
+            positions.range((hyperlink.range.start.0, 0)..=(hyperlink.range.end.0, u32::MAX))
+        {
+            work += 1;
+            ensure!(
+                work <= MAX_CELLS * 4,
+                "Worksheet hyperlink ranges exceed the preview allowance"
+            );
+            if hyperlink.contains(row, column) {
+                let old = links.get(&(row, column)).map_or(0, String::len);
+                bytes = bytes - old + url.len();
+                ensure!(
+                    bytes <= allowance,
+                    "Workbook text exceeds the 64 MiB preview allowance"
+                );
+                links.insert((row, column), url.to_owned());
+            }
+        }
+    }
+    Ok(links)
+}
+
 fn parse(bytes: Vec<u8>) -> Result<Workbook> {
     let mut source = calamine::open_workbook_auto_from_rs(Cursor::new(Arc::<[u8]>::from(bytes)))
         .context("Cannot open workbook: invalid, encrypted or unsupported spreadsheet")?;
@@ -178,6 +227,16 @@ fn parse(bytes: Vec<u8>) -> Result<Workbook> {
     let mut count = 0;
     let mut text_bytes = 0;
     for name in names {
+        let hyperlinks = match &mut source {
+            calamine::Sheets::Xlsx(book) => book
+                .hyperlinks_by_sheet_name(&name)
+                .context("Cannot read worksheet hyperlinks")?,
+            _ => vec![],
+        };
+        ensure!(
+            hyperlinks.len() <= 10_000,
+            "Worksheet has too many hyperlinks"
+        );
         let values = match source.worksheet_range(&name) {
             Ok(values) => values,
             Err(error) => {
@@ -222,6 +281,7 @@ fn parse(bytes: Vec<u8>) -> Result<Workbook> {
             count <= MAX_CELLS,
             "Workbook exceeds one million populated cells"
         );
+        let mut links = cell_links(&positions, hyperlinks, MAX_TEXT - text_bytes)?;
         let mut rows: BTreeMap<u32, Vec<Cell>> = BTreeMap::new();
         let mut last = (0, 0);
         for ((row, column), value) in positions {
@@ -278,10 +338,12 @@ fn parse(bytes: Vec<u8>) -> Result<Workbook> {
                 number_format: style
                     .and_then(|style| style.number_format.as_ref())
                     .map(|format| format.format_code.clone()),
+                link: links.remove(&(row, column)),
             };
             text_bytes += cell.text.len()
                 + cell.formula.len()
-                + cell.number_format.as_ref().map_or(0, String::len);
+                + cell.number_format.as_ref().map_or(0, String::len)
+                + cell.link.as_ref().map_or(0, String::len);
             ensure!(
                 text_bytes <= MAX_TEXT,
                 "Workbook text exceeds the 64 MiB preview allowance"
@@ -308,6 +370,29 @@ fn parse(bytes: Vec<u8>) -> Result<Workbook> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hyperlink_ranges_account_for_repeated_targets_before_allocating_them() {
+        let positions = [((0, 0), None), ((0, 1), None), ((1, 1), None)].into();
+        let url = "https://example.com/guide";
+        let link = calamine::Hyperlink {
+            range: calamine::Dimensions::new((0, 0), (1, 1)),
+            target: Some(url.into()),
+            location: None,
+            displayed_text: None,
+            tooltip: None,
+        };
+        let links =
+            cell_links(&positions, vec![link.clone(), link.clone()], url.len() * 3).unwrap();
+        assert_eq!(links.len(), 3);
+        assert!(links.values().all(|target| target == url));
+        assert!(
+            cell_links(&positions, vec![link], url.len() * 2)
+                .unwrap_err()
+                .to_string()
+                .contains("preview allowance")
+        );
+    }
 
     #[test]
     fn workbook_values_styles_formulas_and_sparse_coordinates_are_preserved() {

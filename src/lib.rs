@@ -59,6 +59,7 @@ pub mod theme;
 pub(crate) mod transfers;
 pub mod vault;
 
+mod document_links;
 mod document_worker;
 mod keyboard;
 mod pipe;

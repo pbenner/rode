@@ -2,6 +2,7 @@
 """Native read-only PDFs, page navigation/reload and local/SSH sandbox reads."""
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -30,6 +31,30 @@ from ui_harness import (
 )
 
 FIXTURE = Path(__file__).resolve().parent.parent / "tests/fixtures/pages.pdf"
+
+
+def with_links(source):
+    objects = dict(re.findall(rb"(\d+) 0 obj\n(.*?)\nendobj", source, re.S))
+    objects[b"3"] = objects[b"3"].replace(b"/Contents", b"/Annots [8 0 R 9 0 R] /Contents")
+    objects[b"8"] = (
+        b"<< /Subtype /Link /Rect [50 380 240 410] /A << /S /URI /URI (https://example.com/guide) >> >>"
+    )
+    objects[b"9"] = b"<< /Subtype /Link /Rect [50 360 240 375] /Dest [4 0 R /Fit] >>"
+    output = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number in range(1, len(objects) + 1):
+        offsets.append(len(output))
+        output.extend(
+            str(number).encode() + b" 0 obj\n" + objects[str(number).encode()] + b"\nendobj\n"
+        )
+    xref = len(output)
+    output.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for offset in offsets:
+        output.extend(f"{offset:010} 00000 n \n".encode())
+    output.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    )
+    return bytes(output)
 
 
 def wait_for(check, message):
@@ -111,7 +136,7 @@ def run(remote=False):
         root = base / "project"
         root.mkdir()
         pdf = root / "report.PDF"
-        pdf.write_bytes(FIXTURE.read_bytes())
+        pdf.write_bytes(with_links(FIXTURE.read_bytes()))
         notes = root / "notes.txt"
         notes.write_text("Keep this note.\n")
         private = base / "private.pdf"
@@ -157,6 +182,23 @@ def run(remote=False):
                     lambda: color(ui, label + "-first-page.png", "red"),
                     "First PDF page missing",
                 )
+                point = ui.control("pdf-link:1:0")
+                ui.move_pointer(*point)
+                ui.layout(
+                    lambda state: state.get("cursor") == "PointingHand",
+                    "PDF link had no hand cursor",
+                )
+                ui.click("pdf-link:1:0", mouse_button=3)
+                ui.click("pdf-copy-link")
+                ui.wait(
+                    lambda: ui.clipboard() == "https://example.com/guide",
+                    "PDF link lost its destination",
+                )
+                ui.click("pdf-link:1:1")
+                ui.control("pdf-current-page:2")
+                ui.control("pdf-page-ready:2")
+                ui.click("pdf-previous")
+                ui.control("pdf-page-ready:1")
                 start = text_point(ui, 1)
                 end = text_point(ui, 1, end=True)
                 ui.move_pointer(*start)

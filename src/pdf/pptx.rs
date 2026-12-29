@@ -5,6 +5,7 @@ use super::renderer::Raster;
 use super::*;
 
 mod fonts;
+mod links;
 mod text;
 
 pub(super) struct Presentation {
@@ -54,7 +55,7 @@ impl Presentation {
             .deck
             .render_slide(page - 1)
             .context("Cannot lay out this PowerPoint slide's text")?;
-        text::collect(&rendered.display_list)
+        text::collect_with_links(&rendered.display_list, &links::spans(&self.deck, page))
     }
     pub(super) fn render(&self, page: usize, side: usize) -> Result<Raster> {
         ensure!(

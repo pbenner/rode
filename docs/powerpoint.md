@@ -19,6 +19,11 @@ Slides use a persistent, private desktop renderer and the existing bounded page 
 
 ## Select, copy and find text
 
+Text hyperlinks and explicit web/email URLs are clickable, with a hand cursor
+and destination tooltip. Internal slide links navigate within the presentation.
+Right-click a link for **Open link** or **Copy link address**; dragging still
+selects text. These controls also work in continuous and fullscreen views.
+
 Drag across slide text to select it, or double-click a word. Press **Ctrl+C** or
 choose **Copy** from the right-click menu. **Ctrl+A**, or **Select slide text** in
 that menu, selects the current slide's text. Use the middle mouse button to pan

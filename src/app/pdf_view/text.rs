@@ -30,6 +30,8 @@ pub(super) struct State {
     selection: Option<(Position, Position)>,
     dragging: bool,
     drag_target: Option<(f32, Position)>,
+    context_link: Option<pdf::LinkTarget>,
+    link_press: Option<(usize, usize)>,
 }
 impl State {
     fn stop_dragging(&mut self) {
@@ -41,6 +43,8 @@ impl State {
         self.active = None;
         self.reveal = None;
         self.selection = None;
+        self.context_link = None;
+        self.link_press = None;
         self.stop_dragging();
         self.worker.take().and_then(worker::Worker::stop)
     }
@@ -332,6 +336,12 @@ impl State {
         }
         Some(result)
     }
+    fn open_link(&mut self, ctx: &egui::Context, target: &pdf::LinkTarget) {
+        match target {
+            pdf::LinkTarget::Url(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            pdf::LinkTarget::Page(page) => self.jump = Some(*page),
+        }
+    }
     /// Once per canvas, route wheel input during a selection drag and scroll
     /// near its edges. ScrollArea otherwise suppresses wheel input while a
     /// widget owns the pointer. The returned motion also drives single-page turns.
@@ -373,6 +383,46 @@ impl State {
         let Some(text) = self.page(page) else {
             return;
         };
+        let pointer = ui.ctx().input(|input| input.pointer.clone());
+        let mut hovered_link = None;
+        for (index, link) in text.links.iter().enumerate() {
+            let bounds = egui::Rect::from_min_max(
+                rect.min + egui::vec2(link.rect[0] * rect.width(), link.rect[1] * rect.height()),
+                rect.min + egui::vec2(link.rect[2] * rect.width(), link.rect[3] * rect.height()),
+            )
+            .intersect(ui.clip_rect());
+            if !bounds.is_positive() {
+                continue;
+            }
+            ui_probe::region(ui, &format!("pdf-link:{page}:{index}"), response, || {
+                Some(bounds)
+            });
+            if response.hovered()
+                && pointer
+                    .hover_pos()
+                    .is_some_and(|point| bounds.contains(point))
+            {
+                hovered_link = Some(link.target.clone());
+                response.clone().on_hover_text(link.target.label());
+                if ui.is_enabled() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if pointer.button_pressed(egui::PointerButton::Primary)
+                        && (response.is_pointer_button_down_on() || response.clicked())
+                    {
+                        self.link_press = Some((page, index));
+                    }
+                    if response.clicked_by(egui::PointerButton::Primary)
+                        && !response.double_clicked()
+                        && self.link_press == Some((page, index))
+                    {
+                        self.open_link(ui.ctx(), &link.target);
+                    }
+                }
+            }
+        }
+        if response.secondary_clicked() {
+            self.context_link = hovered_link.clone();
+        }
         let cell_rect = |cell: &pdf::TextCell| {
             egui::Rect::from_min_max(
                 rect.min + egui::vec2(cell.rect[0] * rect.width(), cell.rect[1] * rect.height()),
@@ -407,8 +457,8 @@ impl State {
                 })
                 .unwrap_or(0)
         };
-        let pointer = ui.ctx().input(|input| input.pointer.clone());
         if ui.is_enabled()
+            && !text.cells.is_empty()
             && ((pointer.button_pressed(egui::PointerButton::Primary)
                 && response.is_pointer_button_down_on())
                 || (!self.dragging
@@ -464,6 +514,7 @@ impl State {
             .intersect(ui.clip_rect())
             .contains(pointer.hover_pos().unwrap_or(egui::Pos2::ZERO))
             && !text.cells.is_empty()
+            && hovered_link.is_none()
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
         }
@@ -554,7 +605,30 @@ impl State {
                 response,
             );
         }
-        response.context_menu(|ui| {
+        if !format.supports_text() && self.context_link.is_none() {
+            return;
+        }
+        let menu = response.context_menu(|ui| {
+            if let Some(target) = self.context_link.clone() {
+                let open = crate::keyboard::button(ui, "Open link");
+                ui_probe::button(ui, "pdf-open-link", &open);
+                if open.clicked() {
+                    self.open_link(ui.ctx(), &target);
+                    ui.close();
+                }
+                if let pdf::LinkTarget::Url(url) = target {
+                    let copy = crate::keyboard::button(ui, "Copy link address");
+                    ui_probe::button(ui, "pdf-copy-link", &copy);
+                    if copy.clicked() {
+                        ui.ctx().copy_text(url);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+            }
+            if !format.supports_text() {
+                return;
+            }
             let selected = self.selected_text();
             if ui
                 .add_enabled(
@@ -578,6 +652,9 @@ impl State {
                 ui.close();
             }
         });
+        if menu.is_none() {
+            self.context_link = None;
+        }
     }
     pub fn end_frame(&mut self, ctx: &egui::Context) {
         // All visible pages contribute a hit before the endpoint is committed.
@@ -590,6 +667,7 @@ impl State {
             ctx.request_repaint();
         }
         if !ctx.input(|input| input.pointer.primary_down()) {
+            self.link_press = None;
             self.stop_dragging();
         }
     }
@@ -636,6 +714,117 @@ mod tests {
     use super::*;
 
     #[test]
+    fn link_hover_click_page_navigation_and_selection_drag_share_the_canvas() {
+        for format in [pdf::Format::Pdf, pdf::Format::Pptx, pdf::Format::Docx] {
+            check_link_interaction(format);
+        }
+    }
+
+    fn check_link_interaction(format: pdf::Format) {
+        let ctx = egui::Context::default();
+        let mut state = State {
+            worker: Some(worker::Worker::fixture(worker::Snapshot {
+                pages: [(
+                    1,
+                    Arc::new(pdf::PageText {
+                        text: if format.supports_text() {
+                            "Linked text".into()
+                        } else {
+                            String::new()
+                        },
+                        cells: if format.supports_text() {
+                            vec![pdf::TextCell {
+                                range: [0, 11],
+                                rect: [0.1, 0.1, 0.4, 0.3],
+                                direction: [1., 0.],
+                            }]
+                        } else {
+                            vec![]
+                        },
+                        links: vec![pdf::PageLink {
+                            rect: [0.1, 0.1, 0.4, 0.3],
+                            target: pdf::LinkTarget::Url("https://example.com".into()),
+                        }],
+                    }),
+                )]
+                .into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut time = 0.;
+        let mut frame = |state: &mut State, events| {
+            time += 0.1;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400., 400.),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let rect =
+                            egui::Rect::from_min_size(egui::pos2(20., 20.), egui::vec2(300., 300.));
+                        let response = ui.allocate_rect(
+                            rect,
+                            if format.supports_text() {
+                                egui::Sense::click_and_drag()
+                            } else {
+                                egui::Sense::click()
+                            },
+                        );
+                        state.paint(ui, 1, rect, &response, format);
+                        state.end_frame(ctx);
+                    });
+                },
+            )
+        };
+        let point = egui::pos2(70., 70.);
+        let button = |point, pressed| egui::Event::PointerButton {
+            pos: point,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&mut state, vec![]);
+        let hover = frame(&mut state, vec![egui::Event::PointerMoved(point)]);
+        assert_eq!(
+            hover.platform_output.cursor_icon,
+            egui::CursorIcon::PointingHand
+        );
+        frame(&mut state, vec![button(point, true)]);
+        let clicked = frame(&mut state, vec![button(point, false)]);
+        assert!(clicked.platform_output.commands.iter().any(|command| matches!(command,egui::OutputCommand::OpenUrl(url) if url.url=="https://example.com")));
+
+        frame(&mut state, vec![button(point, true)]);
+        let end = egui::pos2(130., 70.);
+        frame(&mut state, vec![egui::Event::PointerMoved(end)]);
+        let dragged = frame(&mut state, vec![button(end, false)]);
+        assert!(
+            dragged
+                .platform_output
+                .commands
+                .iter()
+                .all(|command| !matches!(command, egui::OutputCommand::OpenUrl(_)))
+        );
+        assert_eq!(state.selected_text().is_some(), format.supports_text());
+
+        let worker = state.worker.as_ref().unwrap();
+        Arc::get_mut(worker.output.lock().unwrap().pages.get_mut(&1).unwrap())
+            .unwrap()
+            .links[0]
+            .target = pdf::LinkTarget::Page(2);
+        frame(&mut state, vec![egui::Event::PointerMoved(point)]);
+        frame(&mut state, vec![button(point, true)]);
+        frame(&mut state, vec![button(point, false)]);
+        assert_eq!(state.jump, Some(2));
+    }
+
+    #[test]
     fn selection_survives_wheel_scrolling_and_auto_scrolls_until_release() {
         let ctx = egui::Context::default();
         let mut state = State {
@@ -653,6 +842,7 @@ mod tests {
                                     rect: [0.1, 0.1, 0.3, 0.2],
                                     direction: [1., 0.],
                                 }],
+                                links: vec![],
                             }),
                         )
                     })

@@ -3,6 +3,8 @@
 use rode::sandbox::PlanExt as _;
 #[path = "support/native.rs"]
 mod native_peer;
+#[path = "support/office.rs"]
+mod office;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rode::{
@@ -19,6 +21,77 @@ use std::{
 const FIXTURE: &[u8] = include_bytes!("fixtures/pages.pdf");
 const PPTX: &[u8] = include_bytes!("fixtures/slides.pptx");
 const DOCX: &[u8] = include_bytes!("fixtures/word.docx");
+
+#[test]
+fn office_hyperlink_labels_keep_their_destinations_through_the_private_reader() {
+    let relation = r#"<Relationship Id="rodeLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/guide" TargetMode="External"/>"#;
+    let docx = office::with_link(
+        DOCX,
+        "word/document.xml",
+        |xml| {
+            xml.replace("<w:body>",r#"<w:body><w:p><w:hyperlink r:id="rodeLink"><w:r><w:t>Open the guide</w:t></w:r></w:hyperlink></w:p>"#)
+        },
+        relation,
+    );
+    let pptx = office::with_link(
+        PPTX,
+        "ppt/slides/slide1.xml",
+        |xml| {
+            xml.replace("</a:rPr>", r#"<a:hlinkClick r:id="rodeLink"/></a:rPr>"#)
+                .replacen("<a:p>", "<a:p><a:r><a:t>Before 😀 </a:t></a:r>",1)
+                .replace("RODE — PowerPoint slide 1","Open guide")
+                .replacen("</a:p>",r#"<a:r><a:rPr sz="3200"><a:hlinkClick r:id="nextSlide"/></a:rPr><a:t>Next slide</a:t></a:r></a:p>"#,1)
+        },
+        &format!(
+            r#"{relation}<Relationship Id="nextSlide" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide2.xml"/>"#
+        ),
+    );
+    for (format, bytes) in [(pdf::Format::Docx, docx), (pdf::Format::Pptx, pptx)] {
+        let loaded = pdf::load_format_cancellable(
+            &STANDARD.encode(bytes),
+            format,
+            1,
+            &Arc::new(Budget::default()),
+            128,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let mut reader = loaded.source.text_reader(&AtomicBool::new(false)).unwrap();
+        let page = reader.page(1, &AtomicBool::new(false)).unwrap();
+        assert!(page.links.iter().any(|link| link.target==pdf::LinkTarget::Url("https://example.com/guide".into())),"{format:?}: {:?}",page.links);
+        assert!(
+            page.links
+                .iter()
+                .all(|link| link.rect[0] < link.rect[2] && link.rect[1] < link.rect[3])
+        );
+        if format == pdf::Format::Pptx {
+            let covered = |target: pdf::LinkTarget| {
+                page.cells
+                    .iter()
+                    .filter(|cell| {
+                        let center = [
+                            (cell.rect[0] + cell.rect[2]) * 0.5,
+                            (cell.rect[1] + cell.rect[3]) * 0.5,
+                        ];
+                        page.links.iter().any(|link| {
+                            link.target == target
+                                && link.rect[0] <= center[0]
+                                && center[0] <= link.rect[2]
+                                && link.rect[1] <= center[1]
+                                && center[1] <= link.rect[3]
+                        })
+                    })
+                    .map(|cell| &page.text[cell.range[0]..cell.range[1]])
+                    .collect::<String>()
+            };
+            assert_eq!(
+                covered(pdf::LinkTarget::Url("https://example.com/guide".into())),
+                "Open guide"
+            );
+            assert_eq!(covered(pdf::LinkTarget::Page(2)), "Next slide");
+        }
+    }
+}
 
 #[test]
 fn positioned_text_uses_the_same_snapshot_and_a_cancellable_independent_reader() {

@@ -15,6 +15,10 @@ The shared reader uses a compact toolbar with a full-width divider above the doc
 - **Fullscreen**, **F11** with the editor pane focused, or **Word: Toggle fullscreen** hides the surrounding interface in that editor window. **Escape**, **F11**, or **Exit fullscreen** restores it.
 - **Reload**, or **Word: Reload preview**, reads a new snapshot through the original host and access policy. The reader retains its zoom, display mode and selected page where possible. Failed reloads preserve the previous preview.
 
+Web and email hyperlinks show their destination and a hand cursor on hover.
+Click to open them, or right-click for **Open link** and **Copy link address**.
+Links remain active in continuous and fullscreen views.
+
 ## Fidelity and source protection
 
 This is a **read-only visual viewer**. Save, Save As, code formatting and run/build actions cannot modify or execute an open Word preview. Editing and saving Word documents are not exposed. Other open source buffers keep their unsaved text and undo history when switching between previews and code.

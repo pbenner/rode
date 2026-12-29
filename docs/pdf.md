@@ -22,7 +22,13 @@ The compact toolbar keeps page navigation, zoom and fullscreen visible above a f
 
 The reader retains the parsed document, font caches and a bounded cache of page pixels. Going back to a cached page reuses those pixels without another render or SSH transfer. Nearby pages are prefetched, and obsolete work is cancelled. There is no filesystem watcher. Closing the tab or replacing its document cancels outstanding work.
 
-Save, Save As, formatting, fixes, and run commands do not write or execute PDF content. Switching tabs and themes preserves unsaved code; PDF page colors remain those of the document. Annotations, interactive forms, and password entry are not implemented. PDFs requiring a password show an error. Some complex PDFs may contain features Hayro does not yet support.
+Save, Save As, formatting, fixes, and run commands do not write or execute PDF content. Switching tabs and themes preserves unsaved code; PDF page colors remain those of the document. Annotation editing, interactive forms, and password entry are not implemented. PDFs requiring a password show an error. Some complex PDFs may contain features Hayro does not yet support.
+
+Web and email links show a hand cursor and their destination on hover. Click to
+open them, or right-click for **Open link** and **Copy link address**. Internal PDF
+links navigate to the destination page. These controls also work in continuous
+and fullscreen views; dragging over a link still selects text. Explicit web URLs
+in embedded text are recognized even without a PDF link annotation.
 
 ## Select, copy and find text
 

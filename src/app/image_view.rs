@@ -9,8 +9,11 @@ use super::*;
 use crate::images;
 
 /// Reader-owned overlay; returns captured selection scroll for edge paging.
-type CanvasOverlay<'a> =
-    &'a mut dyn FnMut(&mut egui::Ui, egui::Rect, &egui::Response) -> Option<egui::Vec2>;
+pub(super) struct CanvasOverlay<'a> {
+    /// Text selection reserves primary-button dragging; links alone do not.
+    pub select_text: bool,
+    pub paint: &'a mut dyn FnMut(&mut egui::Ui, egui::Rect, &egui::Response) -> Option<egui::Vec2>,
+}
 
 /// Preview interaction flags returned to its owner, including unused edge-scroll
 /// movement for PDF page navigation; no reload is performed by the renderer.
@@ -278,7 +281,7 @@ impl ImageView {
         mut overlay: Option<CanvasOverlay<'_>>,
     ) -> ImageResponse {
         self.upload(ctx, id);
-        let text_layer = overlay.is_some();
+        let text_layer = overlay.as_ref().is_some_and(|overlay| overlay.select_text);
         let viewport = ui.available_size().max(egui::vec2(1., 1.));
         let original = egui::vec2(self.original[0] as f32, self.original[1] as f32);
         let width_fit = (viewport.x - 16.).max(1.) / original.x;
@@ -363,7 +366,7 @@ impl ImageView {
             }
             let selection_scroll = overlay
                 .as_mut()
-                .and_then(|overlay| overlay(ui, image_rect, &response));
+                .and_then(|overlay| (overlay.paint)(ui, image_rect, &response));
             response.on_hover_text(format!(
                 "{:.0}% · {} × {} px",
                 zoom * 100.,

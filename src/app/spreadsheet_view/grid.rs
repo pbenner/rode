@@ -131,6 +131,25 @@ fn cell_menu(
     actions: &mut super::Actions,
 ) {
     crate::keyboard::context_menu(response, |ui| {
+        if let Some(url) = state
+            .selected
+            .and_then(|(_, cell)| sheet.cell(cell.0, cell.1))
+            .and_then(spreadsheet::Cell::external_link)
+        {
+            let open = crate::keyboard::button(ui, "Open link");
+            ui_probe::button(ui, "spreadsheet-open-link", &open);
+            if open.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                ui.close();
+            }
+            let copy = crate::keyboard::button(ui, "Copy link address");
+            ui_probe::button(ui, "spreadsheet-copy-link", &copy);
+            if copy.clicked() {
+                ui.ctx().copy_text(url.to_owned());
+                ui.close();
+            }
+            ui.separator();
+        }
         if let Some(source) = source {
             let edit = ui.add_enabled(
                 state
@@ -274,6 +293,9 @@ pub(super) fn grid(
                     if cell.italic {
                         text = text.italics();
                     }
+                    if cell.external_link().is_some() {
+                        text = text.underline();
+                    }
                     let galley = egui::WidgetText::from(text).into_galley(
                         ui,
                         Some(egui::TextWrapMode::Truncate),
@@ -298,6 +320,26 @@ pub(super) fn grid(
                 );
                 let address = spreadsheet::address(row, col as u32);
                 ui_probe::button(ui, &format!("spreadsheet-cell:{address}"), &hit);
+                if let Some(url) = cell.and_then(spreadsheet::Cell::external_link) {
+                    ui_probe::button(ui, &format!("spreadsheet-link:{address}"), &hit);
+                    hit.clone()
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(if source.is_some() {
+                            format!("Ctrl+click to open {url}")
+                        } else {
+                            url.to_owned()
+                        });
+                    if hit.clicked()
+                        && !hit.double_clicked()
+                        && ui.input(|input| {
+                            !input.modifiers.shift
+                                && !input.modifiers.alt
+                                && (source.is_none() || input.modifiers.command)
+                        })
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    }
+                }
                 if let Some(cell) = cell.filter(|cell| cell.text.len() < 64 * 1024) {
                     ui_probe::value(
                         ui,

@@ -360,9 +360,8 @@ impl PdfView {
         let limit = ctx.input(|i| i.max_texture_side);
         let controls = self.toolbar(ui, palette, display);
         let mut page = controls.page;
-        let selectable =
-            self.source.format.supports_text() && matches!(display, Display::Document { .. });
-        if selectable && !self.suspended {
+        let interactive = matches!(display, Display::Document { .. });
+        if interactive && !self.suspended {
             let mut visible = vec![self.page];
             visible.extend(
                 self.visible
@@ -423,7 +422,14 @@ impl PdfView {
                 id,
                 palette,
                 focus,
-                if selectable { Some(&mut overlay) } else { None },
+                if interactive {
+                    Some(image_view::CanvasOverlay {
+                        select_text: self.source.format.supports_text(),
+                        paint: &mut overlay,
+                    })
+                } else {
+                    None
+                },
             );
             if keyboard && response.hovered && ctx.input(|i| i.modifiers.is_none()) {
                 ctx.input_mut(|i| i.smooth_scroll_delta.y = 0.);
@@ -628,7 +634,7 @@ impl PdfView {
                 if response.clicked() || response.drag_started() {
                     ui.memory_mut(|m| m.request_focus(image_view::ImageView::focus_id(id)));
                 }
-                if self.source.format.supports_text() && ready {
+                if ready {
                     self.text
                         .paint(ui, page, rect, &response, self.source.format);
                 }

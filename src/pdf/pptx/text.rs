@@ -6,7 +6,15 @@ use betteroffice_pptx::{PositionedTextLine, PositionedTextRun, Primitive, Surfac
 use hayro::kurbo::{Affine, Point, Rect};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 pub(super) fn collect(list: &SurfaceDisplayList) -> Result<PageText> {
+    collect_with_links(list, &BTreeMap::new())
+}
+
+pub(super) fn collect_with_links(
+    list: &SurfaceDisplayList,
+    links: &BTreeMap<u32, Vec<super::links::Span>>,
+) -> Result<PageText> {
     ensure!(
         list.width.is_finite() && list.height.is_finite() && list.width > 0. && list.height > 0.,
         "Invalid slide text dimensions."
@@ -18,18 +26,33 @@ pub(super) fn collect(list: &SurfaceDisplayList) -> Result<PageText> {
             Affine::IDENTITY,
             Rect::new(0., 0., list.width.into(), list.height.into()),
         )],
+        links,
+        pending_links: vec![],
     };
     collector.visit(&list.primitives, Affine::IDENTITY, 0)?;
+    for (range, target) in collector.pending_links {
+        if !super::super::links::text_link(
+            &collector.page.cells,
+            &mut collector.page.links,
+            range,
+            target,
+        ) {
+            break;
+        }
+    }
+    super::super::links::detect_urls(&mut collector.page);
     collector.page.validate()?;
     Ok(collector.page)
 }
 
-struct Collector {
+struct Collector<'a> {
     page: PageText,
     size: [f64; 2],
     clips: Vec<[Point; 4]>,
+    links: &'a BTreeMap<u32, Vec<super::links::Span>>,
+    pending_links: Vec<(std::ops::Range<usize>, LinkTarget)>,
 }
-impl Collector {
+impl Collector<'_> {
     fn visit(&mut self, primitives: &[Primitive], parent: Affine, depth: usize) -> Result<()> {
         ensure!(depth <= 64, "Slide text nesting exceeds its limit.");
         for primitive in primitives {
@@ -87,9 +110,13 @@ impl Collector {
                 self.clips.push(corners(matrix, rect));
             }
             match primitive {
-                Primitive::TextBox { lines, .. } => {
+                Primitive::TextBox {
+                    lines, object_id, ..
+                } => {
+                    let map = self.links;
+                    let links = map.get(object_id).map(Vec::as_slice).unwrap_or_default();
                     for line in lines {
-                        self.line(line, matrix)?;
+                        self.line(line, matrix, links)?;
                     }
                 }
                 Primitive::Table { primitives, .. } | Primitive::Chart { primitives, .. } => {
@@ -103,7 +130,12 @@ impl Collector {
         }
         Ok(())
     }
-    fn line(&mut self, line: &PositionedTextLine, matrix: Affine) -> Result<()> {
+    fn line(
+        &mut self,
+        line: &PositionedTextLine,
+        matrix: Affine,
+        links: &[super::links::Span],
+    ) -> Result<()> {
         let carets: BTreeMap<_, _> = line
             .caret_stops
             .iter()
@@ -143,6 +175,12 @@ impl Collector {
             let mut boundaries = vec![run.start, run.end];
             boundaries.extend(glyphs.keys().copied());
             boundaries.extend(carets.range(run.start..=run.end).map(|(p, _)| *p));
+            boundaries.extend(
+                links
+                    .iter()
+                    .flat_map(|s| [s.range.start, s.range.end])
+                    .filter(|offset| (run.start..=run.end).contains(offset)),
+            );
             boundaries.sort_unstable();
             boundaries.dedup();
             let direction = glyphs
@@ -167,6 +205,21 @@ impl Collector {
                 };
                 if self.cell(&run.text[start..end], a, b, line, matrix, separator)? {
                     separator = "";
+                    if let Some(link) = links
+                        .iter()
+                        .find(|link| link.range.start <= pair[0] && pair[1] <= link.range.end)
+                    {
+                        let range = self.page.cells.last().unwrap().range;
+                        if let Some((previous, target)) = self.pending_links.last_mut()
+                            && *target == link.target
+                            && previous.end == range[0]
+                        {
+                            previous.end = range[1];
+                        } else {
+                            self.pending_links
+                                .push((range[0]..range[1], link.target.clone()));
+                        }
+                    }
                 }
             }
         }
