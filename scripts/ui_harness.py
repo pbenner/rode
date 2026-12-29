@@ -572,6 +572,11 @@ class NativeUI:
             self.window, self.process, self.log_path, self.state_path, name, **guards
         )
 
+    def focus_control(self, name, **guards):
+        """Restore the owning window and require native and widget focus before keys."""
+        focus_window(self.window)
+        return self.control(name, focused=True, native_focused=True, **guards)
+
     def child_window(self, title):
         """Resolve one named child of this root driver, never a different process."""
         window = wait_for_window(self.process, self.log_path, title=title)
@@ -789,10 +794,10 @@ class NativeUI:
 
     def fill(self, name, value):
         """Replace a probe-backed input and wait for its complete value and focus."""
-        self.control(name, focused=True)
+        self.focus_control(name)
         before = self.layout()["pass"]
         key("a", ("Control_L",))
-        self.control(name, focused=True, after_pass=before)
+        self.focus_control(name, after_pass=before)
         with delayed_input(self.process):
             text(str(value))
         digest = hashlib.sha256(str(value).encode()).hexdigest()
@@ -991,9 +996,10 @@ class NativeUI:
 
     def edit(self, name, value):
         self.click(name)
-        self.control(name, focused=True)
+        self.focus_control(name)
         before = self.layout()["pass"]
         key("a", ("Control_L",))
+        self.focus_control(name, after_pass=before)
         if value:
             text(value)
         else:
@@ -1016,22 +1022,22 @@ class NativeUI:
 
     def copy(self, name, expected):
         """Verify the full native field value without publishing document text in metadata."""
-        self.control(name, focused=True)
+        self.focus_control(name)
         before = self.layout()["pass"]
         key("a", ("Control_L",))
-        self.control(name, focused=True, after_pass=before)
+        self.focus_control(name, after_pass=before)
         key("c", ("Control_L",))
         self.wait(
             lambda: self.clipboard() == expected, name + " did not contain the complete value"
         )
+        self.focus_control(name)
         before = self.layout()["pass"]
         key("End", ("Control_L",))
         self.control(name, focused=True, after_pass=before)
 
     def press(self, name, key_name, modifiers=()):
         """Send one key to a focused control; callers must acknowledge its actual effect."""
-        focus_window(self.window)
-        self.control(name, focused=True)
+        self.focus_control(name)
         with delayed_input(self.process):
             key(key_name, modifiers)
 
@@ -1116,6 +1122,7 @@ def palette_command(window, process, log_path, state_path, value, timeout=12, *,
     The exact-match control is registered only after all query characters were
     processed. A matching prefix or a new paint alone cannot acknowledge typing.
     """
+    ui = NativeUI(window, process, log_path, state_path)
     focus_window(window)
     with delayed_input(process):
         key("p", ("Control_L", "Shift_L"))
@@ -1123,32 +1130,12 @@ def palette_command(window, process, log_path, state_path, value, timeout=12, *,
     # A native focus handoff can finish after the palette opens. Widget focus
     # survives that loss, so restore window focus before sending the query and
     # require the application to acknowledge both kinds of focus.
-    focus_window(window)
-    wait_for_button(
-        window,
-        process,
-        log_path,
-        state_path,
-        "command-palette-input",
-        timeout,
-        focused=True,
-        native_focused=True,
-    )
+    ui.focus_control("command-palette-input", timeout=timeout)
     with delayed_input(process):
         text(value)
     if keyboard:
         wait_for_button(window, process, log_path, state_path, "command-match:" + value, timeout)
-        focus_window(window)
-        wait_for_button(
-            window,
-            process,
-            log_path,
-            state_path,
-            "command-palette-input",
-            timeout,
-            focused=True,
-            native_focused=True,
-        )
+        ui.focus_control("command-palette-input", timeout=timeout)
         key("Return")
     else:
         click_button(window, process, log_path, state_path, "command-match:" + value, timeout)

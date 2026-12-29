@@ -1291,7 +1291,7 @@ class NativeInteractionTests(unittest.TestCase):
             self.assertEqual(state["pass"], 14)
             self.assertEqual(read.call_count, len(states))
             hint.assert_called_once_with("Close")
-            control.assert_called_once_with(close, focused=True)
+            control.assert_called_once_with(close, focused=True, native_focused=True)
             key.assert_called_once_with("Return", ())
             click.assert_not_called()
 
@@ -1354,6 +1354,22 @@ class NativeInteractionTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "Not focused"):
                     ui.press("explorer-confirm-delete:folder", "Return")
             key.assert_not_called()
+
+    def test_text_actions_fail_before_sending_keys_when_focus_is_unacknowledged(self):
+        for action in ("fill", "edit", "copy"):
+            ui = NativeUI(1, Mock(), "log", "state")
+            with (
+                self.subTest(action=action),
+                patch.object(ui, "click"),
+                patch.object(ui, "control", side_effect=AssertionError("Not focused")),
+                patch("ui_harness.focus_window"),
+                patch("ui_harness.key") as key,
+                patch("ui_harness.text") as text,
+            ):
+                with self.assertRaisesRegex(AssertionError, "Not focused"):
+                    getattr(ui, action)("field", "replacement")
+                key.assert_not_called()
+                text.assert_not_called()
 
 
 class PaletteReadinessTests(unittest.TestCase):
@@ -1857,6 +1873,7 @@ class NativeUIReadinessTests(unittest.TestCase):
             patch.object(self.ui, "control") as control,
             patch.object(self.ui, "layout", return_value={"pass": 10}),
             patch.object(self.ui, "absent") as absent,
+            patch("ui_harness.focus_window"),
             patch("ui_harness.key") as key,
             patch("ui_harness.text") as text,
         ):
@@ -1882,6 +1899,7 @@ class NativeUIReadinessTests(unittest.TestCase):
             patch.object(self.ui, "command"),
             patch.object(self.ui, "control") as control,
             patch.object(self.ui, "layout", return_value={"pass": 10}),
+            patch("ui_harness.focus_window"),
             patch("ui_harness.key") as key,
             patch("ui_harness.text"),
         ):

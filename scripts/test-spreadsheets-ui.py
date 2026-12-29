@@ -7,15 +7,47 @@ import os
 import subprocess
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 os.environ["RODE_UI_ARTIFACTS"] = str(ROOT / "target/spreadsheets-ui")
+import ui_harness
 from ui_fixture import native_session, project_args
 from ui_harness import fixture_directory, fixture_environment, key, mouse_button, text
 
 
 def value(name, text):
     return name + ":" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def edit_cell_across_focus_handoffs(ui, value):
+    """Lose native focus after clicking and each selection, without replaying input."""
+    clicked = ui.click
+    sent = ui_harness.key
+    losses = []
+
+    def lose_focus(boundary):
+        root = ui_harness.x11.XDefaultRootWindow(ui_harness.display)
+        assert ui_harness.focus_request(root), "Could not take native focus from the cell editor"
+        ui.layout(
+            lambda state: state.get("focused") is False,
+            "Cell editor did not acknowledge losing native focus",
+        )
+        losses.append(boundary)
+
+    def click(name, **kwargs):
+        clicked(name, **kwargs)
+        if name == "csv-cell-value" and not losses:
+            lose_focus("click")
+
+    def key(name, modifiers=()):
+        sent(name, modifiers)
+        if name == "a" and modifiers == ("Control_L",):
+            lose_focus("selection")
+
+    with patch.object(ui, "click", side_effect=click), patch("ui_harness.key", side_effect=key):
+        ui.edit("csv-cell-value", value)
+    assert losses == ["click", "selection", "selection"], losses
 
 
 def changed(original):
@@ -160,7 +192,7 @@ def r_table_preview(ui, path, source):
     ui.control(value("spreadsheet-value:B1", "quantity"))
     ui.click("spreadsheet-cell:C2")
     key("F2")
-    ui.edit("csv-cell-value", "two words\\")
+    edit_cell_across_focus_handoffs(ui, "two words\\")
     ui.click("csv-cell-apply")
     ui.control("csv-cell-error")
     assert path.read_text() == source, "A rejected R cell edit changed the file"
