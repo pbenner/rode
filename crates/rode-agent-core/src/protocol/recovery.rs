@@ -94,10 +94,27 @@ impl Chat {
         if let Some(id) = self.resume_id() {
             params["threadId"] = id.into();
             params["excludeTurns"] = true.into();
-            self.call("thread/resume", params, Call::Conversation)
-        } else {
-            self.call("thread/start", params, Call::Conversation)
         }
+        if self.config.personality != crate::Personality::Default
+            || self.resume_id().is_some()
+            || params.get("developerInstructions").is_some()
+        {
+            return self.call(
+                "config/read",
+                json!({"cwd":self.root,"includeLayers":false}),
+                Call::CodexInstructions(params),
+            );
+        }
+        self.start_configured_conversation(params)
+    }
+
+    pub(super) fn start_configured_conversation(&mut self, params: Value) -> Result<()> {
+        let method = if params.get("threadId").is_some() {
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
+        self.call(method, params, Call::Conversation)
     }
 }
 

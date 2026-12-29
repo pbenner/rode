@@ -200,6 +200,22 @@ try:
         metadata("agent-rpc.jsonl", json.dumps(request) + "\n", append=True)
         method = request.get("method")
         params = request.get("params", {})
+        if method in ("session/new", "session/load"):
+            native = params.get("_meta", {}).get("claudeCode", {}).get("options", {})
+            if style := native.get("settings", {}).get("outputStyle"):
+                plugin = Path(native["plugins"][-1]["path"])
+                name = "jackson_lamb" if style.endswith("Jackson Lamb") else "panne"
+                text = (plugin / "output-styles" / (name + ".md")).read_text()
+                assert "keep-coding-instructions: true" in text
+                assert native["env"]["CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT"] == "0"
+                metadata("claude-style.json", json.dumps({"plugin": str(plugin), "coding": True}))
+                if (root / "record-environment").exists():
+                    metadata(
+                        "claude-environment.json",
+                        json.dumps(
+                            {"path": os.environ["PATH"], "venv": os.environ.get("VIRTUAL_ENV")}
+                        ),
+                    )
         startup_error = root / "agent-startup-error"
         if method == "initialize" and startup_error.exists():
             emit(
@@ -302,6 +318,25 @@ try:
                     "requiresOpenaiAuth": options.get("requires_auth", True),
                 },
             )
+        elif method == "config/read":
+            assert params["cwd"] == str(root), params
+            options = history_options()
+            if options.get("config_read_error"):
+                emit(
+                    {
+                        "id": request["id"],
+                        "error": {"code": -32000, "message": "Codex configuration unavailable"},
+                    }
+                )
+            else:
+                response(
+                    request,
+                    {
+                        "config": {
+                            "developer_instructions": options.get("developer_instructions", "")
+                        }
+                    },
+                )
         elif method in ("thread/start", "session/new"):
             assert params["cwd"] == str(root), params
             try:

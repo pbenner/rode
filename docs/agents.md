@@ -4,6 +4,14 @@ Open **Project tools → Chat** or press **Ctrl+Shift+A**. Choose a provider, ty
 message and press **Enter** or **Send**. **Shift+Enter** inserts a newline.
 [Set up your provider](agent-setup.md) before the first message.
 
+Use **Tone** to select a reply style. For Codex, RODE merges the selected tone
+with Codex's existing custom instructions and configures it when opening a new
+or saved chat. Changing Tone leaves an active Codex conversation as it is; choose
+**New chat** to apply the new selection. Claude Code uses native output styles
+when opening a new or saved chat, with its coding instructions retained. Default
+inherits Claude's own configured style. Other ACP agents apply the selected tone
+to the next message. Tools, permissions and reasoning stay the same.
+
 The agent runs on the computer hosting the project, in that project's folder.
 Opening Chat starts no conversation. Check the displayed host and sandbox mode,
 especially when working over SSH. Agents read saved files; use **Save all** when

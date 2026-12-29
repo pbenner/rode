@@ -194,7 +194,7 @@ pub struct Config {
     pub acp_options: BTreeMap<String, Value>,
     /// Claude's advertised model/effort/mode choices, separate from other ACP agents.
     pub claude_options: BTreeMap<String, Value>,
-    /// Chat response tone only; does not change tools, execution or permission settings.
+    /// Reply tone: native Codex/Claude settings on open; per-message guidance for other ACP agents.
     pub personality: Personality,
 }
 impl Default for Config {

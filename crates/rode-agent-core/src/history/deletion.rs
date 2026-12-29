@@ -323,7 +323,7 @@ impl Browser {
 
     /// A parent deletion can remove the child whose read/delete is already in
     /// flight. Consume its response before advancing, preserving one pending RPC.
-    pub(super) fn deleted_response(&mut self, call: Call) -> Result<bool> {
+    pub(super) fn deleted_response(&mut self, call: &Call) -> Result<bool> {
         if matches!(call, Call::DeleteRead | Call::Delete)
             && self
                 .deletion
@@ -338,7 +338,7 @@ impl Browser {
 
     /// Handle deletion-specific absence/unsupported-backend replies; return whether this
     /// error belonged to deletion, retaining unacknowledged rows when an operation fails.
-    pub(super) fn delete_error(&mut self, call: Call, error: &Value) -> Result<bool> {
+    pub(super) fn delete_error(&mut self, call: &Call, error: &Value) -> Result<bool> {
         if !matches!(
             call,
             Call::Delete | Call::DeleteList | Call::DeleteRead | Call::DeleteProtect

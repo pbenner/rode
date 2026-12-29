@@ -3,6 +3,8 @@
 //! use the deterministic HTTP peer under the real native model-runtime lifecycle.
 #[path = "support/agent.rs"]
 mod agent_peer;
+#[path = "support/capabilities.rs"]
+mod capabilities;
 #[path = "support/process.rs"]
 #[allow(dead_code)]
 mod fixture_process;
@@ -1121,6 +1123,103 @@ impl Drop for View {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn native_claude_styles_use_a_helper_mounted_inside_the_captured_sandbox() {
+    for mise in [false, true] {
+        let fixture = Fixture::new();
+        let program = fixture.root.join("agent.py");
+        fs::write(&program, include_str!("fixtures/agent.py")).unwrap();
+        let mut plan = rode::sandbox::prepare_with_helper(
+            fixture.root.to_str().unwrap(),
+            &rode::sandbox::Options {
+                enabled: true,
+                ..Default::default()
+            },
+            std::path::Path::new(env!("CARGO_BIN_EXE_rode-sessiond")),
+        )
+        .unwrap();
+        if !plan.active {
+            capabilities::skip("bwrap", &plan.reason);
+            return;
+        }
+        let selected = fixture.root.join("selected-env");
+        let python = if mise {
+            let program = fixture.root.join("mise.py");
+            fs::write(&program, include_str!("fixtures/mise.py")).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::create_dir(fixture.root.join("mise-bin")).unwrap();
+            fs::write(fixture.root.join("mise-trusted"), "").unwrap();
+            fs::write(fixture.root.join("record-environment"), "").unwrap();
+            fs::create_dir_all(selected.join("bin")).unwrap();
+            fs::write(selected.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+            fs::write(selected.join("bin/python"), "unused fixture interpreter").unwrap();
+            plan.environment.mise = true;
+            plan.environment
+                .runtimes
+                .insert("mise".into(), program.to_string_lossy().into());
+            selected.to_string_lossy().into_owned()
+        } else {
+            "off".into()
+        };
+        let spec = Spec {
+            id: rode_session::new_id().unwrap(),
+            name: "Sandboxed Claude style".into(),
+            policy: "a".repeat(64),
+            mode: plan.label().into(),
+            config: Config {
+                personality: rode_agent_core::Personality::Panne,
+                ..agent_peer::config(Provider::Claude, &program)
+            },
+            plan: Plan {
+                root: plan.root.clone(),
+                active: plan.active,
+                project_read_only: plan.project_read_only,
+                prefix: plan.execution_prefix(&python).unwrap(),
+            },
+            file_tool_plan: Some(serde_json::to_value(&plan).unwrap()),
+            executable: program.to_string_lossy().into(),
+            env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            python,
+            persistent: Persistence::On,
+            text: Some("first".into()),
+            attachments: vec![],
+        };
+        let Response::Agent(info) = fixture
+            .rpc(&Request::CreateAgent {
+                spec: Box::new(spec),
+            })
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut view = fixture.attach(&info);
+        let state = view.until(|state| !state.chat.busy);
+        assert_eq!(
+            state.chat.completed, 1,
+            "{}: {:?}",
+            state.chat.status, state.chat.messages
+        );
+        let style: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixture.root.join("claude-style.json")).unwrap())
+                .unwrap();
+        assert_eq!(style["coding"], true);
+        if mise {
+            let environment: serde_json::Value = serde_json::from_slice(
+                &fs::read(fixture.root.join("claude-environment.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(environment["venv"], selected.to_string_lossy().as_ref());
+            assert_eq!(
+                environment["path"].as_str().unwrap().split(':').next(),
+                selected.join("bin").to_str()
+            );
+        }
+        assert!(!fixture.root.join(".claude").exists());
+        view.send(Action::End);
+        view.until(|state| !state.info.alive);
     }
 }
 
@@ -2402,24 +2501,32 @@ fn queued_prompts_dispatch_without_any_desktop_view_and_keep_captured_files_and_
                 .to_string()
                 .contains("Immutable detached snapshot λ")
         );
-        if provider.is_acp() {
+        if provider == Provider::Acp {
             assert!(calls[1].to_string().contains("panne"));
             assert!(calls[2].to_string().contains("panne"));
         } else {
+            assert_eq!(calls[1].as_array().unwrap().len(), 2);
+            assert_eq!(calls[2].as_array().unwrap().len(), 1);
             let requests: Vec<serde_json::Value> =
                 fs::read_to_string(fixture.root.join("backend-rpc.jsonl"))
                     .unwrap()
                     .lines()
                     .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-                    .filter(|request| request["method"] == "turn/start")
+                    .filter(|request| {
+                        request["method"]
+                            == if provider.is_claude() {
+                                "session/prompt"
+                            } else {
+                                "turn/start"
+                            }
+                    })
                     .collect();
             assert_eq!(requests.len(), 3);
-            assert!(requests[0]["params"].get("additionalContext").is_none());
-            for request in &requests[1..] {
-                let style = &request["params"]["additionalContext"]["rode_response_personality"];
-                assert_eq!(style["kind"], "application");
-                assert!(style["value"].as_str().unwrap().contains("name=\"panne\""));
-            }
+            assert!(
+                requests
+                    .iter()
+                    .all(|request| request["params"].get("additionalContext").is_none())
+            );
         }
         view.send(Action::End);
         view.until(|s| !s.info.alive);

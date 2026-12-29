@@ -608,6 +608,16 @@ impl Plan {
     /// Prepare a policy-scoped helper command and return its binary lease alongside it.
     /// The caller must retain that lease until the launched helper no longer uses the file.
     pub fn coordinator_command(&self, flag: &str) -> Result<(Command, Option<Arc<HelperBinary>>)> {
+        self.coordinator_command_with_python(flag, "")
+    }
+
+    /// Prepare a scoped helper while retaining the selected Python environment
+    /// after an optional project environment provider has been applied.
+    pub fn coordinator_command_with_python(
+        &self,
+        flag: &str,
+        python: &str,
+    ) -> Result<(Command, Option<Arc<HelperBinary>>)> {
         let helper = self.helper.clone();
         let executable = self
             .native_helper
@@ -625,12 +635,18 @@ impl Plan {
                 destination.clone(),
                 "--".into(),
             ]);
-            args.extend(self.environment_prefix("")?);
+            let mut environment = self.environment_prefix(python)?;
+            if let Some(helper) = environment.first_mut() {
+                // The provider and the coordinator use the same mounted image.
+                // Its original host path need not exist inside bubblewrap.
+                *helper = destination.clone();
+            }
+            args.extend(environment);
             args.push(destination);
             args.insert(0, self.prefix[0].clone());
             crate::command::from_argv(&args)?
         } else {
-            let mut argv = self.environment_prefix("")?;
+            let mut argv = self.environment_prefix(python)?;
             argv.push(executable.to_string_lossy().into_owned());
             let mut command = Command::new(&argv[0]);
             command.args(&argv[1..]);

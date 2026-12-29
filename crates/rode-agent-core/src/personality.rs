@@ -1,19 +1,18 @@
-//! Presentation-only preferences shared by all chat transports.
+//! Presentation-only preferences configured through each backend's supported surface.
 //!
 //! # Design decisions
-//! Keep these hints separate from executable arguments, tool policies and agent
-//! operating modes. Each styled Codex turn carries named application context,
-//! delivered as developer instructions; ACP currently uses a separate user-text
-//! block without negotiating optional session systemPrompt support. Only these
-//! built-in prompts may enter the trusted context, never user or project text.
-//! No second model request rewrites a response. The original task stays in its
-//! own block and in the displayed transcript. Default sends no hint in a fresh
-//! chat, and explicitly resets tone after a styled/restored conversation. Models may
-//! interpret style differently; this is guidance, not an execution control.
-//! Renew the voice for progress and final replies on every follow-up, rather
-//! than relying on a first-turn instruction surviving the backend's context.
+//! Keep tones separate from tool policies and agent operating modes. Codex stores
+//! the selected tone in native conversation developer instructions, merged with
+//! its resolved configuration and existing confined-tool guidance. Changes apply
+//! when a conversation opens; no per-turn application context competes with it.
+//! Claude uses native output styles supplied by a temporary host-side plugin.
+//! Other ACP agents use a separate user-text block without optional session
+//! systemPrompt support. Default leaves a fresh chat alone and resets earlier
+//! RODE tones on restore. The original task remains its own text block; no model
+//! request rewrites replies. Tone guidance never changes execution permissions.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// An optional conversational voice; never a tool, access or working-mode policy.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -79,7 +78,7 @@ impl Personality {
         }
     }
 
-    /// A bounded, turn-scoped hint, or no hint for an untouched default chat.
+    /// Tone guidance for the conversation, or no hint for an untouched default chat.
     pub(crate) fn hint(self, reset_default: bool) -> Option<&'static str> {
         match self {
             Self::Default if !reset_default => None,
@@ -87,6 +86,63 @@ impl Personality {
             Self::JacksonLamb => Some(LAMB),
             Self::Panne => Some(PANNE),
         }
+    }
+
+    /// Native Claude output-style name in RODE's session-local plugin.
+    /// Default inherits the user's existing Claude settings without an override.
+    pub fn claude_style(self) -> Option<&'static str> {
+        match self {
+            Self::Default => None,
+            Self::JacksonLamb => Some("rode-tones:Jackson Lamb"),
+            Self::Panne => Some("rode-tones:Panne"),
+        }
+    }
+
+    /// A native output-style definition that retains Claude's coding instructions.
+    /// Only RODE's compiled-in presets are supplied to the temporary plugin.
+    pub fn claude_style_document(self) -> Option<String> {
+        self.hint(false).map(|hint| {
+            format!(
+                "---\nname: {}\ndescription: RODE reply tone\nkeep-coding-instructions: true\n---\n{hint}",
+                self.label()
+            )
+        })
+    }
+
+    /// Configure Codex's native custom instructions without replacing existing
+    /// developer guidance or the confined-tool instructions supplied by RODE.
+    pub(crate) fn configure_codex(
+        self,
+        params: &mut Value,
+        config: &Value,
+        restoring: bool,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            config.is_object(),
+            "Codex returned no configuration; cannot preserve existing custom instructions"
+        );
+        anyhow::ensure!(
+            config
+                .get("developer_instructions")
+                .is_none_or(|value| value.is_null() || value.is_string()),
+            "Codex returned invalid custom instructions"
+        );
+        let hint = self.hint(restoring);
+        if hint.is_none() && params.get("developerInstructions").is_none() {
+            return Ok(());
+        }
+        let instructions = [
+            config["developer_instructions"].as_str(),
+            params["developerInstructions"].as_str(),
+            hint,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+        params["developerInstructions"] = instructions.into();
+        Ok(())
     }
 }
 
@@ -167,6 +223,56 @@ pub(crate) fn clean_history(messages: &mut std::collections::VecDeque<crate::pro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_configuration_keeps_custom_instructions_and_tool_rules() {
+        let config = serde_json::json!({"developer_instructions":"User's existing workflow rules"});
+        let original = config.clone();
+        let mut params = serde_json::json!({"developerInstructions":"Confined tools must stay offline", "sandbox":"read-only"});
+        Personality::Panne
+            .configure_codex(&mut params, &config, false)
+            .unwrap();
+        let instructions = params["developerInstructions"].as_str().unwrap();
+        assert!(
+            instructions.starts_with(
+                "User's existing workflow rules\n\nConfined tools must stay offline\n\n"
+            )
+        );
+        assert!(instructions.ends_with(PANNE));
+        assert_eq!(params["sandbox"], "read-only");
+        assert!(params.get("personality").is_none());
+        assert_eq!(config, original);
+
+        let mut confined = serde_json::json!({"developerInstructions":"Original tool rules"});
+        Personality::Default
+            .configure_codex(&mut confined, &config, false)
+            .unwrap();
+        assert_eq!(
+            confined["developerInstructions"],
+            "User's existing workflow rules\n\nOriginal tool rules"
+        );
+
+        let mut untouched = serde_json::json!({"sandbox":"read-only"});
+        let original = untouched.clone();
+        Personality::Default
+            .configure_codex(&mut untouched, &config, false)
+            .unwrap();
+        assert_eq!(untouched, original);
+        Personality::Default
+            .configure_codex(&mut untouched, &config, true)
+            .unwrap();
+        assert!(
+            untouched["developerInstructions"]
+                .as_str()
+                .unwrap()
+                .ends_with(NORMAL)
+        );
+        assert!(
+            Personality::Panne
+                .configure_codex(&mut untouched, &Value::Null, false)
+                .is_err()
+        );
+    }
 
     #[test]
     fn default_preferences_load_and_unknown_styles_are_rejected() {

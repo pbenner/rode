@@ -269,6 +269,9 @@ for line in sys.stdin:
         )
     elif method == "model/list":
         reply(message, dict(data=[], nextCursor=None))
+    elif method == "config/read":
+        assert message["params"]["cwd"] == str(root)
+        reply(message, dict(config={}))
     elif method in ("thread/start", "session/new", "thread/resume", "session/load"):
         snapshot("agent.pid", str(os.getpid()))
         snapshot(

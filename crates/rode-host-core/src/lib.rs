@@ -3,6 +3,7 @@
 pub mod agent_catalog;
 pub mod agent_commands;
 pub mod agent_files;
+pub mod agent_styles;
 pub mod agent_undo;
 /// Pinned bubblewrap fallback available through the native helper's early dispatch.
 pub use rode_bwrap as bwrap;

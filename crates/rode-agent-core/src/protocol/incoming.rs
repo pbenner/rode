@@ -142,7 +142,7 @@ impl Chat {
                     if self.config.native_tools() {
                         self.call(
                             "config/read",
-                            json!({"includeLayers":false}),
+                            json!({"cwd":self.root,"includeLayers":false}),
                             Call::FilePolicy,
                         )?;
                         return Ok(());
@@ -169,6 +169,14 @@ impl Chat {
                     json!({"path":"."}),
                     crate::file_only::Target::Verify(config),
                 )?;
+            }
+            Call::CodexInstructions(mut params) => {
+                self.config.personality.configure_codex(
+                    &mut params,
+                    &result["config"],
+                    self.resume_id().is_some(),
+                )?;
+                self.start_configured_conversation(params)?;
             }
             Call::Conversation => {
                 let expected = self.resume_id().map(str::to_owned);

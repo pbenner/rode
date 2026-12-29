@@ -934,6 +934,54 @@ fn restored_input_history_survives_tool_replay_and_later_submissions() {
 }
 
 #[test]
+fn restored_tones_use_native_settings_and_preserve_existing_codex_instructions() {
+    for provider in [
+        Provider::Codex,
+        Provider::Local,
+        Provider::Claude,
+        Provider::ClaudeLocal,
+    ] {
+        for selected in rode::agent::Personality::ALL {
+            let (temp, mut launch) = fixture(provider, false);
+            launch.config.personality = selected;
+            options(
+                temp.path(),
+                serde_json::json!({"developer_instructions":"Existing project rules"}),
+            );
+            let mut browser = Browser::open(launch, Arc::new(|| {})).unwrap();
+            wait(&mut browser);
+            browser.resume("saved-1").unwrap();
+            wait(&mut browser);
+            assert!(browser.take_restored().is_some(), "{}", browser.status);
+            let calls = log(temp.path());
+            if provider.is_claude() {
+                let loaded = calls
+                    .iter()
+                    .find(|call| call["method"] == "session/load")
+                    .unwrap();
+                assert_eq!(
+                    loaded["params"]["_meta"]["claudeCode"]["options"]["settings"]["outputStyle"]
+                        .as_str(),
+                    selected.claude_style()
+                );
+            } else {
+                let loaded = calls
+                    .iter()
+                    .find(|call| call["method"] == "thread/resume")
+                    .unwrap();
+                let instructions = loaded["params"]["developerInstructions"].as_str().unwrap();
+                assert!(instructions.starts_with("Existing project rules\n\n"));
+                assert!(instructions.contains(&format!("name=\"{}\"", selected.id())));
+            }
+            assert!(!calls.iter().any(|call| matches!(
+                call["method"].as_str(),
+                Some("turn/start" | "session/prompt")
+            )));
+        }
+    }
+}
+
+#[test]
 fn restored_acp_sessions_keep_their_negotiated_attachment_capabilities() {
     for provider in [Provider::Claude, Provider::Acp] {
         for images in [false, true] {

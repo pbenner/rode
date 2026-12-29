@@ -142,173 +142,384 @@ fn skill_discovery_uses_the_captured_host_policy_without_login_or_a_conversation
 }
 
 #[test]
-fn personalities_use_reply_context_without_restarting_or_changing_permissions() {
+fn codex_personalities_configure_native_instructions_when_a_chat_opens() {
+    for provider in [Provider::Codex, Provider::Local] {
+        for selected in Personality::ALL {
+            let (_temp, root, program) = fixture();
+            fs::write(
+                root.join("history-fixture.json"),
+                json!({"developer_instructions":"Keep the user's existing Codex rules"})
+                    .to_string(),
+            )
+            .unwrap();
+            let mut launch = launch(&root, &program, provider, false);
+            launch.config.local_model = "fixture-local".into();
+            launch.config.personality = selected;
+            let mut chat = Chat::default();
+            submit(&mut chat, launch.clone(), "first");
+            wait(&mut chat, |chat| chat.completed == 1);
+            let calls = log(&root);
+            let started = calls
+                .iter()
+                .find(|call| call["method"] == "thread/start")
+                .unwrap();
+            if selected == Personality::Default {
+                assert!(started["params"].get("developerInstructions").is_none());
+            } else {
+                let instructions = started["params"]["developerInstructions"].as_str().unwrap();
+                assert!(instructions.starts_with("Keep the user's existing Codex rules\n\n"));
+                assert!(instructions.contains(&format!("name=\"{}\"", selected.id())));
+            }
+            assert!(started["params"].get("personality").is_none());
+            launch.config.personality = if selected == Personality::Default {
+                Personality::Panne
+            } else {
+                Personality::Default
+            };
+            submit(&mut chat, launch.clone(), "second");
+            wait(&mut chat, |chat| chat.completed == 2);
+            let calls = log(&root);
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|call| call["method"] == "initialize")
+                    .count(),
+                1
+            );
+            assert!(
+                calls
+                    .iter()
+                    .filter(|call| call["method"] == "turn/start")
+                    .all(|call| call["params"].get("additionalContext").is_none())
+            );
+            chat.disconnect();
+            let mut next = Chat::default();
+            submit(&mut next, launch.clone(), "new chat");
+            wait(&mut next, |chat| chat.completed == 1);
+            let calls = log(&root);
+            let started = calls
+                .iter()
+                .rev()
+                .find(|call| call["method"] == "thread/start")
+                .unwrap();
+            if launch.config.personality == Personality::Default {
+                assert!(started["params"].get("developerInstructions").is_none());
+            } else {
+                assert!(
+                    started["params"]["developerInstructions"]
+                        .as_str()
+                        .unwrap()
+                        .contains("name=\"panne\"")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn codex_personality_configuration_errors_do_not_submit_an_unconfigured_turn() {
+    let (_temp, root, program) = fixture();
+    fs::write(
+        root.join("history-fixture.json"),
+        json!({"config_read_error":true}).to_string(),
+    )
+    .unwrap();
+    let mut launch = launch(&root, &program, Provider::Codex, false);
+    launch.config.personality = Personality::JacksonLamb;
+    let mut chat = Chat::default();
+    submit(&mut chat, launch, "Keep my task");
+    wait(&mut chat, |chat| !chat.busy);
+    assert!(
+        !log(&root)
+            .iter()
+            .any(|call| matches!(call["method"].as_str(), Some("thread/start" | "turn/start")))
+    );
+    assert!(
+        chat.messages
+            .iter()
+            .any(|message| message.text.contains("Codex configuration unavailable"))
+    );
+    assert!(
+        chat.messages
+            .iter()
+            .any(|message| message.role == Role::User && message.text == "Keep my task")
+    );
+}
+
+#[test]
+fn custom_acp_personalities_use_reply_context_without_restarting_or_changing_permissions() {
     for personality in Personality::ALL
         .into_iter()
         .filter(|style| *style != Personality::Default)
     {
-        check_reply_personality(personality);
+        check_acp_personality(personality);
     }
 }
 
-fn check_reply_personality(personality: Personality) {
-    fn style(call: &Value, provider: Provider) -> &Value {
-        if provider.is_acp() {
-            &call["params"]["prompt"][1]["text"]
-        } else {
+fn check_acp_personality(personality: Personality) {
+    fn style(call: &Value) -> &Value {
+        &call["params"]["prompt"][1]["text"]
+    }
+    let provider = Provider::Acp;
+    for isolated in [false, true] {
+        let (_temp, root, program) = fixture();
+        let mut launch = launch(&root, &program, provider, isolated);
+        let argv = launch.config.argv().unwrap();
+        let original = launch.config.clone();
+        let mut chat = Chat::default();
+        submit(&mut chat, launch.clone(), "first");
+        wait(&mut chat, |c| c.completed == 1);
+        let calls = log(&root);
+        let first = calls
+            .iter()
+            .find(|v| v["method"] == "session/prompt")
+            .unwrap();
+        assert_eq!(
+            first["params"]["prompt"].as_array().unwrap().len(),
+            1,
+            "Fresh Default is unmodified"
+        );
+        assert!(first["params"].get("additionalContext").is_none());
+
+        launch.config.personality = personality;
+        assert!(original.same_process(&launch.config));
+        assert_eq!(launch.config.argv().unwrap(), argv);
+        submit(&mut chat, launch.clone(), "approve");
+        wait(&mut chat, |c| !c.prompts.is_empty());
+        assert!(!root.join("approved.txt").exists());
+        chat.answer(chat.prompts[0].choices[1].result.clone())
+            .unwrap();
+        wait(&mut chat, |c| c.completed == 2);
+        assert!(!root.join("approved.txt").exists());
+        let calls = log(&root);
+        let styled = calls
+            .iter()
+            .rev()
+            .find(|v| v["method"] == first["method"])
+            .unwrap();
+        assert_eq!(styled["params"]["prompt"][0]["text"], "approve");
+        assert_eq!(styled["params"]["prompt"].as_array().unwrap().len(), 2);
+        let hint = style(styled).as_str().unwrap();
+        assert!(hint.contains(&format!("name=\"{}\"", personality.id())));
+        assert!(!hint.contains("version="));
+        if personality == Personality::JacksonLamb {
+            assert!(hint.contains("not assumed knowledge"));
+        }
+        assert!(hint.contains("final answer"));
+        assert!(hint.contains("presentation guidance only"));
+        assert_eq!(styled["params"]["sessionId"], first["params"]["sessionId"]);
+        assert!(
+            styled["params"].get("personality").is_none(),
+            "Preserve the backend's own configured tone for Default"
+        );
+        assert!(styled["params"].get("additionalContext").is_none());
+        for (index, message) in ["continue", "one more follow-up"].iter().enumerate() {
+            submit(&mut chat, launch.clone(), message);
+            wait(&mut chat, |c| c.completed == 3 + index as u64);
+            let calls = log(&root);
+            let follow_up = calls
+                .iter()
+                .rev()
+                .find(|v| v["method"] == first["method"])
+                .unwrap();
+            assert_eq!(follow_up["params"]["prompt"][0]["text"], *message);
+            assert_eq!(follow_up["params"]["prompt"].as_array().unwrap().len(), 2);
+            assert_eq!(style(follow_up), hint);
             assert_eq!(
-                call["params"]["additionalContext"]["rode_response_personality"]["kind"],
-                "application"
+                follow_up["params"]["sessionId"],
+                styled["params"]["sessionId"]
             );
-            &call["params"]["additionalContext"]["rode_response_personality"]["value"]
+        }
+        launch.config.personality = Personality::Default;
+        submit(&mut chat, launch.clone(), "normal again");
+        wait(&mut chat, |c| c.completed == 5);
+        let calls = log(&root);
+        let reset = calls
+            .iter()
+            .rev()
+            .find(|v| v["method"] == first["method"])
+            .unwrap();
+        assert!(style(reset).as_str().unwrap().contains("name=\"default\""));
+        assert_eq!(
+            calls.iter().filter(|v| v["method"] == "initialize").count(),
+            1
+        );
+        assert_eq!(
+            chat.messages
+                .iter()
+                .filter(|m| m.role == Role::User)
+                .map(|m| m.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "first",
+                "approve",
+                "continue",
+                "one more follow-up",
+                "normal again"
+            ]
+        );
+        chat.disconnect();
+        submit(&mut chat, launch, "fresh");
+        wait(&mut chat, |c| c.completed == 6);
+        let calls = log(&root);
+        let fresh = calls
+            .iter()
+            .rev()
+            .find(|v| v["method"] == first["method"])
+            .unwrap();
+        assert_eq!(fresh["params"]["prompt"].as_array().unwrap().len(), 1);
+        assert!(fresh["params"].get("additionalContext").is_none());
+    }
+}
+
+#[test]
+fn claude_personalities_use_session_local_native_output_styles() {
+    for provider in [Provider::Claude, Provider::ClaudeLocal] {
+        for selected in Personality::ALL {
+            for isolated in [false, true] {
+                let (_temp, root, program) = fixture();
+                let mut launch = launch(&root, &program, provider, isolated);
+                launch.config.personality = selected;
+                let mut chat = Chat::default();
+                submit(&mut chat, launch.clone(), "first");
+                wait(&mut chat, |chat| chat.completed == 1);
+                let calls = log(&root);
+                let started = calls
+                    .iter()
+                    .find(|call| call["method"] == "session/new")
+                    .unwrap();
+                let options = &started["params"]["_meta"]["claudeCode"]["options"];
+                assert_eq!(
+                    options["settings"]["outputStyle"].as_str(),
+                    selected.claude_style()
+                );
+                if selected != Personality::Default {
+                    let plugin = Path::new(options["plugins"][0]["path"].as_str().unwrap());
+                    let snapshot: Value =
+                        serde_json::from_slice(&fs::read(root.join("claude-style.json")).unwrap())
+                            .unwrap();
+                    assert_eq!(snapshot["plugin"], plugin.to_string_lossy().as_ref());
+                    assert_eq!(snapshot["coding"], true);
+                } else {
+                    assert!(options.get("plugins").is_none());
+                }
+                if provider == Provider::ClaudeLocal {
+                    assert_eq!(options["settings"]["disableAutoMode"], "disable");
+                }
+                launch.config.personality = Personality::Panne;
+                submit(&mut chat, launch, "follow-up");
+                wait(&mut chat, |chat| chat.completed == 2);
+                let calls = log(&root);
+                assert_eq!(
+                    calls
+                        .iter()
+                        .filter(|call| call["method"] == "initialize")
+                        .count(),
+                    1
+                );
+                for prompt in calls
+                    .iter()
+                    .filter(|call| call["method"] == "session/prompt")
+                {
+                    assert_eq!(prompt["params"]["prompt"].as_array().unwrap().len(), 1);
+                }
+                assert!(!root.join(".claude").exists());
+                chat.disconnect();
+            }
         }
     }
-    for provider in Provider::ALL {
-        for isolated in [false, true] {
-            let (_temp, root, program) = fixture();
-            let mut launch = launch(&root, &program, provider, isolated);
-            launch.config.local_model = "fixture-local".into();
-            let argv = launch.config.argv().unwrap();
-            let original = launch.config.clone();
-            let mut chat = Chat::default();
-            submit(&mut chat, launch.clone(), "first");
-            wait(&mut chat, |c| c.completed == 1);
-            let calls = log(&root);
-            let first = calls
-                .iter()
-                .find(|v| matches!(v["method"].as_str(), Some("turn/start" | "session/prompt")))
-                .unwrap();
-            let field = if provider.is_acp() { "prompt" } else { "input" };
-            assert_eq!(
-                first["params"][field].as_array().unwrap().len(),
-                1,
-                "Fresh Default is unmodified"
-            );
-            assert!(first["params"].get("additionalContext").is_none());
+}
 
-            launch.config.personality = personality;
-            assert!(original.same_process(&launch.config));
-            assert_eq!(launch.config.argv().unwrap(), argv);
-            submit(&mut chat, launch.clone(), "approve");
-            wait(&mut chat, |c| !c.prompts.is_empty());
-            assert!(!root.join("approved.txt").exists());
-            chat.answer(chat.prompts[0].choices[1].result.clone())
-                .unwrap();
-            wait(&mut chat, |c| c.completed == 2);
-            assert!(!root.join("approved.txt").exists());
-            let calls = log(&root);
-            let styled = calls
-                .iter()
-                .rev()
-                .find(|v| v["method"] == first["method"])
-                .unwrap();
-            assert_eq!(styled["params"][field][0]["text"], "approve");
-            assert_eq!(
-                styled["params"][field].as_array().unwrap().len(),
-                if provider.is_acp() { 2 } else { 1 }
-            );
-            let hint = style(styled, provider).as_str().unwrap();
-            assert!(hint.contains(&format!("name=\"{}\"", personality.id())));
-            assert!(!hint.contains("version="));
-            if personality == Personality::JacksonLamb {
-                assert!(hint.contains("not assumed knowledge"));
+#[test]
+fn claude_style_setup_errors_are_reported_without_forwarding_the_session() {
+    let (_temp, root, adapter) = fixture();
+    fs::write(&adapter, "#!/usr/bin/python3 -I\nimport pathlib,sys\nfor line in sys.stdin:\n    pathlib.Path('forwarded').write_text(line)\n").unwrap();
+    let mut command = std::process::Command::new(native_peer::binary());
+    command.args([
+        rode_host_core::agent_styles::FLAG,
+        adapter.to_str().unwrap(),
+    ]);
+    command.current_dir(&root);
+    let request = json!({"id":1,"method":"session/new","params":{"_meta":{"claudeCode":{"options":{
+        "settings":{"outputStyle":"rode-tones:Panne"},"plugins":false
+    }}}}});
+    let mut input = serde_json::to_vec(&request).unwrap();
+    input.push(b'\n');
+    let output = rode::project::run(command, input, Duration::from_secs(10)).unwrap();
+    assert!(!output.success());
+    assert!(
+        output.stderr.contains("Claude plugins must be an array"),
+        "{}",
+        output.stderr
+    );
+    assert!(!root.join("forwarded").exists());
+}
+
+#[test]
+fn installed_claude_uses_native_styles_without_inference_or_changing_saved_settings() {
+    let Ok(adapter) = std::env::var("RODE_TEST_CLAUDE") else {
+        native_peer::capabilities::skip(
+            "claude",
+            "Set RODE_TEST_CLAUDE to check native output styles without inference",
+        );
+        return;
+    };
+    let (_temp, root, wrapper) = fixture();
+    let home = root.join("claude-home");
+    fs::create_dir(&home).unwrap();
+    let settings = home.join("settings.json");
+    let saved = "{\"outputStyle\":\"Concise\"}\n";
+    fs::write(&settings, saved).unwrap();
+    fs::write(&wrapper, format!(
+        "#!/bin/sh\nexport HOME={}\nexport CLAUDE_CONFIG_DIR={}\nexport ANTHROPIC_API_KEY=rode-no-inference-fixture\nexport ANTHROPIC_AUTH_TOKEN=''\nexport ANTHROPIC_BASE_URL=http://127.0.0.1:9\nexport CLAUDE_CODE_USE_BEDROCK=0 CLAUDE_CODE_USE_VERTEX=0 CLAUDE_CODE_USE_FOUNDRY=0\nexport CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\nexec {} \"$@\"\n",
+        rode::ssh::quote(home.to_str().unwrap()), rode::ssh::quote(home.to_str().unwrap()), rode::ssh::quote(&adapter)
+    )).unwrap();
+    for selected in Personality::ALL {
+        let mut launch = launch(&root, &wrapper, Provider::Claude, false);
+        launch.config.personality = selected;
+        let mut chat = Chat::default();
+        let (sent, received) = std::sync::mpsc::channel();
+        chat.submit(
+            launch,
+            "/output-style".into(),
+            Arc::new(move || {
+                let _ = sent.send(());
+            }),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while chat.busy {
+            chat.poll();
+            if chat.busy {
+                received
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|_| {
+                        panic!(
+                            "No native Claude style response: {}: {:?}",
+                            chat.status, chat.messages
+                        )
+                    });
             }
-            assert!(hint.contains("final answer"));
-            assert!(hint.contains("presentation guidance only"));
-            for key in [
-                "model",
-                "effort",
-                "approvalPolicy",
-                "sandboxPolicy",
-                "threadId",
-                "sessionId",
-            ] {
-                assert_eq!(
-                    styled["params"][key], first["params"][key],
-                    "{provider:?}: {key}"
-                );
-            }
-            assert!(
-                styled["params"].get("personality").is_none(),
-                "Preserve the backend's own configured tone for Default"
-            );
-            if provider.is_acp() {
-                assert!(styled["params"].get("additionalContext").is_none());
-            }
-            for (index, message) in ["continue", "one more follow-up"].iter().enumerate() {
-                submit(&mut chat, launch.clone(), message);
-                wait(&mut chat, |c| c.completed == 3 + index as u64);
-                let calls = log(&root);
-                let follow_up = calls
-                    .iter()
-                    .rev()
-                    .find(|v| v["method"] == first["method"])
-                    .unwrap();
-                assert_eq!(follow_up["params"][field][0]["text"], *message);
-                assert_eq!(
-                    follow_up["params"][field].as_array().unwrap().len(),
-                    if provider.is_acp() { 2 } else { 1 }
-                );
-                assert_eq!(style(follow_up, provider), hint);
-                for key in [
-                    "model",
-                    "effort",
-                    "approvalPolicy",
-                    "sandboxPolicy",
-                    "threadId",
-                    "sessionId",
-                ] {
-                    assert_eq!(
-                        follow_up["params"][key], styled["params"][key],
-                        "{provider:?}: {key}"
-                    );
-                }
-            }
-            launch.config.personality = Personality::Default;
-            submit(&mut chat, launch.clone(), "normal again");
-            wait(&mut chat, |c| c.completed == 5);
-            let calls = log(&root);
-            let reset = calls
-                .iter()
-                .rev()
-                .find(|v| v["method"] == first["method"])
-                .unwrap();
-            assert!(
-                style(reset, provider)
-                    .as_str()
-                    .unwrap()
-                    .contains("name=\"default\"")
-            );
-            assert_eq!(
-                calls.iter().filter(|v| v["method"] == "initialize").count(),
-                1
-            );
-            assert_eq!(
-                chat.messages
-                    .iter()
-                    .filter(|m| m.role == Role::User)
-                    .map(|m| m.text.as_str())
-                    .collect::<Vec<_>>(),
-                [
-                    "first",
-                    "approve",
-                    "continue",
-                    "one more follow-up",
-                    "normal again"
-                ]
-            );
-            chat.disconnect();
-            submit(&mut chat, launch, "fresh");
-            wait(&mut chat, |c| c.completed == 6);
-            let calls = log(&root);
-            let fresh = calls
-                .iter()
-                .rev()
-                .find(|v| v["method"] == first["method"])
-                .unwrap();
-            assert_eq!(fresh["params"][field].as_array().unwrap().len(), 1);
-            assert!(fresh["params"].get("additionalContext").is_none());
         }
+        assert!(
+            chat.last_turn_succeeded,
+            "{}: {:?}",
+            chat.status, chat.messages
+        );
+        let expected = format!(
+            "Output style: {}",
+            selected.claude_style().unwrap_or("Concise")
+        );
+        assert!(
+            chat.messages
+                .iter()
+                .any(|message| message.text.contains(&expected)),
+            "{:?}",
+            chat.messages
+        );
+        assert_eq!(fs::read_to_string(&settings).unwrap(), saved);
+        assert!(!root.join(".claude").exists());
+        chat.disconnect();
     }
 }
 

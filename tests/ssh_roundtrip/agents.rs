@@ -5,7 +5,12 @@ use super::*;
 #[ignore = "requires the isolated sshd started by scripts/test-ssh.sh"]
 fn agent_history_deletion_roundtrip_over_ssh_and_proxyjump() {
     let config = std::env::var("RODE_TEST_SSH_CONFIG").expect("Use scripts/test-ssh.sh");
-    for jump in ["", "rode-jump"] {
+    for (jump, sandboxed) in [
+        ("", false),
+        ("", true),
+        ("rode-jump", false),
+        ("rode-jump", true),
+    ] {
         let base = tempfile::tempdir().unwrap();
         let remote = Remote::new(Profile {
             host: "rode-test".into(),
@@ -27,11 +32,20 @@ fn agent_history_deletion_roundtrip_over_ssh_and_proxyjump() {
         let plan = remote
             .request(&Request::Prepare {
                 path: base.path().to_string_lossy().into(),
-                sandbox: Default::default(),
+                sandbox: rode::sandbox::Options {
+                    enabled: sandboxed,
+                    ..Default::default()
+                },
             })
             .unwrap()
             .project
             .unwrap();
+        if sandboxed && !plan.active {
+            capabilities::skip("bwrap", &plan.reason);
+            drop(login);
+            remote.cleanup();
+            continue;
+        }
         agent_roundtrip(&remote, &plan);
         drop(login);
         remote.cleanup();
@@ -501,15 +515,43 @@ pub(super) fn agent_roundtrip(remote: &Remote, plan: &rode::sandbox::Plan) {
             .unwrap();
         let field = if provider.is_acp() { "prompt" } else { "input" };
         assert_eq!(prompt["params"][field][0]["text"], "remote");
-        let style = if provider.is_acp() {
-            &prompt["params"][field][1]["text"]
+        if provider == rode::agent::Provider::Acp {
+            assert!(
+                prompt["params"][field][1]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("jackson_lamb")
+            );
+        } else if provider.is_claude() {
+            assert_eq!(prompt["params"][field].as_array().unwrap().len(), 1);
+            let started: serde_json::Value = calls
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|request| request["method"] == "session/new")
+                .unwrap();
+            assert_eq!(
+                started["params"]["_meta"]["claudeCode"]["options"]["settings"]["outputStyle"],
+                "rode-tones:Jackson Lamb"
+            );
+            let style: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(root.join("claude-style.json")).unwrap())
+                    .unwrap();
+            assert_eq!(style["coding"], true);
         } else {
             assert_eq!(prompt["params"][field].as_array().unwrap().len(), 1);
-            let context = &prompt["params"]["additionalContext"]["rode_response_personality"];
-            assert_eq!(context["kind"], "application");
-            &context["value"]
-        };
-        assert!(style.as_str().unwrap().contains("jackson_lamb"));
+            assert!(prompt["params"].get("additionalContext").is_none());
+            let started: serde_json::Value = calls
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|request| request["method"] == "thread/start")
+                .unwrap();
+            assert!(
+                started["params"]["developerInstructions"]
+                    .as_str()
+                    .unwrap()
+                    .contains("jackson_lamb")
+            );
+        }
         let scope: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(root.join("agent-scope.json")).unwrap())
                 .unwrap();

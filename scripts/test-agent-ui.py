@@ -310,7 +310,7 @@ def select_provider(preferences, provider):
     screenshot(window, provider + "-settings.png")
 
 
-def select_personality(preferences, value, capture=False):
+def select_personality(preferences, value, capture=False, ready="agent-tone-ready"):
     """Use rendered tone controls and verify the persisted selection."""
     click_button(window, process, ARTIFACTS / "chat.log", base / "ui-state.json", "agent-tone")
     if capture:
@@ -328,9 +328,7 @@ def select_personality(preferences, value, capture=False):
     )
     # Saving a preference is independent of the host accepting it. Wait for
     # the rendered readiness state before submitting the following prompt.
-    wait_for_button(
-        window, process, ARTIFACTS / "chat.log", base / "ui-state.json", "agent-tone-ready"
-    )
+    wait_for_button(window, process, ARTIFACTS / "chat.log", base / "ui-state.json", ready)
 
 
 def send(root, message, first=False, idle=True):
@@ -588,9 +586,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             styled = next(m for m in reversed(rpc(root)) if m.get("method") == "turn/start")
             assert styled["params"]["input"][0]["text"] == "second"
             assert len(styled["params"]["input"]) == 1
-            tone = styled["params"]["additionalContext"]["rode_response_personality"]
-            assert tone["kind"] == "application"
-            assert 'name="panne"' in tone["value"]
+            assert "additionalContext" not in styled["params"]
             assert (
                 sum(m.get("method") == "initialize" for m in rpc(root))
                 == initializations_before_style
@@ -720,10 +716,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             send(root, "approve", idle=False)
             selected_turn = next(m for m in reversed(rpc(root)) if m.get("method") == "turn/start")
             assert selected_turn["params"]["effort"] == "high"
-            assert (
-                selected_turn["params"]["additionalContext"]
-                == styled["params"]["additionalContext"]
-            )
+            assert "additionalContext" not in selected_turn["params"]
             assert not (root / "approved.txt").exists()
             control("agent-permission-choice-0")
             screenshot(window, "permission.png")
@@ -732,7 +725,7 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             control("agent-idle")
             send(root, "wait", idle=False)
             follow_up = next(m for m in reversed(rpc(root)) if m.get("method") == "turn/start")
-            assert follow_up["params"]["additionalContext"] == styled["params"]["additionalContext"]
+            assert "additionalContext" not in follow_up["params"]
             wait_for(lambda: (root / "agent-child.pid").exists(), "Long task did not start")
 
             def new_chat_state():
@@ -767,9 +760,12 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             replace_control("file-dialog-path", "main.py")
             key("Return")
             control("source-editor", focused=True)
+            # A focus request can be visible before TextEdit has a cursor range.
+            # Wait for the editable caret, then acknowledge the shortcut's effect.
+            control("source-editor-cursor:1:1", focused=True)
             before = rendered_pass()
             key("End", ("Control_L",))
-            control("source-editor", focused=True, after_pass=before)
+            control("source-editor-cursor:2:1", focused=True, after_pass=before)
             before = rendered_pass()
             text("# keep my unsaved change\n")
             expected = "# original on disk\n# keep my unsaved change\n"
@@ -814,6 +810,8 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             key("a", ("Control_L", "Shift_L"))
             control("agent-composer")
             send(root, "restored")
+            configured = next(m for m in reversed(rpc(root)) if m.get("method") == "thread/start")
+            assert 'name="panne"' in configured["params"]["developerInstructions"]
             selected_turn = next(m for m in reversed(rpc(root)) if m.get("method") == "turn/start")
             assert selected_turn["params"]["effort"] == "high"
             assert sum(m.get("method") == "thread/start" for m in rpc(root)) == before + 1
@@ -889,6 +887,13 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             send(root, "claude-provider")
             initialized = next(m for m in reversed(rpc(root)) if m.get("method") == "initialize")
             assert initialized["params"]["protocolVersion"] == 1
+            native = next(m for m in reversed(rpc(root)) if m.get("method") == "session/new")
+            assert (
+                native["params"]["_meta"]["claudeCode"]["options"]["settings"]["outputStyle"]
+                == "rode-tones:Jackson Lamb"
+            )
+            prompt = next(m for m in reversed(rpc(root)) if m.get("method") == "session/prompt")
+            assert len(prompt["params"]["prompt"]) == 1
             assert agent_preferences(preferences)["acp_options"] == saved_acp
             select_acp_control(preferences, "model", "fixture-deep", field="claude_options")
             assert agent_preferences(preferences)["acp_options"] == saved_acp
@@ -960,6 +965,15 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             )
             control("agent-history-ready")
             screenshot(window, "history-list.png")
+            lists_before_tone = sum(m.get("method") == "thread/list" for m in rpc(root))
+            select_personality(preferences, "panne", ready="agent-history-ready")
+            wait_for(
+                lambda: (
+                    sum(m.get("method") == "thread/list" for m in rpc(root)) > lists_before_tone
+                ),
+                "Changing the native tone did not refresh the open history browser",
+            )
+            control("agent-history-ready")
             # Saved tool output evicts early display rows. Recall must retain
             # user prompts independently of that rolling transcript.
             (root / "history-fixture.json").write_text(json.dumps({"replay_tools": 80}))
@@ -967,9 +981,13 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             resize(850, 560, content="agent-history-filter")
             screenshot(window, "minimum-history.png")
             resize(1380, 900, content="agent-history-filter")
+            lists_before_more = sum(m.get("method") == "thread/list" for m in rpc(root))
             click_control("agent-history-more")
             wait_for(
-                lambda: sum(m.get("method") == "thread/list" for m in rpc(root)) == 2,
+                lambda: (
+                    sum(m.get("method") == "thread/list" for m in rpc(root))
+                    == lists_before_more + 1
+                ),
                 "History did not load another page",
             )
             control("agent-history-restore:saved-2")
@@ -991,6 +1009,8 @@ with fixture_directory(prefix="rode-agent-ui-") as base:
             )
             control("agent-idle", focused=True)
             screenshot(window, "history-restored.png")
+            restored = next(m for m in reversed(rpc(root)) if m.get("method") == "thread/resume")
+            assert 'name="panne"' in restored["params"]["developerInstructions"]
             focus_composer()
             control("agent-idle", focused=True)
             browse(["Earlier question 2", "Earlier question 1"])

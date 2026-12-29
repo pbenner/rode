@@ -118,10 +118,48 @@ impl rode_agent_core::Factory for Factory {
             }
         }
         argv[0] = self.spec.executable.clone();
-        // A normal-mode plan may still carry an optional environment launcher.
-        let mut argv_with_policy = self.spec.plan.controller_prefix(launch.config.network)?;
-        argv_with_policy.extend(argv);
-        let mut command = rode_host_core::command::from_argv(&argv_with_policy)?;
+        let mut command = if launch.config.provider.is_claude() {
+            let mut plan: rode_host_core::sandbox::Plan =
+                if let Some(value) = &self.spec.file_tool_plan {
+                    serde_json::from_value(value.clone())?
+                } else {
+                    ensure!(
+                        !self.spec.plan.active && self.spec.plan.prefix.is_empty(),
+                        "Claude output styles require the captured host sandbox plan"
+                    );
+                    rode_host_core::sandbox::Plan {
+                        root: self.spec.plan.root.clone(),
+                        project_read_only: self.spec.plan.project_read_only,
+                        ..Default::default()
+                    }
+                };
+            ensure!(
+                plan.root == self.spec.plan.root
+                    && plan.active == self.spec.plan.active
+                    && plan.project_read_only == self.spec.plan.project_read_only
+                    && plan.execution_prefix(&self.spec.python)? == self.spec.plan.prefix,
+                "Claude output styles do not match the captured project policy"
+            );
+            plan.prefix = rode_agent_core::Plan {
+                root: plan.root.clone(),
+                active: plan.active,
+                project_read_only: plan.project_read_only,
+                prefix: plan.prefix.clone(),
+            }
+            .controller_prefix(launch.config.network)?;
+            plan.native_helper = Some(crate::current_executable()?.to_string_lossy().into_owned());
+            let (mut command, _lease) = plan.coordinator_command_with_python(
+                rode_host_core::agent_styles::FLAG,
+                &self.spec.python,
+            )?;
+            command.args(argv);
+            command
+        } else {
+            // A normal-mode plan may still carry an optional environment launcher.
+            let mut argv_with_policy = self.spec.plan.controller_prefix(launch.config.network)?;
+            argv_with_policy.extend(argv);
+            rode_host_core::command::from_argv(&argv_with_policy)?
+        };
         command
             .current_dir(&self.spec.plan.root)
             .env_clear()

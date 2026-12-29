@@ -609,6 +609,12 @@ impl Agents {
             }
         }
         if agents.config != before {
+            let native_tone_changed = agents.config.provider != Provider::Acp
+                && agents.config.personality != before.personality;
+            if native_tone_changed && agents.chat.connected() {
+                agents.chat.notice("The selected tone applies when you open a new chat or restore a saved chat. The current conversation keeps its existing tone.");
+            }
+            let refresh_history = native_tone_changed && agents.history_open;
             if !before.same_process(&agents.config) {
                 agents.catalog = None;
                 agents.skills.clear();
@@ -640,6 +646,11 @@ impl Agents {
                 agents
                     .chat
                     .notice(&format!("Agent control was not applied: {error}"));
+            }
+            if refresh_history {
+                // Refresh after the configuration edit has retired the browser,
+                // so a selected saved chat receives the newly captured tone.
+                agents.open_history(environment, ui.ctx());
             }
         }
         if let Some(kind) = install_requested {

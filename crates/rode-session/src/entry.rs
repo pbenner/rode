@@ -39,6 +39,12 @@ pub unsafe fn helper_main() {
 pub fn cli(args: &[String]) -> Result<()> {
     if args
         .first()
+        .is_some_and(|arg| arg == rode_host_core::agent_styles::FLAG)
+    {
+        return rode_host_core::agent_styles::launch(&args[1..]);
+    }
+    if args
+        .first()
         .is_some_and(|arg| arg == rode_host_core::agent_catalog::FLAG)
     {
         return rode_host_core::agent_catalog::launch(&args[1..]);

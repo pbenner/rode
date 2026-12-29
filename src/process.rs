@@ -316,6 +316,11 @@ fn run_session(
     } else {
         None
     };
+    let claude_styles = argv[0] == rode_host_core::agent_styles::MARKER;
+    if claude_styles {
+        argv.remove(0);
+        ensure!(!argv.is_empty(), "Missing Claude adapter executable");
+    }
     if let Some(runtime) = crate::bundled::Kind::from_marker(&argv[0]) {
         let (program, prefix) = crate::bundled::prepare(
             runtime,
@@ -331,6 +336,9 @@ fn run_session(
         if let Some(home) = refresh_home {
             argv.insert(0, home);
             argv.insert(0, rode_host_core::agent_catalog::MARKER.into());
+        }
+        if claude_styles {
+            argv.insert(0, rode_host_core::agent_styles::MARKER.into());
         }
         ensure!(
             remote.connected(),
@@ -389,6 +397,14 @@ fn run_session(
                 .coordinator_command(rode_host_core::agent_catalog::FLAG)?;
             helper_binary = helper;
             command.arg(home).args(&argv);
+            command
+        } else if claude_styles {
+            let (mut command, helper) = launch.plan.coordinator_command_with_python(
+                rode_host_core::agent_styles::FLAG,
+                &launch.python,
+            )?;
+            helper_binary = helper;
+            command.args(&argv);
             command
         } else if !prefix.is_empty() {
             let mut command = rode_host_core::command::from_argv(&prefix)?;

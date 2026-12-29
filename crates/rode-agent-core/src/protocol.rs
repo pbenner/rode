@@ -176,6 +176,7 @@ impl Prompt {
 enum Call {
     Initialize,
     FilePolicy,
+    CodexInstructions(Value),
     Conversation,
     Turn,
     Interrupt,
@@ -241,7 +242,7 @@ pub struct Chat {
     serial: u64,
     model_pages: controls::ModelPages,
     settings_attempts: usize,
-    /// A restored/styled context needs an explicit normal-tone hint when Default is selected.
+    /// A restored/styled custom ACP chat needs a reset when Default is selected.
     response_style_context: bool,
     file_factory: Option<Arc<dyn super::Factory>>,
     file_wake: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -832,7 +833,7 @@ impl Chat {
         for attachment in attachments {
             input.extend(attachment.blocks(self.config.provider.is_acp()));
         }
-        if self.config.provider.is_acp() {
+        if self.config.provider == Provider::Acp {
             // Compatibility fallback: this client does not yet negotiate ACP's
             // optional session systemPrompt support. Keep the user-role reminder
             // separate from the original task and attachment blocks.
@@ -846,16 +847,6 @@ impl Chat {
 
     fn codex_turn(&mut self, input: Vec<Value>, call: Call) -> Result<()> {
         let mut params = json!({"threadId":self.conversation,"input":input});
-        if let Some(hint) = self.config.personality.hint(self.response_style_context) {
-            // Codex delivers application context as developer instructions.
-            // User-message hints alone compete with the backend's own voice.
-            // Use one stable source so follow-ups replace the current style;
-            // only built-in prompts belong here, never user or project text.
-            params["additionalContext"] = json!({
-                "rode_response_personality":{"kind":"application","value":hint}
-            });
-            self.response_style_context = true;
-        }
         params["approvalPolicy"] = if self.read_only {
             "never"
         } else {
@@ -987,7 +978,7 @@ impl Chat {
         if self.config.provider == Provider::Local {
             params["modelProvider"] = "rode_local".into();
         }
-        self.call("thread/start", params, Call::Conversation)?;
+        self.start_conversation(params)?;
         Ok(())
     }
 

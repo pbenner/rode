@@ -104,7 +104,11 @@ pub(super) fn personality(ui: &mut egui::Ui, config: &mut Config, enabled: bool)
             // Menu rows justify their contents to fill the click target. Keep
             // explanatory prose in a separate, naturally spaced text layout.
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.small("Applies to the next message.");
+                ui.small(if config.provider == Provider::Acp {
+                    "Applies to the next message."
+                } else {
+                    "Applies when opening a new or saved chat."
+                });
                 ui.add(egui::Label::new(egui::RichText::new(
                     "Changes reply style only. Model, tools, permissions and project settings stay unchanged.",
                 ).small().weak()).wrap());

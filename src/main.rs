@@ -88,6 +88,7 @@ fn main() -> eframe::Result {
             arg.as_str(),
             "--landlock-launch"
                 | "--codex-models-refresh"
+                | "--claude-output-styles"
                 | "--git-credential"
                 | "--agent-file-tool"
                 | "--agent-undo"

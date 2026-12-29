@@ -95,6 +95,11 @@ pub fn serve() -> Result<()> {
     } else {
         None
     };
+    let claude_styles = spec.argv[0] == crate::agent_styles::MARKER;
+    if claude_styles {
+        spec.argv.remove(0);
+        ensure!(!spec.argv.is_empty(), "Missing Claude adapter executable");
+    }
     if spec.native_debug || spec.argv[0] == "@rode/vault" {
         spec.argv = vec![
             std::env::current_exe()?.to_string_lossy().into_owned(),
@@ -126,6 +131,15 @@ pub fn serve() -> Result<()> {
                 std::env::current_exe()?.to_string_lossy().into_owned(),
                 crate::agent_catalog::FLAG.into(),
                 home,
+            ],
+        );
+    }
+    if claude_styles {
+        spec.argv.splice(
+            0..0,
+            [
+                std::env::current_exe()?.to_string_lossy().into_owned(),
+                crate::agent_styles::FLAG.into(),
             ],
         );
     }

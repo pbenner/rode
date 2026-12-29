@@ -93,9 +93,9 @@ pub struct Restored {
     pub(crate) limited: bool,
 }
 
-#[derive(Clone, Copy)]
 enum Call {
     Initialize,
+    CodexInstructions(Value),
     List,
     Read,
     Resume,
@@ -440,18 +440,18 @@ impl Browser {
             }
             return Ok(());
         }
-        let Some((id, call)) = self.pending else {
+        let Some((id, _)) = self.pending.as_ref() else {
             return Ok(());
         };
-        if value["id"].as_u64() != Some(id) {
+        if value["id"].as_u64() != Some(*id) {
             return Ok(());
         }
-        self.pending = None;
-        if self.deleted_response(call)? {
+        let (_, call) = self.pending.take().unwrap();
+        if self.deleted_response(&call)? {
             return Ok(());
         }
         if let Some(error) = value.get("error") {
-            if self.delete_error(call, error)? {
+            if self.delete_error(&call, error)? {
                 return Ok(());
             }
             let message = error["message"].as_str().unwrap_or("request failed");
@@ -630,6 +630,18 @@ impl Browser {
                 if self.launch.config.provider == Provider::Local {
                     params["modelProvider"] = "rode_local".into();
                 }
+                self.call(
+                    "config/read",
+                    json!({"cwd":self.launch.plan.root,"includeLayers":false}),
+                    Call::CodexInstructions(params),
+                )?;
+            }
+            Call::CodexInstructions(mut params) => {
+                self.launch.config.personality.configure_codex(
+                    &mut params,
+                    &result["config"],
+                    true,
+                )?;
                 self.call("thread/resume", params, Call::Resume)?;
             }
             Call::Resume => {

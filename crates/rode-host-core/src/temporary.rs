@@ -39,6 +39,8 @@ pub enum Kind {
     Undo,
     /// An incomplete, unpublished runtime installation.
     RuntimeStage,
+    /// Compiled-in Claude output styles supplied to one supervised adapter.
+    AgentStyles,
 }
 impl Kind {
     fn prefix(self) -> &'static str {
@@ -50,6 +52,7 @@ impl Kind {
             Self::Browser => "rode-html-",
             Self::Undo => "rode-undo-",
             Self::RuntimeStage => ".incoming-",
+            Self::AgentStyles => "rode-agent-styles-",
         }
     }
     fn payload(self, name: &str) -> bool {
@@ -68,13 +71,17 @@ impl Kind {
                         suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_alphanumeric())
                     })
                 }
-                Self::Preview | Self::Browser | Self::Undo | Self::RuntimeStage => false,
+                Self::Preview
+                | Self::Browser
+                | Self::Undo
+                | Self::RuntimeStage
+                | Self::AgentStyles => false,
             }
     }
     fn tree(self) -> bool {
         matches!(
             self,
-            Self::Preview | Self::Browser | Self::Undo | Self::RuntimeStage
+            Self::Preview | Self::Browser | Self::Undo | Self::RuntimeStage | Self::AgentStyles
         )
     }
 }
@@ -306,6 +313,7 @@ fn named(name: &str) -> Option<(Kind, u32)> {
         Kind::Browser,
         Kind::Undo,
         Kind::RuntimeStage,
+        Kind::AgentStyles,
     ]
     .into_iter()
     .find_map(|kind| {
@@ -756,7 +764,13 @@ mod tests {
         let root = private_root();
         let outside = private_root();
         fs::write(outside.path().join("keep"), "important").unwrap();
-        for kind in [Kind::Preview, Kind::Browser, Kind::Undo, Kind::RuntimeStage] {
+        for kind in [
+            Kind::Preview,
+            Kind::Browser,
+            Kind::Undo,
+            Kind::RuntimeStage,
+            Kind::AgentStyles,
+        ] {
             let scratch = Directory::at(root.path(), kind).unwrap();
             let path = scratch.path().to_owned();
             fs::create_dir(path.join("nested")).unwrap();

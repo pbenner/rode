@@ -210,8 +210,8 @@ fn codex_turn(program: &str, isolated: bool, backend: sandbox::Backend) {
                 .unwrap();
         assert_eq!(request["model"], "fixture-local-model");
         assert_eq!(request["stream"], true);
-        // Verify the model-bound role, not just delivery of a user-text hint.
-        // The original task must stay intact, separate from application policy.
+        // Verify Codex's configured developer instructions reach the model,
+        // while the original task remains a separate, unchanged user message.
         let latest = request["input"]
             .as_array()
             .unwrap()
@@ -235,8 +235,10 @@ fn codex_turn(program: &str, isolated: bool, backend: sandbox::Backend) {
             .filter(|v| v["role"] == "developer")
             .flat_map(|v| v["content"].as_array().unwrap())
             .filter_map(|v| v["text"].as_str())
-            .find(|text| text.contains("<rode_response_personality>"))
-            .expect("RODE tone must reach the model as application instructions");
+            .find(|text| text.contains("<rode_response_style"))
+            .expect("The native Codex custom instructions must contain the selected tone");
+        assert!(hint.contains("PROJECT_CODING_RULE_MARKER"));
+        assert!(!hint.contains("USER_CODING_RULE_MARKER"));
         assert!(hint.contains(&format!("name=\"{}\"", style.id())), "{hint}");
         assert!(!hint.contains("<rode_response_style version="), "{hint}");
         assert_eq!(hint.matches("<rode_response_style ").count(), 1, "{hint}");
@@ -246,7 +248,21 @@ fn codex_turn(program: &str, isolated: bool, backend: sandbox::Backend) {
     fs::create_dir(&root).unwrap();
     let home = root.join("codex-home");
     fs::create_dir(&home).unwrap();
-    fs::write(home.join("config.toml"), "[features]\ncode_mode = true\n").unwrap();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::create_dir(root.join(".codex")).unwrap();
+    fs::write(
+        root.join(".codex/config.toml"),
+        "developer_instructions = \"PROJECT_CODING_RULE_MARKER\"\n",
+    )
+    .unwrap();
+    fs::write(
+        home.join("config.toml"),
+        format!(
+            "developer_instructions = \"USER_CODING_RULE_MARKER\"\n[features]\ncode_mode = true\n[projects.{}]\ntrust_level = \"trusted\"\n",
+            serde_json::to_string(root.to_str().unwrap()).unwrap()
+        ),
+    )
+    .unwrap();
     let wrapper = root.join("codex-wrapper");
     fs::write(
         &wrapper,
@@ -392,8 +408,8 @@ fn codex_turn(program: &str, isolated: bool, backend: sandbox::Backend) {
         before,
         "Reading recall history called the model"
     );
-    // Changing or resetting the style must replace the latest application
-    // context on the same thread, without replacing Codex's base instructions.
+    // Codex fixes custom instructions when a conversation opens. Saving a new
+    // tone keeps this active conversation and its original instructions intact.
     let original_request: Value = serde_json::from_slice(&before).unwrap();
     let thread = chat.conversation_id().unwrap().to_owned();
     for (style, task) in [
@@ -412,7 +428,7 @@ fn codex_turn(program: &str, isolated: bool, backend: sandbox::Backend) {
         chat.submit(styled, task.into(), Arc::new(|| {})).unwrap();
         finish_turn(&mut chat);
         assert_eq!(chat.conversation_id(), Some(thread.as_str()));
-        check_latest_prompt(temp.path(), task, style);
+        check_latest_prompt(temp.path(), task, launch.config.personality);
         let request: Value =
             serde_json::from_slice(&fs::read(temp.path().join("request.json")).unwrap()).unwrap();
         assert_eq!(request["instructions"], original_request["instructions"]);

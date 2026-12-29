@@ -238,9 +238,12 @@ impl Session {
     /// Start the shared supervised process transport using captured arguments.
     fn with_arguments(
         mut launch: Launch,
-        argv: Vec<String>,
+        mut argv: Vec<String>,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self> {
+        if launch.config.provider.is_claude() {
+            argv.insert(0, rode_host_core::agent_styles::MARKER.into());
+        }
         if launch.config.native_tools() {
             launch.plan.environment.mise = false;
         }

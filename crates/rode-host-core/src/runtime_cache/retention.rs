@@ -470,6 +470,23 @@ mod tests {
     }
     #[test]
     fn retention_preserves_recent_and_live_images_and_reclaims_unused_versions() {
+        if std::env::var("RODE_RETENTION_ISOLATED_TEST").as_deref() != Ok("1") {
+            // Concurrent tests can fork while a lease is held. Their children
+            // inherit its flock until exec, so immediate reclamation assertions
+            // must run without unrelated process launches in the same process.
+            let thread = std::thread::current();
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    thread.name().unwrap(),
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env("RODE_RETENTION_ISOLATED_TEST", "1");
+            crate::command::run_bounded(command, vec![], Duration::from_secs(10)).unwrap();
+            return;
+        }
         let base = private_root();
         let old = fixture(base.path(), 1, UNUSED * 3);
         let active = fixture(base.path(), 2, UNUSED * 2);

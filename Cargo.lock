@@ -5072,6 +5072,7 @@ dependencies = [
  "markup_fmt",
  "portable-pty",
  "pretty_yaml",
+ "rode-agent-core",
  "rode-bwrap",
  "rode-extension-api",
  "rode-host-protocol",
