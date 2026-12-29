@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise native input acknowledgements while GUI frames are deliberately delayed."""
 
+import ctypes as c
 import os
 import signal
 import subprocess
@@ -30,27 +31,74 @@ from ui_harness import (
 )
 
 
-def palette_focus_loss(ui, *, keyboard):
-    """Lose native focus before query typing or keyboard submission."""
+def palette_focus_loss(ui, *, phase):
+    """Lose native focus during query entry, hover acknowledgement or submission."""
+    assert phase in ("query", "hover", "submit"), phase
     observe = ui_harness.wait_for_button
+    move = ui_harness.move_pointer
     lost_focus = False
-    boundary = "command-match:Save file" if keyboard else "command-palette-input"
+    blocker = None
+    boundary = "command-match:Save file" if phase == "submit" else "command-palette-input"
+
+    def lose_focus():
+        nonlocal lost_focus, blocker
+        lost_focus = True
+        root = ui_harness.x11.XDefaultRootWindow(ui_harness.display)
+        target = root
+        if phase == "hover":
+            # Another mapped window takes both focus and pointer delivery.
+            # Root focus alone can leave mouse hover working underneath it.
+            x11 = ui_harness.x11
+            x11.XCreateSimpleWindow.argtypes = [
+                c.c_void_p,
+                c.c_ulong,
+                c.c_int,
+                c.c_int,
+                c.c_uint,
+                c.c_uint,
+                c.c_uint,
+                c.c_ulong,
+                c.c_ulong,
+            ]
+            x11.XCreateSimpleWindow.restype = c.c_ulong
+            x11.XMapWindow.argtypes = [c.c_void_p, c.c_ulong]
+            x11.XDestroyWindow.argtypes = [c.c_void_p, c.c_ulong]
+            x, y, width, height = ui_harness.window_geometry(ui.window)
+            blocker = x11.XCreateSimpleWindow(
+                ui_harness.display, root, x, y, width, height, 0, 0, 0
+            )
+            assert blocker, "Could not create the native focus blocker"
+            x11.XMapWindow(ui_harness.display, blocker)
+            target = blocker
+        assert focus_request(target), "Could not take native focus away from the fixture"
+        ui.layout(
+            lambda state: (
+                state.get("focused") is False and (phase != "hover" or state.get("pointer") is None)
+            ),
+            "Fixture did not acknowledge losing native focus",
+        )
 
     def control(*args, **kwargs):
-        nonlocal lost_focus
         point = observe(*args, **kwargs)
-        if args[4] == boundary and not lost_focus:
-            lost_focus = True
-            root = ui_harness.x11.XDefaultRootWindow(ui_harness.display)
-            assert focus_request(root), "Could not take native focus away from the fixture"
-            ui.layout(
-                lambda state: state.get("focused") is False,
-                "Fixture did not acknowledge losing native focus",
-            )
+        if phase != "hover" and args[4] == boundary and not lost_focus:
+            lose_focus()
         return point
 
-    with patch("ui_harness.wait_for_button", side_effect=control):
-        ui.command("Save file", keyboard=keyboard)
+    def motion(*args):
+        move(*args)
+        if phase == "hover" and not lost_focus:
+            lose_focus()
+
+    try:
+        with (
+            patch("ui_harness.wait_for_button", side_effect=control),
+            patch("ui_harness.move_pointer", side_effect=motion),
+        ):
+            ui.command("Save file", keyboard=phase == "submit")
+    finally:
+        if blocker:
+            ui_harness.x11.XDestroyWindow(ui_harness.display, blocker)
+            ui_harness.x11.XSync(ui_harness.display, 0)
     assert lost_focus, "The palette focus-loss regression was not exercised"
     ui.control("source-editor-saved")
 
@@ -143,16 +191,17 @@ def run(*, theme=None):
                 assert not controller.is_alive(), "Frame-delay controller did not stop"
                 assert not controller_errors, controller_errors
                 assert pauses, "No delayed frames were exercised"
-                for keyboard in (False, True):
+                for phase in ("query", "hover", "submit"):
+                    ui.focus_control("source-editor")
                     key("End", ("Control_L",))
                     text("focus handoff\n")
                     expected += "focus handoff\n"
                     ui.source(expected)
-                    palette_focus_loss(ui, keyboard=keyboard)
+                    palette_focus_loss(ui, phase=phase)
                     assert first.read_text() == expected
                 close_window(window, process)
                 print(
-                    f"{len(pauses)} controlled GUI pauses preserve complete paths, multiline edits and modal input order; palette saves recover native focus for mouse and keyboard submission."
+                    f"{len(pauses)} controlled GUI pauses preserve complete paths, multiline edits and modal input order; palette query, hover and keyboard submission recover native focus."
                 )
             except Exception:
                 if window is not None and process.poll() is None:

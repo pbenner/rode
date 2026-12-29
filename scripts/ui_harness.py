@@ -395,7 +395,8 @@ def wait_for_button(
     hovered probes bounded interior points and requires the native pointer and hit
     test to acknowledge one before returning. This handles a notification covering
     an input's centre without dismissing it or clicking through an overlay. Follow
-    moving controls without retrying any activating input.
+    moving controls without retrying any activating input. An observed native focus
+    loss restores the window and retires the old pointer acknowledgement.
     enabled=False resolves an explicitly disabled placeholder for negative-input tests.
     missing_ok returns None if a current layout no longer contains the control,
     allowing a scroller to reveal it again after resize reflow.
@@ -408,14 +409,24 @@ def wait_for_button(
     pointer_pass = None
     geometry = None
     candidate = 0
+    refocusing = False
     for state in ui_snapshots(process, log_path, state_path, deadline):
         last = repr(state)
         observe_input_target(process, log_path, state_path, state, window)
         if state.get("pid") == process.pid and (after_pass is None or state["pass"] > after_pass):
-            if native_focused and state.get("focused") is not True:
-                continue
             if missing_ok and not any(button["name"] == name for button in state["buttons"]):
                 return None
+            if hovered and state.get("focused") is False:
+                if not refocusing:
+                    focus_window(window, timeout=max(0.001, deadline - time.monotonic()))
+                    refocusing = True
+                    pointer = None
+                    pointer_pass = None
+                    candidate = 0
+                continue
+            refocusing = False
+            if native_focused and state.get("focused") is not True:
+                continue
             for button in state["buttons"]:
                 if button["name"] != name or (button["enabled"] != enabled and not hovered):
                     continue

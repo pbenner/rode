@@ -1053,6 +1053,24 @@ class ButtonReadinessTests(unittest.TestCase):
             self.assertEqual(self.move.call_args_list, [call(190, 245), call(152, 245)])
             click.assert_called_once_with(152, 245, button=1)
 
+    def test_absent_hover_target_does_not_restore_an_inactive_window(self):
+        self.read.return_value = json.dumps(dict(self.state, focused=False, buttons=[]))
+        with patch("ui_harness.focus_window") as focus, patch("ui_harness.click") as click:
+            self.assertIsNone(
+                wait_for_button(
+                    0x123,
+                    self.process,
+                    "log",
+                    "state",
+                    "Install Codex",
+                    hovered=True,
+                    missing_ok=True,
+                )
+            )
+            focus.assert_not_called()
+            self.move.assert_not_called()
+            click.assert_not_called()
+
     def test_native_pointer_must_acknowledge_the_requested_point_before_accepting_hover(self):
         stale = {**self.state, "pointer": [0, 0]}
         self.read.side_effect = [
@@ -1175,6 +1193,43 @@ class ButtonReadinessTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "Install Codex"):
                 click_button(0x123, self.process, "log", "state", "Install Codex")
             click.assert_not_called()
+
+    def test_hover_focus_loss_reacquires_a_fresh_pointer_at_the_current_geometry(self):
+        lost = dict(self.state, focused=False, pointer=None, **{"pass": 11})
+        moved = dict(
+            self.state,
+            focused=True,
+            pointer=None,
+            **{"pass": 12},
+            buttons=[dict(self.state["buttons"][0], rect=[20, 30, 120, 50])],
+        )
+        self.read.side_effect = [
+            json.dumps(dict(self.state, focused=True)),
+            json.dumps(lost),
+            json.dumps(lost),  # A repeated inactive snapshot cannot acknowledge recovery.
+            json.dumps(moved),
+            json.dumps(dict(moved, pointer=[70, 40], **{"pass": 13})),
+        ]
+        with patch("ui_harness.focus_window") as focus, patch("ui_harness.click") as click:
+            click_button(0x123, self.process, "log", "state", "Install Codex")
+            self.assertEqual(focus.call_count, 2)
+            self.assertEqual(self.move.call_args_list, [call(190, 245), call(205, 260)])
+            click.assert_called_once_with(205, 260, button=1)
+
+    def test_unacknowledged_hover_focus_recovery_never_moves_or_clicks(self):
+        self.read.return_value = json.dumps(dict(self.state, focused=False, pointer=None))
+        with (
+            patch("ui_harness.focus_window") as focus,
+            patch("ui_harness.click") as click,
+            feedback_timeout(),
+            self.assertRaisesRegex(AssertionError, "Install Codex"),
+        ):
+            try:
+                click_button(0x123, self.process, "log", "state", "Install Codex")
+            finally:
+                self.assertEqual(focus.call_count, 2)
+                self.move.assert_not_called()
+                click.assert_not_called()
 
     def test_focused_control_waits_for_final_focus(self):
         focused = dict(self.state, buttons=[dict(self.state["buttons"][0], focused=True)])
