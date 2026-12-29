@@ -678,11 +678,12 @@ impl Agents {
             agents.chat.notice(&error.to_string());
         }
         Some(Actions {
+            // Live discovery can reattach an existing controller without a runnable
+            // backend executable. New history connections validate their own startup.
             reopen: agents.reopen_last_conversation
                 && !offline
                 && !modal
                 && !installing
-                && runtime_available == Some(true)
                 && !agents.authentication.open
                 && !agents.authentication.pending(),
             images: if offline || modal {

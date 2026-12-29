@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reopen the exact saved chat, reconnect retained work, and respect New chat."""
+"""Restore saved chats and reattach idle/active work without restarting its backend."""
 
 import json
 import os
@@ -39,6 +39,11 @@ def run(provider, executable):
 
         def resumes():
             return [call["params"][identity] for call in calls() if call.get("method") == method]
+
+        def prompts():
+            return [
+                call for call in calls() if call.get("method") in ("turn/start", "session/prompt")
+            ]
 
         def references():
             return json.loads(read_preferences(prefs).get("agent_last_conversations", "{}"))
@@ -118,6 +123,46 @@ def run(provider, executable):
             ui.control("agent-composer", focused=True)
             assert len(resumes()) == before, "Reconnecting persistent work resumed a second backend"
             ui.click("agent-persistence")
+            ui.click("agent-persist-auto")
+            ui.control("agent-persistence:auto")
+            ui.edit("agent-composer", "approve")
+            ui.click("agent-send")
+            ui.control("agent-permission-choice-0")
+            ui.wait(lambda: len(prompts()) == 1, "The fixture did not start its held turn")
+            ui.click("close-project")
+            ui.control("welcome-screen")
+            ui.click("open-project")
+            ui.control("project-dialog-ready")
+            ui.edit("project-dialog-path", str(project))
+            ui.click("project-dialog-browse")
+            ui.control("project-dialog-ready")
+            ui.click("project-dialog-open")
+            ui.absent("project-dialog-path")
+            ui.layout(
+                lambda state: (
+                    (state.get("project") or {}).get("ready")
+                    and state["project"]["root"] == str(project)
+                ),
+                "The project did not reopen",
+            )
+            ui.command("Agent: Chat")
+            ui.value("agent-native-id", retained)
+            ui.control("agent-permission-choice-0")
+            assert len(resumes()) == before, "Project reopen resumed a second backend during a turn"
+        # A retained backend keeps running even if its executable is unavailable
+        # to a new process. Reattachment must not depend on a startup probe.
+        (project / "agent.py").chmod(0o600)
+        with session("busy") as ui:
+            ui.command("Agent: Chat")
+            ui.value("agent-native-id", retained)
+            ui.value("agent-conversation-id", "saved-2")
+            ui.control("agent-permission-choice-1")
+            assert len(resumes()) == before, "Reopening active work resumed a second backend"
+            assert len(prompts()) == 1, "Reopening active work sent another prompt"
+            ui.click("agent-permission-choice-1")
+            ui.control("agent-idle")
+            (project / "agent.py").chmod(0o700)
+            ui.click("agent-persistence")
             ui.click("agent-persist-off")
             ui.control("agent-persistence:off")
             ui.click("agent-new-chat")
@@ -129,11 +174,9 @@ def run(provider, executable):
             ui.click("agent-settings")
             ui.control("agent-reopen-last-conversation")
             assert len(resumes()) == before, "New chat unexpectedly reopened the old conversation"
-        assert not any(
-            call.get("method") in ("turn/start", "session/prompt") for call in calls()
-        ), "Reopening sent an inference request"
+        assert len(prompts()) == 1, "Reopening sent an inference request"
         print(
-            f"{provider}: exact history restore, live reconnect, startup preference and New chat passed.",
+            f"{provider}: history restore, idle/active reconnect, unavailable executable and New chat passed.",
             flush=True,
         )
 
