@@ -52,6 +52,45 @@ fn gpu_process_records_keep_unknown_memory_and_quoted_names() {
 }
 
 #[test]
+fn process_owner_survives_unreadable_status_without_overriding_a_visible_real_uid() {
+    use std::os::unix::fs::MetadataExt;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("123");
+    fs::create_dir(&path).unwrap();
+    let owner = fs::metadata(&path).unwrap().uid();
+    let mut process = Process {
+        pid: 123,
+        name: "driver-worker".into(),
+        ..Default::default()
+    };
+    processes::enrich(&mut process, root.path());
+    assert_eq!(process.uid, Some(owner));
+    assert_eq!(process.own, owner == unsafe { libc::geteuid() });
+    assert_eq!(process.name, "driver-worker");
+
+    // Failure to read status must not discard ownership still exposed by /proc.
+    fs::create_dir(path.join("status")).unwrap();
+    processes::enrich(&mut process, root.path());
+    assert_eq!(process.uid, Some(owner));
+    fs::remove_dir(path.join("status")).unwrap();
+
+    let real_uid = owner.wrapping_add(1);
+    fs::write(
+        path.join("status"),
+        format!("Uid:\t{real_uid}\t{owner}\t{owner}\t{owner}\n"),
+    )
+    .unwrap();
+    processes::enrich(&mut process, root.path());
+    assert_eq!(process.uid, Some(real_uid));
+    assert_eq!(process.own, real_uid == unsafe { libc::geteuid() });
+
+    fs::remove_dir_all(path).unwrap();
+    processes::enrich(&mut process, root.path());
+    assert_eq!(process.uid, None);
+    assert!(!process.own);
+}
+
+#[test]
 fn drm_clients_are_deduplicated_and_enriched_without_reading_environments() {
     let root = tempfile::tempdir().unwrap();
     let pid = root.path().join("123");

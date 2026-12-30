@@ -16,11 +16,11 @@ pub struct Process {
     pub gpu: String,
     /// Host PID (not a container-local PID).
     pub pid: u32,
-    /// Real user ID when visible in /proc.
+    /// Real user ID from readable /proc status, otherwise the process directory's owner.
     pub uid: Option<u32>,
     /// Account name resolved on this host, or a numeric UID when lookup is unavailable.
     pub user: String,
-    /// Whether the process's real UID is this helper's effective UID.
+    /// Whether the available owner UID matches this helper's effective UID.
     pub own: bool,
     /// Slurm job identity from process cgroup membership, when visible.
     pub job: Option<String>,

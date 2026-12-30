@@ -2,6 +2,7 @@
 use super::*;
 use std::{
     collections::{BTreeMap, HashSet},
+    os::unix::fs::MetadataExt,
     process::Command,
     time::Duration,
 };
@@ -110,16 +111,24 @@ pub(super) fn job(cgroup: &str) -> Option<String> {
         })
 }
 
-fn enrich(process: &mut Process, proc: &Path) {
+pub(super) fn enrich(process: &mut Process, proc: &Path) {
     let path = proc.join(process.pid.to_string());
     let status = read(path.join("status")).unwrap_or_default();
-    process.uid = status.lines().find_map(|line| {
-        line.strip_prefix("Uid:")?
-            .split_whitespace()
-            .next()?
-            .parse()
-            .ok()
-    });
+    process.uid = status
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("Uid:")?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+        .or_else(|| {
+            fs::metadata(&path)
+                .ok()
+                .filter(|metadata| metadata.is_dir())
+                .map(|metadata| metadata.uid())
+        });
     process.own = process.uid == Some(unsafe { libc::geteuid() });
     process.job = read(path.join("cgroup")).and_then(|text| job(&text));
     process.name = read(path.join("comm"))

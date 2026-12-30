@@ -4,6 +4,7 @@
 import hashlib
 import json
 import os
+import pwd
 import shutil
 import socket
 from contextlib import ExitStack
@@ -38,6 +39,7 @@ with fixture_directory(prefix="rode-monitor-slurm-") as base, ExitStack() as cle
         )
     state = root / "slurm-state"
     state.mkdir()
+    account_name = pwd.getpwuid(os.geteuid()).pw_name
     job = dict(id="4242", state="RUNNING", name="training", args=["--gpus=1"])
     (state / "job.json").write_text(json.dumps(job))
     driver = f"""import json, os, sys
@@ -53,6 +55,9 @@ if program == "nvidia-smi":
     else:
         print("GPU-a,{os.getpid()},fixture-worker,256")
         print("GPU-b,4000000000,unreadable-worker,512")
+elif program == "getent":
+    assert sys.argv[1:] == ["passwd", str(os.geteuid())], sys.argv
+    print({account_name!r} + f":x:{{os.geteuid()}}:{{os.getegid()}}:Fixture owner:/:/bin/sh")
 elif program == "slurmd":
     assert sys.argv[1:] == ["-G"], sys.argv
     print("slurmd: Gres Name=gpu Type=fixture Count=1 Index=3 File=/dev/nvidia3")
@@ -63,7 +68,8 @@ else:
     print(f"JobId=4242 UserId=person({{os.geteuid()}}) JobState={{job['state']}} NodeList={socket.gethostname()}")
     print(" Nodes={socket.gethostname()} CPU_IDs=0-3 GRES=gpu:fixture:1(IDX:0)")
 """
-    for program in ("scontrol", "slurmd", "nvidia-smi"):
+    # Keep host account lookup deterministic without requiring a directory service.
+    for program in ("scontrol", "slurmd", "nvidia-smi", "getent"):
         if remote:
             assert not (tools / program).exists(), "Keep other SSH fixture tools intact"
             cleanup.callback((tools / program).unlink, missing_ok=True)
@@ -73,10 +79,10 @@ else:
         # A local fallback must fail even when the SSH fixture lives on this machine.
         editor_tools = root / "editor-tools"
         editor_tools.mkdir()
-        for program in ("squeue", "sinfo", "scontrol", "slurmd", "nvidia-smi"):
+        for program in ("squeue", "sinfo", "scontrol", "slurmd", "nvidia-smi", "getent"):
             write_python_launcher(
                 editor_tools / program,
-                "raise SystemExit('Scheduler query ran on the editor host instead of SSH')\n",
+                "raise SystemExit('Monitoring query ran on the editor host instead of SSH')\n",
             )
     environment = fixture_environment(
         base,
@@ -97,12 +103,16 @@ else:
         def gpu_processes():
             value("monitor-gpu-process-count", "2")
             ui.scroll_to_control(f"monitor-gpu-process:GPU-a:{os.getpid()}", over="pane-Tools")
-            ui.control(f"monitor-gpu-process:GPU-a:{os.getpid()}")
+            ui.value(
+                f"monitor-gpu-process-owner:GPU-a:{os.getpid()}",
+                account_name,
+            )
             ui.click("monitor-gpu-only-mine")
             ui.value("monitor-gpu-process-count", "1")
             ui.click("monitor-gpu-only-mine")
             ui.value("monitor-gpu-process-count", "2")
             ui.scroll_to_control("monitor-gpu-process:GPU-b:4000000000", over="pane-Tools")
+            ui.value("monitor-gpu-process-owner:GPU-b:4000000000", "Unknown")
             screenshot(ui.window, "gpu-processes.png")
 
         ui.command("System: Monitor")

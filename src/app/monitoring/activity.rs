@@ -176,7 +176,7 @@ impl State {
                             .and_then(|sample| sample.gpus.iter().find(|gpu| gpu.matches(&p.gpu)))
                             .map_or(p.gpu.as_str(), |gpu| gpu.name.as_str());
                         let pid = p.pid.to_string();
-                        let owner = if p.own { "You" } else { &p.user };
+                        let owner = p.user.as_str();
                         let job = p.job.as_deref().unwrap_or("—");
                         let memory = p
                             .memory
@@ -221,6 +221,12 @@ impl State {
                             ui,
                             &format!("monitor-gpu-process:{}:{}", p.gpu, p.pid),
                             &row.response,
+                        );
+                        ui_probe::value(
+                            ui,
+                            &format!("monitor-gpu-process-owner:{}:{}", p.gpu, p.pid),
+                            &row.response,
+                            owner,
                         );
                     }
                 });
