@@ -98,6 +98,17 @@ def text_point(ui, page, *, end=False):
     )
 
 
+def repeated_text_clicks(ui, page, expected):
+    point = text_point(ui, page)
+    click(*point, count=2)
+    ui.value("pdf-selection", "RODE")
+    click(*point, count=3)
+    ui.value("pdf-selection", expected)
+    ui.control(f"pdf-current-page:{page}")
+    key("c", ("Control_L",))
+    ui.wait(lambda: ui.clipboard() == expected, "Triple-click did not copy the full PDF line")
+
+
 def select_across_pages(ui, *, continuous):
     first, last = (2, 1) if continuous else (1, 2)
     start = text_point(ui, first, end=continuous)
@@ -214,6 +225,7 @@ def run(remote=False):
                 key("c", ("Control_L",))
                 ui.wait(lambda: ui.clipboard() == "RODE - Page One", "PDF text drag/copy failed")
                 screenshot(window, label + "-selection.png")
+                repeated_text_clicks(ui, 1, "RODE - Page One")
                 select_across_pages(ui, continuous=False)
                 key("Home")
                 ui.control("pdf-current-page:1")
@@ -343,6 +355,7 @@ def run(remote=False):
                 screenshot(window, label + "-continuous.png")
                 key("End")
                 ui.control("pdf-current-page:2")
+                repeated_text_clicks(ui, 2, "RODE - Page Two")
                 select_across_pages(ui, continuous=True)
                 screenshot(window, label + "-continuous-selection.png")
                 ui.click("pdf-fullscreen-toggle")

@@ -75,10 +75,48 @@ fn closing_a_project_guards_every_editor_then_returns_to_a_neutral_context() {
         if remote {
             assert!(app.workspace.as_ref().unwrap().connected);
             assert!(app.workspace.as_ref().unwrap().remote.is_some());
+            assert!(app.workspace.take_remote_fallback());
+            assert!(!app.workspace.take_remote_fallback());
         } else {
             assert!(app.workspace.is_none());
             assert!(app.workspace.take_local_fallback());
         }
+    }
+}
+
+#[test]
+fn neutral_browsing_rejects_restricted_or_inconsistent_contexts() {
+    for (remote, requested, active, context, root) in [
+        (false, true, false, None, "/home/local"),
+        (false, false, true, None, "/home/local"),
+        (false, false, false, Some("remote-context"), "/home/local"),
+        (true, false, false, None, "/home/local"),
+        (true, false, false, Some("home-context"), "/other-root"),
+    ] {
+        let (mut app, ctx) = fixture();
+        if remote {
+            app.workspace
+                .set_fixture(Some(crate::app::tests::remote_workspace()));
+            app.workspace.clear_project_context();
+        }
+        app.commit_fallback(
+            Response {
+                path: "/home/local".into(),
+                project: Some(sandbox::Plan {
+                    root: root.into(),
+                    requested,
+                    active,
+                    host_context: context.map(str::to_owned),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            remote,
+            &ctx,
+        );
+        assert!(!app.project_ready());
+        assert!(!app.workspace.project_open());
+        assert!(app.explorer_state.directories.is_empty());
     }
 }
 

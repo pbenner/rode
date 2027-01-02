@@ -7,6 +7,7 @@ mod tests;
 
 mod keyboard;
 mod model;
+mod watch;
 pub(super) use model::State;
 use model::{TreeRow, renamed};
 
@@ -482,6 +483,9 @@ impl EditorApp {
                     })
                     .inner;
                 ui_probe::button(ui, "explorer-refresh-expanded", &refresh);
+                if self.explorer_state.watch.ready() {
+                    ui_probe::button(ui, "explorer-watch-ready", &refresh);
+                }
                 if refresh.clicked() {
                     let paths: Vec<_> = self.explorer_state.expanded.iter().cloned().collect();
                     for path in paths {

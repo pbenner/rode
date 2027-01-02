@@ -11,6 +11,7 @@ pub mod command;
 pub mod connection;
 mod coordinator;
 pub mod debugger;
+pub mod directory_watch;
 pub mod environment;
 pub mod extensions;
 pub mod files;

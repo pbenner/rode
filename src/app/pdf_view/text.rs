@@ -1,6 +1,9 @@
 //! Window-local document selection and find presentation. The worker owns indexing;
 //! snapshots contain immutable Unicode cells, never source edits or host paths.
 use super::*;
+#[cfg(test)]
+mod interaction_tests;
+mod selection;
 mod worker;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,13 +32,18 @@ pub(super) struct State {
     jump: Option<usize>,
     selection: Option<(Position, Position)>,
     dragging: bool,
+    drag_moved: bool,
     drag_target: Option<(f32, Position)>,
     context_link: Option<pdf::LinkTarget>,
     link_press: Option<(usize, usize)>,
+    click: Option<selection::Click>,
+    pending_link: Option<(f64, pdf::LinkTarget)>,
+    canvas_frame: Option<u64>,
 }
 impl State {
     fn stop_dragging(&mut self) {
         self.dragging = false;
+        self.drag_moved = false;
         self.drag_target = None;
     }
     pub fn stop_worker(&mut self) -> Option<std::thread::JoinHandle<()>> {
@@ -45,6 +53,8 @@ impl State {
         self.selection = None;
         self.context_link = None;
         self.link_press = None;
+        self.click = None;
+        self.pending_link = None;
         self.stop_dragging();
         self.worker.take().and_then(worker::Worker::stop)
     }
@@ -347,10 +357,44 @@ impl State {
     /// widget owns the pointer. The returned motion also drives single-page turns.
     pub fn begin_frame(&mut self, ui: &egui::Ui) -> Option<egui::Vec2> {
         self.drag_target = None;
+        let frame = ui.ctx().cumulative_frame_nr();
+        if !ui.is_enabled() || self.canvas_frame.is_some_and(|last| frame > last + 1) {
+            self.click = None;
+            self.pending_link = None;
+            self.stop_dragging();
+        }
+        self.canvas_frame = Some(frame);
+        let click_distance = ui
+            .ctx()
+            .options(|options| options.input_options.max_click_dist);
+        ui.input(|input| {
+            self.drag_moved |= self.dragging
+                && input
+                    .pointer
+                    .total_drag_delta()
+                    .is_some_and(|delta| delta.length() > click_distance);
+            if input.pointer.any_pressed()
+                || input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+            {
+                self.pending_link = None;
+            }
+            if self.drag_moved
+                || (input.pointer.any_pressed()
+                    && input
+                        .pointer
+                        .interact_pos()
+                        .is_some_and(|point| !ui.clip_rect().contains(point)))
+            {
+                self.click = None;
+            }
+        });
         if !self.dragging || self.selection.is_none() || !ui.is_enabled() {
             return None;
         }
-        let scroll = ui.input_mut(|input| {
+        let (scroll, page_scroll) = ui.input_mut(|input| {
             if !input.pointer.primary_down()
                 || input.pointer.button_pressed(egui::PointerButton::Primary)
                 || input.pointer.middle_down()
@@ -358,17 +402,30 @@ impl State {
                 return None;
             }
             let point = input.pointer.interact_pos()?;
-            let mut scroll = edge_scroll(point, ui.clip_rect(), input.stable_dt);
+            // Merely holding a click near a margin must not scroll or turn slides.
+            let auto = if self.drag_moved {
+                edge_scroll(point, ui.clip_rect(), input.stable_dt)
+            } else {
+                egui::Vec2::ZERO
+            };
+            let mut wheel = egui::Vec2::ZERO;
             if !input.modifiers.ctrl && !input.modifiers.command && !input.modifiers.alt {
-                scroll += std::mem::take(&mut input.smooth_scroll_delta);
+                wheel = std::mem::take(&mut input.smooth_scroll_delta);
             }
-            Some(scroll)
+            Some((
+                auto + wheel,
+                if ui.clip_rect().contains(point) {
+                    wheel
+                } else {
+                    auto + wheel
+                },
+            ))
         })?;
         if scroll != egui::Vec2::ZERO {
             ui.scroll_with_delta_animation(scroll, egui::style::ScrollAnimation::none());
             ui.ctx().request_repaint();
         }
-        Some(scroll)
+        Some(page_scroll)
     }
     /// Attach interaction to the existing canvas response, preserving one focus
     /// identity and preventing the scroll container from stealing selection drags.
@@ -411,12 +468,6 @@ impl State {
                     {
                         self.link_press = Some((page, index));
                     }
-                    if response.clicked_by(egui::PointerButton::Primary)
-                        && !response.double_clicked()
-                        && self.link_press == Some((page, index))
-                    {
-                        self.open_link(ui.ctx(), &link.target);
-                    }
                 }
             }
         }
@@ -429,6 +480,13 @@ impl State {
                 rect.min + egui::vec2(cell.rect[2] * rect.width(), cell.rect[3] * rect.height()),
             )
         };
+        let nearest_cell = |point: egui::Pos2| {
+            text.cells.iter().min_by(|a, b| {
+                cell_rect(a)
+                    .distance_sq_to_pos(point)
+                    .total_cmp(&cell_rect(b).distance_sq_to_pos(point))
+            })
+        };
         let nearest = |point: egui::Pos2| {
             if point.y < rect.top() {
                 return 0;
@@ -436,13 +494,7 @@ impl State {
             if point.y > rect.bottom() {
                 return text.text.len();
             }
-            text.cells
-                .iter()
-                .min_by(|a, b| {
-                    cell_rect(a)
-                        .distance_sq_to_pos(point)
-                        .total_cmp(&cell_rect(b).distance_sq_to_pos(point))
-                })
+            nearest_cell(point)
                 .map(|cell| {
                     let offset = point - cell_rect(cell).center();
                     let direction = egui::vec2(
@@ -470,6 +522,7 @@ impl State {
             let byte = nearest(origin);
             self.selection = Some((Position { page, byte }, Position { page, byte }));
             self.dragging = pointer.primary_down();
+            self.drag_moved = false;
             if self.dragging {
                 ui.ctx().request_repaint();
             }
@@ -494,21 +547,81 @@ impl State {
                 },
             ));
         }
-        if response.double_clicked()
-            && let Some(point) = pointer.interact_pos()
-            && rect.contains(point)
+        if ui.is_enabled()
+            && response.clicked_by(egui::PointerButton::Primary)
+            && !pointer.primary_down()
         {
-            let byte = nearest(point);
-            let start = text.text[..byte]
-                .char_indices()
-                .rev()
-                .find(|(_, ch)| ch.is_whitespace())
-                .map_or(0, |(i, ch)| i + ch.len_utf8());
-            let end = text.text[byte..]
-                .find(char::is_whitespace)
-                .map_or(text.text.len(), |i| byte + i);
-            self.selection = Some((Position { page, byte: start }, Position { page, byte: end }));
-            self.stop_dragging();
+            let changed = self.dragging
+                && self
+                    .selection
+                    .zip(self.drag_target)
+                    .is_some_and(|((anchor, _), (_, head))| anchor != head);
+            let clicks = ui.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: false,
+                            ..
+                        } if rect.intersect(response.interact_rect).contains(*pos) => Some(*pos),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let options = ui.ctx().options(|options| options.input_options);
+            let mut count = 0;
+            for point in clicks {
+                count = selection::Click::count(
+                    &mut self.click,
+                    page,
+                    point,
+                    ui.input(|input| input.time),
+                    options,
+                );
+            }
+            if count >= 2
+                && let Some(point) = pointer.interact_pos()
+                && let Some(cell) = nearest_cell(point)
+            {
+                let [start, end] = if count >= 3 {
+                    selection::line(&text.text, cell.range[0])
+                } else {
+                    selection::word(&text.text, cell.range[0])
+                };
+                self.selection =
+                    Some((Position { page, byte: start }, Position { page, byte: end }));
+                self.stop_dragging();
+            } else if changed {
+                // A short drag can cross a glyph boundary without exceeding egui's click threshold.
+                self.pending_link = None;
+            } else if count == 1
+                && let Some((pressed_page, index)) = self.link_press
+                && pressed_page == page
+                && let Some(target) = hovered_link.as_ref()
+                && text
+                    .links
+                    .get(index)
+                    .is_some_and(|link| &link.target == target)
+            {
+                let over_text = pointer.interact_pos().is_some_and(|point| {
+                    nearest_cell(point).is_some_and(|cell| cell_rect(cell).contains(point))
+                });
+                if over_text {
+                    // Give a second click the native double-click interval before following linked text.
+                    self.pending_link = Some((
+                        ui.input(|input| input.time) + options.max_double_click_delay,
+                        target.clone(),
+                    ));
+                    ui.ctx().request_repaint_after(Duration::from_secs_f64(
+                        options.max_double_click_delay,
+                    ));
+                } else {
+                    self.open_link(ui.ctx(), target);
+                }
+            }
         }
         if rect
             .intersect(ui.clip_rect())
@@ -670,6 +783,15 @@ impl State {
             self.link_press = None;
             self.stop_dragging();
         }
+        if self
+            .pending_link
+            .as_ref()
+            .is_some_and(|(deadline, _)| ctx.input(|input| input.time) >= *deadline)
+        {
+            let (_, target) = self.pending_link.take().unwrap();
+            self.open_link(ctx, &target);
+            ctx.request_repaint();
+        }
     }
 }
 
@@ -798,7 +920,14 @@ mod tests {
         );
         frame(&mut state, vec![button(point, true)]);
         let clicked = frame(&mut state, vec![button(point, false)]);
-        assert!(clicked.platform_output.commands.iter().any(|command| matches!(command,egui::OutputCommand::OpenUrl(url) if url.url=="https://example.com")));
+        let opened = |output: &egui::FullOutput| {
+            output.platform_output.commands.iter().any(|command| matches!(command,egui::OutputCommand::OpenUrl(url) if url.url=="https://example.com"))
+        };
+        let mut did_open = opened(&clicked);
+        for _ in 0..4 {
+            did_open |= opened(&frame(&mut state, vec![]));
+        }
+        assert!(did_open);
 
         frame(&mut state, vec![button(point, true)]);
         let end = egui::pos2(130., 70.);
@@ -821,6 +950,9 @@ mod tests {
         frame(&mut state, vec![egui::Event::PointerMoved(point)]);
         frame(&mut state, vec![button(point, true)]);
         frame(&mut state, vec![button(point, false)]);
+        for _ in 0..4 {
+            frame(&mut state, vec![]);
+        }
         assert_eq!(state.jump, Some(2));
     }
 

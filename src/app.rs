@@ -855,7 +855,8 @@ impl eframe::App for EditorApp {
         self.agent_clipboard_input(ctx);
         self.poll(ctx);
         self.poll_vaults(ctx);
-        self.restore_local_workspace(ctx);
+        self.restore_neutral_workspace(ctx);
+        self.explorer_tick(ctx);
         self.poll_agents(ctx);
         self.poll_collaboration(ctx);
         self.poll_debugger(ctx);

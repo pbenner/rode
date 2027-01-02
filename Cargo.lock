@@ -5021,6 +5021,7 @@ dependencies = [
  "time",
  "tokio",
  "two-face",
+ "unicode-segmentation",
  "ureq",
  "url",
  "vt100",

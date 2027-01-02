@@ -90,6 +90,7 @@ pub fn cli(args: &[String]) -> Result<()> {
             "--workspace-request" => return host::workspace_request(),
             "--host-worker" => return host::worker(),
             "--file-helper" => return host::file_request(),
+            "--directory-watch" => return rode_host_core::directory_watch::serve(),
             "--debug-helper" => return rode_host_core::debugger::bridge::coordinator(),
             "--vault-helper" => return rode_host_core::vault::coordinator(),
             "--latex-helper" => return rode_host_core::latex::coordinator(),

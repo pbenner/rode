@@ -1,8 +1,8 @@
-//! Cached directory projection and acknowledged path changes; no host I/O or editor access.
+//! Cached directory projection and acknowledged path changes. Host I/O stays on workers.
 use super::keyboard::Selection;
 use super::*;
 
-/// Project-scoped cache, row projection, mutation identity and native selection.
+/// Project-scoped cache, row projection, mutation identity, selection and watch lifetime.
 pub(in crate::app) struct State {
     pub(super) form: Option<Form>,
     pub(super) input: String,
@@ -15,6 +15,7 @@ pub(in crate::app) struct State {
     pub(in crate::app) expanded: HashSet<String>,
     pub(in crate::app) loading: HashSet<String>,
     pub(in crate::app) selection: Selection,
+    pub(super) watch: super::watch::State,
 }
 
 impl Default for State {
@@ -30,6 +31,7 @@ impl Default for State {
             expanded: HashSet::new(),
             loading: HashSet::new(),
             selection: Selection::default(),
+            watch: Default::default(),
         }
     }
 }
@@ -98,6 +100,7 @@ impl State {
         self.directories.insert(path, response.entries.clone());
         self.directories.insert(response.path, response.entries);
         self.tree_dirty = true;
+        self.watch.invalidate();
     }
 
     /// Fence older directory replies with a new mutation epoch, clear loading markers and retain
@@ -113,6 +116,7 @@ impl State {
     /// expansion/hidden-file choices.
     pub(super) fn project(&mut self, root: &str, hidden: bool) {
         if self.tree_dirty {
+            self.watch.invalidate();
             self.tree_rows.clear();
             flatten_tree(
                 &self.directories,

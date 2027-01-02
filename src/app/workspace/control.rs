@@ -32,6 +32,8 @@ pub(in crate::app) enum PreparationPolicy {
     CurrentDirectory,
     /// Restore the desktop CWD after SSH teardown without replacing retained buffers or leases.
     LocalFallback,
+    /// Browse the authenticated SSH host's home after closing its project.
+    RemoteFallback,
 }
 
 impl PreparationPolicy {
@@ -77,11 +79,13 @@ enum Candidate {
 }
 
 #[derive(Default)]
-enum LocalFallback {
+enum Fallback {
     #[default]
     None,
-    Needed,
-    Active,
+    LocalNeeded,
+    RemoteNeeded,
+    LocalActive,
+    RemoteActive,
 }
 
 /// Owner of active workspace authority, one candidate and connection cancellation. Dropping it
@@ -93,7 +97,7 @@ pub(in crate::app) struct Controller {
     candidate: Candidate,
     connection_cancel: Arc<AtomicBool>,
     previous_connection: Option<Profile>,
-    local_fallback: LocalFallback,
+    fallback: Fallback,
 }
 
 impl Controller {
@@ -123,13 +127,16 @@ impl Controller {
         self.active
             .as_ref()
             .is_some_and(|workspace| workspace.ready)
-            && !matches!(self.local_fallback, LocalFallback::Active)
+            && !matches!(
+                self.fallback,
+                Fallback::LocalActive | Fallback::RemoteActive
+            )
     }
 
     /// Resume only the remembered host/project after every document has been unbound. A neutral
     /// local return is allowed; an explicitly opened local project still requires replacement guards.
     pub fn can_resume(&self, profile: &Profile, all_unbound: bool) -> bool {
-        (self.active.is_none() || matches!(self.local_fallback, LocalFallback::Active))
+        (self.active.is_none() || matches!(self.fallback, Fallback::LocalActive))
             && all_unbound
             && self.previous_connection.as_ref().is_some_and(|last| {
                 ConnectionId::for_profile(last) == ConnectionId::for_profile(profile)
@@ -183,7 +190,7 @@ impl Controller {
         plan: sandbox::Plan,
         options: sandbox::Options,
     ) {
-        self.local_fallback = LocalFallback::None;
+        self.fallback = Fallback::None;
         self.active = Some(Workspace {
             root,
             remote,
@@ -198,21 +205,56 @@ impl Controller {
     /// eligible for recovery. It is not an explicitly opened project.
     pub fn activate_local_fallback(&mut self, root: String, plan: sandbox::Plan) {
         self.activate(root, None, plan, Default::default());
-        self.local_fallback = LocalFallback::Active;
+        self.fallback = Fallback::LocalActive;
+    }
+
+    /// Install a checked home-folder context without reopening a project or changing SSH identity.
+    pub fn activate_remote_fallback(&mut self, root: String, plan: sandbox::Plan) -> bool {
+        let Some(remote) = self
+            .active
+            .as_ref()
+            .filter(|workspace| workspace.connected && !workspace.ready)
+            .and_then(|workspace| workspace.remote.clone())
+        else {
+            return false;
+        };
+        self.activate(root, Some(remote), plan, Default::default());
+        self.fallback = Fallback::RemoteActive;
+        true
     }
 
     /// Queue one local return after teardown. A later explicit project/connection takes precedence.
     pub fn request_local_fallback(&mut self) {
-        self.local_fallback = LocalFallback::Needed;
+        self.fallback = Fallback::LocalNeeded;
+    }
+
+    /// Queue host-home preparation after project authority has been released.
+    pub fn request_remote_fallback(&mut self) {
+        self.fallback = Fallback::RemoteNeeded;
+    }
+
+    /// A newer project, connection or preparation always takes precedence over browsing home.
+    pub fn take_remote_fallback(&mut self) -> bool {
+        if matches!(self.fallback, Fallback::RemoteNeeded)
+            && matches!(self.candidate, Candidate::Idle)
+            && self.active.as_ref().is_some_and(|workspace| {
+                workspace.connected && !workspace.ready && workspace.remote.is_some()
+            })
+        {
+            self.fallback = Fallback::None;
+            true
+        } else {
+            false
+        }
     }
 
     /// Consume only when no project or candidate owns the window. Failed probes do not retry forever.
     pub fn take_local_fallback(&mut self) -> bool {
         if self.active.is_none()
             && matches!(self.candidate, Candidate::Idle)
-            && matches!(self.local_fallback, LocalFallback::Needed)
+            && matches!(self.fallback, Fallback::LocalNeeded)
         {
-            self.local_fallback = LocalFallback::None;
+            self.fallback = Fallback::None;
             true
         } else {
             false
@@ -226,7 +268,7 @@ impl Controller {
         root: String,
         options: sandbox::Options,
     ) {
-        self.local_fallback = LocalFallback::None;
+        self.fallback = Fallback::None;
         self.active = Some(Workspace {
             plan: sandbox::Plan {
                 root: root.clone(),
@@ -257,6 +299,7 @@ impl Controller {
 
     /// Drop project authority after a vault closes, retaining only the remote transport.
     pub fn clear_project_context(&mut self) {
+        self.fallback = Fallback::None;
         if let Some(workspace) = &mut self.active {
             if let Some(remote) = &mut workspace.remote {
                 workspace.root = "~".into();
@@ -293,14 +336,14 @@ impl Controller {
     /// Domain views must be released before the caller cleans this captured transport.
     pub fn release_transport(&mut self) -> Option<crate::ssh::Remote> {
         self.cancel_connection();
-        self.local_fallback = LocalFallback::None;
+        self.fallback = Fallback::None;
         self.active.take().and_then(|workspace| workspace.remote)
     }
 
     /// Install synthetic workspace authority directly in coordinator tests.
     #[cfg(test)]
     pub(in crate::app) fn set_fixture(&mut self, workspace: Option<Workspace>) {
-        self.local_fallback = LocalFallback::None;
+        self.fallback = Fallback::None;
         self.active = workspace;
     }
     /// Test-only mutable access to committed context; production uses typed controller operations.
@@ -474,6 +517,68 @@ mod tests {
             !state.take_local_fallback(),
             "An explicit project must not be replaced"
         );
+    }
+
+    #[test]
+    fn remote_return_prepares_browsing_without_reopening_a_project() {
+        let mut state = Controller::default();
+        state.set_fixture(Some(crate::app::tests::remote_workspace()));
+        let socket = state
+            .as_ref()
+            .unwrap()
+            .remote
+            .as_ref()
+            .unwrap()
+            .socket
+            .clone();
+        state.clear_project_context();
+        state.request_remote_fallback();
+        assert!(state.take_remote_fallback());
+        assert!(!state.take_remote_fallback());
+        let root = "/home/remote".to_owned();
+        assert!(state.activate_remote_fallback(
+            root.clone(),
+            sandbox::Plan {
+                root: root.clone(),
+                host_context: Some("home-context".into()),
+                ..Default::default()
+            }
+        ));
+        assert!(!state.project_open());
+        let workspace = state.as_ref().unwrap();
+        assert!(workspace.ready && workspace.connected);
+        assert_eq!(workspace.root, root);
+        assert_eq!(workspace.remote.as_ref().unwrap().socket, socket);
+        assert_eq!(workspace.plan.host_context.as_deref(), Some("home-context"));
+        assert!(!workspace.plan.requested && !workspace.plan.active);
+
+        state.activate(
+            "/next-project".into(),
+            state.as_ref().unwrap().remote.clone(),
+            Default::default(),
+            Default::default(),
+        );
+        assert!(state.project_open());
+        assert!(
+            !state.activate_remote_fallback(root, Default::default()),
+            "A late home reply must not replace an explicitly opened project"
+        );
+    }
+
+    #[test]
+    fn remote_return_waits_for_preparation_and_cannot_survive_disconnect() {
+        let mut state = Controller::default();
+        state.set_fixture(Some(crate::app::tests::remote_workspace()));
+        state.clear_project_context();
+        state.request_remote_fallback();
+        let candidate = state.begin_preparation();
+        assert!(!state.take_remote_fallback());
+        assert!(state.finish_preparation(candidate));
+        assert!(state.take_remote_fallback());
+        state.request_remote_fallback();
+        state.release_transport();
+        assert!(!state.take_remote_fallback());
+        assert!(!state.activate_remote_fallback("/home/remote".into(), Default::default()));
     }
 
     #[test]

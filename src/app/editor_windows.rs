@@ -99,6 +99,16 @@ impl Windows {
 }
 
 impl EditorApp {
+    /// Directory subscriptions are shared by every native Explorer view.
+    pub(super) fn any_explorer_visible(&self) -> bool {
+        self.explorer_visible(egui::ViewportId::ROOT)
+            || self
+                .editors
+                .windows
+                .iter()
+                .any(|window| self.explorer_visible(window.viewport))
+    }
+
     /// Borrow a registered presentation without switching document/render context. An allocated
     /// window may not yet have instantiated its default view.
     pub(super) fn editor_view(&self, viewport: egui::ViewportId) -> Option<&View> {

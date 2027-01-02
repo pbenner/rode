@@ -48,16 +48,29 @@ pub(super) enum PickerReset {
 }
 
 impl EditorApp {
-    /// Return to the desktop after SSH teardown. Keep recovery buffers/leases independent of this
-    /// neutral context, and defer while a close decision or encrypted lock still owns the window.
-    pub(in crate::app) fn restore_local_workspace(&mut self, ctx: &egui::Context) {
+    /// Restore host browsing after project close, or the desktop CWD after SSH teardown.
+    /// Recovery buffers/leases remain independent; close and encrypted-lock decisions take priority.
+    pub(in crate::app) fn restore_neutral_workspace(&mut self, ctx: &egui::Context) {
         if self.exit.waiting()
             || self.exit.closing()
             || self.pending.as_ref().is_some()
             || self.vaults.locking()
             || self.explorer_state.busy
-            || !self.workspace.take_local_fallback()
         {
+            return;
+        }
+        if self.workspace.take_remote_fallback() {
+            self.prepare_project(
+                "~".into(),
+                Default::default(),
+                true,
+                true,
+                PreparationPolicy::RemoteFallback,
+                ctx,
+            );
+            return;
+        }
+        if !self.workspace.take_local_fallback() {
             return;
         }
         match std::env::current_dir() {
@@ -76,29 +89,44 @@ impl EditorApp {
         }
     }
 
-    /// An acknowledged local fallback installs no remote authority and discards no buffer, lease or
-    /// foreground view. A newer project/connection already invalidates its preparation identity.
-    pub(in crate::app) fn commit_local_fallback(
+    /// Install a checked neutral folder without discarding buffers, starting services or reopening
+    /// a project. The preparation identity has already fenced newer project/connection choices.
+    pub(in crate::app) fn commit_fallback(
         &mut self,
         response: Response,
+        remote: bool,
         ctx: &egui::Context,
     ) {
-        if self.workspace.is_some() || self.exit.waiting() || self.exit.closing() {
+        if (!remote && self.workspace.is_some()) || self.exit.waiting() || self.exit.closing() {
             return;
         }
         let Some(plan) = response.project else {
-            self.notify("Host returned an invalid local project description.", true);
+            self.notify("Host returned an invalid browsing context.", true);
             return;
         };
-        if plan.active || plan.requested || !plan.prefix.is_empty() || plan.host_context.is_some() {
+        if plan.active
+            || plan.requested
+            || !plan.prefix.is_empty()
+            || plan.host_context.is_some() != remote
+            || plan.root != response.path
+        {
             self.notify(
-                "Local working-directory fallback requires Normal mode on this computer.",
+                "Host browsing requires a checked Normal-mode context on the selected host.",
                 true,
             );
             return;
         }
-        self.workspace
-            .activate_local_fallback(response.path.clone(), plan);
+        if remote {
+            if !self
+                .workspace
+                .activate_remote_fallback(response.path.clone(), plan)
+            {
+                return;
+            }
+        } else {
+            self.workspace
+                .activate_local_fallback(response.path.clone(), plan);
+        }
         self.explorer_state.expanded.insert(response.path.clone());
         self.explorer_state
             .directories
@@ -166,7 +194,9 @@ impl EditorApp {
         }
         let token = self.workspace.begin_preparation();
         self.bookmark_project_preparing(token, &path, remote);
-        self.status = if remote {
+        self.status = if policy == PreparationPolicy::RemoteFallback {
+            "Opening SSH home folder…"
+        } else if remote {
             "Opening SSH project…"
         } else {
             "Opening local project…"
@@ -376,6 +406,8 @@ impl EditorApp {
         self.invalidate_project_candidate(PickerReset::Close);
         if self.workspace.is_none() {
             self.workspace.request_local_fallback();
+        } else {
+            self.workspace.request_remote_fallback();
         }
         self.status = "Project closed".into();
         self.project_closed_presentation(ctx);

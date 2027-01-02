@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+from contextlib import ExitStack
 from pathlib import Path
 
 os.environ["RODE_UI_ARTIFACTS"] = str(Path(__file__).resolve().parent.parent / "target/explorer-ui")
@@ -24,13 +25,19 @@ from ui_harness import (
     wait_for_window,
 )
 
-with fixture_directory(prefix="rode-explorer-ui-") as base:
+with fixture_directory(prefix="rode-explorer-ui-") as base, ExitStack() as cleanup:
     root = base / "project"
     root.mkdir()
     (root / "another-project").mkdir()
     (root / "another-project/README.md").write_text("another project\n")
     for name in ("browse-a.txt", "browse-b.txt", "browse-c.txt"):
         (root / name).write_text(name)
+    for folder_name, filename in (("watch-first", "old.txt"), ("watch-second", "new.txt")):
+        nested_directory = root / folder_name / "nested"
+        nested_directory.mkdir(parents=True)
+        (nested_directory / filename).write_text(filename)
+    alias = root / "watch-current"
+    alias.symlink_to(root / "watch-first", target_is_directory=True)
     state = base / "ui-state.json"
     environment = fixture_environment(
         base,
@@ -47,6 +54,11 @@ with fixture_directory(prefix="rode-explorer-ui-") as base:
         )
     with (ARTIFACTS / "explorer.log").open("w") as log:
         remote = os.environ.get("RODE_EXPLORER_UI_REMOTE") == "1"
+        browse_root = Path(os.environ["RODE_TEST_SSH_HOME"]) if remote else base
+        browse_file = browse_root / "rode-after-close.txt"
+        assert not browse_file.exists(), "Keep existing host files intact"
+        browse_file.write_text("Browsing the same host after project close\n")
+        cleanup.callback(browse_file.unlink, missing_ok=True)
         arguments = [str(BINARY), str(root), "--theme", "studio-neutral"]
         if remote:
             arguments = [
@@ -67,6 +79,7 @@ with fixture_directory(prefix="rode-explorer-ui-") as base:
             env=environment,
             stdout=log,
             stderr=log,
+            cwd=base,
         )
         window = None
         try:
@@ -100,6 +113,43 @@ with fixture_directory(prefix="rode-explorer-ui-") as base:
                 ui.absent("explorer-apply")
 
             ui.navigate("f")
+            point("explorer-watch-ready")
+            external = root / "external.txt"
+            external.write_text("Created outside the editor\n")
+            point("explorer-row:" + str(external))
+            renamed_external = root / "externally-renamed.txt"
+            external.rename(renamed_external)
+            point("explorer-row:" + str(renamed_external))
+            ui.absent("explorer-row:" + str(external))
+            renamed_external.unlink()
+            ui.absent("explorer-row:" + str(renamed_external))
+
+            # Listings contain canonical child bindings. A symlink retarget must
+            # refresh them even when the immediate child names stay the same.
+            button("explorer-row:" + str(alias))
+            first_nested = root / "watch-first/nested"
+            point("explorer-row:" + str(first_nested))
+            button("explorer-row:" + str(first_nested))
+            point("explorer-row:" + str(first_nested / "old.txt"))
+            alias.unlink()
+            alias.symlink_to(root / "watch-second", target_is_directory=True)
+            second_nested = root / "watch-second/nested"
+            point("explorer-row:" + str(second_nested))
+            ui.absent("explorer-row:" + str(first_nested / "old.txt"))
+            button("explorer-row:" + str(second_nested))
+            point("explorer-row:" + str(second_nested / "new.txt"))
+            button("explorer-row:" + str(alias))
+
+            # Expanded folders receive host events too, including changes made
+            # before the new subscription has finished registering.
+            nested = root / "another-project/external.txt"
+            button("explorer-row:" + str(root / "another-project"))
+            point("explorer-row:" + str(root / "another-project/README.md"))
+            nested.write_text("Expanded folder notification\n")
+            point("explorer-row:" + str(nested))
+            nested.unlink()
+            ui.absent("explorer-row:" + str(nested))
+            button("explorer-row:" + str(root / "another-project"))
 
             def tab(kind, name):
                 return kind + ":" + hashlib.sha256(str(root / name).encode()).hexdigest()
@@ -278,9 +328,30 @@ with fixture_directory(prefix="rode-explorer-ui-") as base:
                     ["xwininfo", "-id", hex(window)], text=True
                 ), "Opening a folder switched away from the SSH host"
             screenshot(window, "opened-child-project.png")
+            button("close-project")
+            point("welcome-screen")
+            ui.absent("close-project")
+            button("workspace-explorer")
+            point("explorer-row:" + str(browse_file))
+            ui.value("status-project-value", str(browse_root))
+            ui.value("status-connection-value", "SSH · rode-test" if remote else "LOCAL")
+            ui.absent("close-project")
+            point("explorer-watch-ready")
+            after_close = browse_root / "rode-created-after-close.txt"
+            assert not after_close.exists(), "Keep existing host files intact"
+            cleanup.callback(after_close.unlink, missing_ok=True)
+            after_close.write_text("External change after project close\n")
+            point("explorer-row:" + str(after_close))
+            after_close.unlink()
+            ui.absent("explorer-row:" + str(after_close))
+            button("explorer-row:" + str(browse_file))
+            point("source-editor")
+            ui.copy("source-editor", "Browsing the same host after project close\n")
+            ui.absent("close-project")
+            screenshot(window, "browse-after-project-close.png")
             close_window(window, process)
             print(
-                "Explorer: native context menus, file operations, prefilled project options, cancellation and guarded local/SSH project opening passed."
+                "Explorer: automatic host notifications, native file operations, guarded project opening and browsing after project close passed."
             )
         except Exception:
             if state.exists():

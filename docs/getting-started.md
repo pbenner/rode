@@ -36,7 +36,11 @@ sudo apt install build-essential pkg-config musl-tools \
 
 `musl-tools` is required by `cargo xtask install` and `cargo xtask build-helper` to compile the bundled bubblewrap C sources for the static helper. Rustup installs Rust's musl libraries, but not the musl C compiler or headers. If the build reports a missing `musl-gcc` or `x86_64-linux-musl-gcc`, install this prerequisite and retry. A custom or cross toolchain can instead provide the target compiler and sysroot through `CC_<target>` and `CFLAGS_<target>`; an ordinary glibc compiler is insufficient.
 
-RODE uses egui/eframe with the OpenGL renderer. It repaints for input, output and active UI work. Directory listings and file transfers run on background threads. Explorer loads folders on demand and renders visible rows. Source highlighting runs incrementally on a background worker, without a file-size cutoff; edited lines use plain text until their highlighting is ready. Release binaries use thin LTO and stripped symbols. On Linux installations with incompatible OpenGL drivers, startup retries once with Mesa software rendering if Mesa is available.
+RODE uses egui/eframe with the OpenGL renderer. It repaints for input, output and active UI work. Directory listings and file transfers run on background threads. Explorer loads folders on demand and renders visible rows.
+
+While Explorer is visible, the selected host watches its root and expanded folders for files created, renamed or deleted by terminals, agents and other applications. Local and SSH projects use the same sandbox policy as ordinary file access. Notifications are coalesced; network filesystems, directory symlinks and unavailable notifications use periodic checks. Refresh remains available. These listing updates do not replace open editor buffers.
+
+Source highlighting runs incrementally on a background worker, without a file-size cutoff; edited lines use plain text until their highlighting is ready. Release binaries use thin LTO and stripped symbols. On Linux installations with incompatible OpenGL drivers, startup retries once with Mesa software rendering if Mesa is available.
 
 ## First project
 
@@ -45,8 +49,10 @@ Launch `rode /path/to/project`, open a file directly with `rode /path/to/file`, 
 The header action becomes **Close project** for an explicitly opened project,
 or **Close & lock** for an encrypted project. Closing checks unsaved edits in
 every editor window and returns to Welcome. Local projects return to the startup
-CWD in Normal mode; remote projects keep their SSH connection available for
-opening another folder. **Disconnect** closes the remote project first, including
+CWD in Normal mode; remote projects keep their SSH connection and prepare the
+remote home folder in Normal mode. Open **Explorer** to browse files on that
+same host without reopening a project. No terminal or agent is started by this
+return to browsing. **Disconnect** closes the remote project first, including
 verified encrypted unmount, then releases SSH. Failed saves or locks keep the
 project available. Use **File → Open project folder…**, a saved project in **Connections**, or
 **Ctrl+Shift+O** to open another folder while a project is already open.

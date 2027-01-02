@@ -549,6 +549,58 @@ fn helper() -> Option<PathBuf> {
     }
     path
 }
+
+#[test]
+fn directory_notification_stream_detects_changes_and_exits_when_its_owner_disconnects() {
+    use rode_host_core::directory_watch::{self, Directory, Event, Subscription};
+    use std::io::{BufRead, BufReader};
+    let Some(helper) = helper() else { return };
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_string_lossy().into_owned();
+    let mut child = Command::new(helper)
+        .arg(directory_watch::FLAG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (sender, events) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            let _ = sender.send(Some(line.unwrap()));
+        }
+        let _ = sender.send(None);
+    });
+    let receive = || events.recv_timeout(Duration::from_secs(5)).unwrap();
+    writeln!(
+        input,
+        "{}",
+        serde_json::to_string(&Subscription {
+            id: 7,
+            directories: vec![Directory {
+                path: path.clone(),
+                revision: directory_watch::revision(&[]),
+            }]
+        })
+        .unwrap()
+    )
+    .unwrap();
+    assert!(matches!(
+        serde_json::from_str::<Event>(&receive().unwrap()).unwrap(),
+        Event::Ready { id: 7, .. }
+    ));
+    fs::write(directory.path().join("created"), "contents").unwrap();
+    let event: Event = serde_json::from_str(&receive().unwrap()).unwrap();
+    assert!(matches!(event, Event::Changed {id:7,paths} if paths == [path]));
+    drop(input);
+    assert!(
+        receive().is_none(),
+        "The watcher retained stdout after its owner disconnected"
+    );
+    assert!(child.wait().unwrap().success());
+}
 struct Gateway {
     child: Child,
     input: Option<ChildStdin>,

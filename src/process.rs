@@ -168,7 +168,16 @@ impl Session {
     /// [`Event`] for failures. `wake` runs on worker threads and must not directly mutate GUI
     /// state.
     pub fn start(launch: Launch, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
-        Self::start_inner(launch, None, wake)
+        Self::start_inner(launch, None, None, wake)
+    }
+    /// Retain filesystem lifetime ownership until supervision has reaped the child.
+    /// Requesting stop alone must not release an encrypted mount under open watches.
+    pub(crate) fn start_guarded(
+        launch: Launch,
+        guard: impl Send + 'static,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self> {
+        Self::start_inner(launch, None, Some(Box::new(guard)), wake)
     }
     /// Renew an attachment from the owning desktop process, independently of UI
     /// repainting. The payload passes through SSH supervisors to the attachment
@@ -183,11 +192,12 @@ impl Session {
             heartbeat.len() <= launch.line_limit,
             "Heartbeat exceeds its line limit"
         );
-        Self::start_inner(launch, Some(heartbeat), wake)
+        Self::start_inner(launch, Some(heartbeat), None, wake)
     }
     fn start_inner(
         launch: Launch,
         heartbeat: Option<Vec<u8>>,
+        guard: Option<Box<dyn Send>>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self> {
         launch.validate()?;
@@ -219,6 +229,7 @@ impl Session {
             if let Err(error) = result {
                 emit(&output, &wake, Event::Error(format!("{error:#}")));
             }
+            drop(guard);
             run_control.finish();
             wake();
         });
@@ -370,6 +381,16 @@ fn run_session(
         let (command, helper) = launch.plan.coordinator_command("--debug-helper")?;
         helper_binary = helper;
         (command, None)
+    } else if argv[0] == rode_host_core::directory_watch::MARKER {
+        ensure!(
+            argv.len() == 1 && !launch.python_program,
+            "Invalid directory watcher launch"
+        );
+        let (command, helper) = launch
+            .plan
+            .coordinator_command(rode_host_core::directory_watch::FLAG)?;
+        helper_binary = helper;
+        (command, None)
     } else {
         let root = files::expand_home(&launch.plan.root)
             .canonicalize()
@@ -518,6 +539,58 @@ pub(crate) use rode_host_core::command::resolve_program;
 #[cfg(test)]
 mod writer_tests {
     use super::*;
+
+    #[test]
+    fn a_scoped_process_releases_its_guard_only_after_transport_cleanup() {
+        use std::sync::atomic::AtomicBool;
+        struct Guard(Arc<AtomicBool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let released = Arc::new(AtomicBool::new(false));
+        let (wake, notified) = mpsc::channel();
+        let session = Session::start_guarded(
+            Launch {
+                argv: vec!["/bin/cat".into()],
+                plan: sandbox::Plan {
+                    root: directory.path().to_string_lossy().into(),
+                    ..Default::default()
+                },
+                remote: None,
+                python: "off".into(),
+                python_program: false,
+                native_debug: false,
+                line_limit: 8192,
+            },
+            Guard(released.clone()),
+            Arc::new(move || {
+                let _ = wake.send(());
+            }),
+        )
+        .unwrap();
+        session.send(&serde_json::json!({"ping":true})).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if matches!(session.poll(), Some(Event::Message(_))) {
+                break;
+            }
+            notified
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+        }
+        assert!(!released.load(Ordering::Acquire));
+        session.stop();
+        while !session.is_finished() {
+            notified
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+        }
+        assert!(released.load(Ordering::Acquire));
+    }
+
     #[test]
     fn larger_replies_do_not_widen_an_agents_outgoing_message_limit() {
         let (input, receiver) = mpsc::sync_channel(1);

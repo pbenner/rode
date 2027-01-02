@@ -389,7 +389,7 @@ mod tests {
         app.sandbox_defaults.enabled = true;
         app.sandbox_defaults.read_only = vec!["invalid relative grant".into()];
         app.detach_ssh(documents::Retention::Keep, &ctx);
-        app.restore_local_workspace(&ctx);
+        app.restore_neutral_workspace(&ctx);
         let deadline = Instant::now() + Duration::from_secs(5);
         while app.workspace.preparing() {
             app.poll(&ctx);

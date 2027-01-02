@@ -804,7 +804,7 @@ fn ssh_loss_restores_local_cwd_without_adopting_late_encrypted_lease_events() {
     assert!(app.project_picker.remote);
     app.lock_encrypted(AfterLock::Quit, &ctx);
     assert!(!app.exit.closing() && !app.vaults.phase.active());
-    app.restore_local_workspace(&ctx);
+    app.restore_neutral_workspace(&ctx);
     let until = Instant::now() + Duration::from_secs(5);
     while app.workspace.preparing() {
         assert!(Instant::now() < until);

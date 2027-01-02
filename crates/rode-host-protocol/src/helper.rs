@@ -56,6 +56,7 @@ pub const CAPABILITIES: &[&str] = &[
     "bundled_bwrap",
     "compact_sandbox_arguments",
     "explorer_mutations",
+    "directory_notifications",
     "large_document_transfer",
     "streaming_file_transfers",
     "file_manager_moves",

@@ -100,7 +100,16 @@ pub fn serve() -> Result<()> {
         spec.argv.remove(0);
         ensure!(!spec.argv.is_empty(), "Missing Claude adapter executable");
     }
-    if spec.native_debug || spec.argv[0] == "@rode/vault" {
+    if spec.argv[0] == crate::directory_watch::MARKER {
+        ensure!(
+            spec.argv.len() == 1 && !spec.python_program && !spec.environment.mise,
+            "Invalid directory watcher launch"
+        );
+        spec.argv = crate::directory_watch::scoped_arguments(
+            root.to_string_lossy().into_owned(),
+            std::mem::take(&mut spec.prefix),
+        )?;
+    } else if spec.native_debug || spec.argv[0] == "@rode/vault" {
         spec.argv = vec![
             std::env::current_exe()?.to_string_lossy().into_owned(),
             if spec.native_debug {

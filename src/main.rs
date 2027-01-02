@@ -102,6 +102,7 @@ fn main() -> eframe::Result {
                 | "--inference-worker"
                 | "--file-transfer"
                 | "--file-transfer-worker"
+                | "--directory-watch"
                 | "--shared-folder-export"
                 | "--shared-folder-export-worker"
                 | "--shared-folder-mount"

@@ -32,13 +32,20 @@ in embedded text are recognized even without a PDF link annotation.
 
 ## Select, copy and find text
 
-Drag across text to select it, double-click a word, then press **Ctrl+C** or choose
-**Copy** from the right-click menu. **Ctrl+A** selects the current page's text;
+Drag across text to select it, double-click a word, or triple-click a line, then
+press **Ctrl+C** or choose **Copy** from the right-click menu. Word selection
+recognizes Unicode boundaries, including combining accents and punctuation.
+**Ctrl+A** selects the current page's text;
 the context menu also offers **Select page text**. Selection follows zoom, page
 rotation and crop geometry, in single-page, continuous and fullscreen reading.
 Keep the mouse button held while scrolling to extend a selection across pages.
-Holding the pointer near an edge scrolls automatically; release the button to stop.
+During a drag, holding the pointer near an edge scrolls automatically; a stationary
+press does not. In single-page mode, drag beyond the viewport or use the wheel to
+extend the selection to another page. Dragging inside a page's margins does not
+turn pages. Release the button to stop.
 Use the middle mouse button to pan a zoomed page without changing the selection.
+Single clicks on linked text follow the link after the double-click interval;
+double-clicks and short text-selection drags do not activate the link.
 
 Choose **Find** or press **Ctrl+F** to search the document. Matching text is
 highlighted; the active match is revealed automatically. Use **Enter / Shift+Enter**,

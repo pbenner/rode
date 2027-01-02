@@ -191,9 +191,15 @@ impl EditorApp {
                     policy,
                     ..
                 } => {
-                    if policy == workspace::PreparationPolicy::LocalFallback {
-                        if !remote && keep_buffers {
-                            self.commit_local_fallback(response, ctx);
+                    if matches!(
+                        policy,
+                        workspace::PreparationPolicy::LocalFallback
+                            | workspace::PreparationPolicy::RemoteFallback
+                    ) {
+                        if keep_buffers
+                            && (remote == (policy == workspace::PreparationPolicy::RemoteFallback))
+                        {
+                            self.commit_fallback(response, remote, ctx);
                         }
                         return;
                     }
